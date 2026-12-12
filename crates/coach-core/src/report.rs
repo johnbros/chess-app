@@ -11,7 +11,7 @@
 use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Color, Position, Role, Square};
 
-use crate::facts::{Phase, phase};
+use crate::facts::{Phase, material, phase};
 use crate::game::{Game, Side};
 use crate::review::{GameReview, MissKind, Verdict};
 
@@ -97,15 +97,7 @@ pub fn opening_habits(game: &Game, side: Side) -> Option<OpeningHabits> {
 
 /// Material in pawns (P=1, N=B=3, R=5, Q=9) for `color` minus the opponent's.
 pub fn material_balance(pos: &Chess, color: Color) -> i32 {
-    let board = pos.board();
-    let count = |c: Color| -> i32 {
-        let mine = board.by_color(c);
-        (board.pawns() & mine).count() as i32
-            + 3 * ((board.knights() | board.bishops()) & mine).count() as i32
-            + 5 * (board.rooks() & mine).count() as i32
-            + 9 * (board.queens() & mine).count() as i32
-    };
-    count(color) - count(!color)
+    material(pos, color) - material(pos, !color)
 }
 
 /// How a game ended, from the reviewed side's point of view.

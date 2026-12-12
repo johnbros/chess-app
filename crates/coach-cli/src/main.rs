@@ -16,6 +16,7 @@ use coach_core::engine::{Engine, Score, SearchLimits};
 use coach_core::explain::{ExplainRequest, Explainer, Explanation, TemplateExplainer};
 use coach_core::facts::Fact;
 use coach_core::game::{Game, Side};
+use coach_core::practice;
 use coach_core::report::{self, PlayerReport};
 use coach_core::review::{self, GameReview, MoveJudgement, ReviewOptions, SideSummary};
 
@@ -63,6 +64,33 @@ enum Command {
         /// Only the last N games (in file order).
         #[arg(long)]
         last: Option<usize>,
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
+    /// Score positions for practice: how many moves to play out, how hard,
+    /// and the moves that keep the advantage.
+    Practice {
+        /// A position in FEN (repeat for more).
+        #[arg(long)]
+        fen: Vec<String>,
+        /// A file of positions: one FEN per line, or the Lichess puzzle CSV.
+        #[arg(long)]
+        file: Option<PathBuf>,
+        /// Take the positions before the player's mistakes in these games.
+        #[arg(long)]
+        pgn: Option<PathBuf>,
+        /// With --pgn: whose mistakes (matched against White and Black).
+        #[arg(long, requires = "pgn")]
+        player: Option<String>,
+        /// With --pgn: whose mistakes, by colour.
+        #[arg(long, value_enum, requires = "pgn", conflicts_with = "player")]
+        side: Option<SideArg>,
+        /// Score at most this many positions.
+        #[arg(long)]
+        limit: Option<usize>,
+        /// One JSON object per line instead of text.
         #[arg(long)]
         json: bool,
         #[command(flatten)]
@@ -201,6 +229,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::Report { pgn, player, side, last, json, engine } => {
             run_report(&pgn, player, side.map(Side::from), last, json, &engine)?;
         }
+        Command::Practice { fen, file, pgn, player, side, limit, json, engine } => {
+            run_practice(fen, file, pgn, player, side.map(Side::from), limit, json, &engine)?;
+        }
         Command::Judge { fen, mv, json, engine } => {
             let pos: Chess = fen
                 .parse::<Fen>()
@@ -259,16 +290,7 @@ fn run_report(
     let side_in = |g: &Game| -> Option<Side> {
         match &player {
             None => side,
-            Some(p) => {
-                let is = |name: &Option<String>| name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(p));
-                if is(&g.headers.white) {
-                    Some(Side::White)
-                } else if is(&g.headers.black) {
-                    Some(Side::Black)
-                } else {
-                    None
-                }
-            }
+            Some(p) => player_side(g, p),
         }
     };
 
@@ -426,6 +448,201 @@ fn print_report(r: &PlayerReport) {
             format!(", decided at {}{}", d.label, why)
         });
         println!("  {names}: {outcome}, accuracy {:.0}%{decided}", g.accuracy);
+    }
+}
+
+/// A position to score and where it came from.
+struct Source {
+    label: String,
+    position: Chess,
+    rating: Option<u16>,
+    themes: Vec<String>,
+    pitfall: Option<practice::Pitfall>,
+}
+
+#[derive(Serialize)]
+struct PracticeOutput<'a> {
+    source: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source_rating: Option<u16>,
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    themes: &'a [String],
+    #[serde(flatten)]
+    position: &'a practice::PracticePosition,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_practice(
+    fens: Vec<String>,
+    file: Option<PathBuf>,
+    pgn: Option<PathBuf>,
+    player: Option<String>,
+    side: Option<Side>,
+    limit: Option<usize>,
+    json: bool,
+    engine: &EngineArgs,
+) -> Result<()> {
+    let mut sources = Vec::new();
+    for f in fens {
+        sources.push(Source { position: parse_fen(&f)?, label: f, rating: None, themes: Vec::new(), pitfall: None });
+    }
+    if let Some(path) = &file {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        for (n, line) in text.lines().enumerate() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with("PuzzleId") {
+                continue;
+            }
+            if line.contains(',') {
+                match practice::parse_lichess_puzzle(line) {
+                    Some(p) => sources.push(Source {
+                        label: format!("lichess puzzle {}", p.id),
+                        position: p.position,
+                        rating: p.rating,
+                        themes: p.themes,
+                        pitfall: None,
+                    }),
+                    None => eprintln!("skipping line {} of {}: not a puzzle row", n + 1, path.display()),
+                }
+            } else {
+                match parse_fen(line) {
+                    Ok(p) => sources.push(Source {
+                        label: line.to_owned(),
+                        position: p,
+                        rating: None,
+                        themes: Vec::new(),
+                        pitfall: None,
+                    }),
+                    Err(e) => eprintln!("skipping line {} of {}: {e:#}", n + 1, path.display()),
+                }
+            }
+        }
+    }
+
+    let mut eng = engine.open()?;
+    let multipv = engine.multipv.max(4);
+    let limits = engine.limits();
+
+    if let Some(path) = &pgn {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let games: Vec<Game> = Game::all_from_pgn(&text).into_iter().filter_map(|g| g.ok()).collect();
+        let player = match (player, side) {
+            (Some(p), _) => Some(p),
+            (None, Some(_)) => None,
+            (None, None) => Some(
+                most_common_player(&games).context("pass --player NAME or --side white|black with --pgn")?,
+            ),
+        };
+        for game in &games {
+            let s = match &player {
+                None => side,
+                Some(p) => player_side(game, p),
+            };
+            let Some(s) = s else { continue };
+            let options = ReviewOptions { limits: limits.clone(), multipv: engine.multipv, side: Some(s), ..Default::default() };
+            let review = review::review_game(eng.as_mut(), game, &options, &mut |_, _| {})?;
+            let positions = game.positions();
+            for &i in &review.key_moments {
+                let m = &review.moves[i];
+                sources.push(Source {
+                    label: format!(
+                        "{} vs {}, before {}",
+                        game.headers.white.as_deref().unwrap_or("?"),
+                        game.headers.black.as_deref().unwrap_or("?"),
+                        m.label()
+                    ),
+                    position: positions[i].clone(),
+                    rating: None,
+                    themes: Vec::new(),
+                    pitfall: Some(practice::Pitfall { played: m.played.san.clone(), loss: m.win_chance_loss }),
+                });
+            }
+        }
+    }
+    if let Some(n) = limit {
+        sources.truncate(n);
+    }
+    if sources.is_empty() {
+        bail!("no positions: pass --fen, --file or --pgn");
+    }
+
+    let mut kept = 0;
+    for src in &sources {
+        let a = eng.analyse(&coach_core::game::fen(&src.position), &limits, multipv)?;
+        let scored = match &src.pitfall {
+            Some(pf) => practice::score_mistake(&src.position, &a, pf.clone()),
+            None => practice::score_position(&src.position, &a),
+        };
+        let Some(p) = scored else {
+            if !json {
+                println!("{}: not a practice position (nothing to play for)\n", src.label);
+            }
+            continue;
+        };
+        kept += 1;
+        if json {
+            let out = PracticeOutput {
+                source: &src.label,
+                source_rating: src.rating,
+                themes: &src.themes,
+                position: &p,
+            };
+            println!("{}", serde_json::to_string(&out)?);
+        } else {
+            print_practice(src, &p);
+        }
+    }
+    if !json {
+        println!("{kept} of {} positions are worth practising.", sources.len());
+    }
+    Ok(())
+}
+
+fn print_practice(src: &Source, p: &practice::PracticePosition) {
+    println!("{}", src.label);
+    if src.label != p.fen {
+        println!("  {}", p.fen);
+    }
+    let rated = src.rating.map_or(String::new(), |r| format!(" (source rating {r})"));
+    println!(
+        "  {} to move. {} for {} moves, about {} level{rated}",
+        p.side.name(),
+        p.tier.name(),
+        p.length,
+        p.rating_estimate
+    );
+    let payoff = match p.payoff {
+        practice::Payoff::Mate { plies } => format!("mate in {}", plies.div_ceil(2)),
+        practice::Payoff::Material { pawns, .. } => format!("wins {pawns} pawns' worth"),
+        practice::Payoff::Convert => "a won endgame to finish".into(),
+        practice::Payoff::Positional if p.chance >= 0.6 => "keeps a lasting edge".into(),
+        practice::Payoff::Positional => "holds the position".into(),
+    };
+    println!("  Best: {} ({payoff}): {}", p.best, p.best_line.join(" "));
+    if p.good_moves.len() > 1 {
+        println!("  Also good: {}", p.good_moves[1..].join(", "));
+    }
+    if let Some(pf) = &p.pitfall {
+        println!("  In the game: {} lost {:.0}% winning chances", pf.played, pf.loss * 100.0);
+    }
+    if !src.themes.is_empty() {
+        println!("  Themes: {}", src.themes.join(", "));
+    }
+    println!();
+}
+
+fn parse_fen(s: &str) -> Result<Chess> {
+    s.parse::<Fen>().context("bad FEN")?.into_position(CastlingMode::Standard).context("illegal position")
+}
+
+fn player_side(game: &Game, name: &str) -> Option<Side> {
+    let is = |n: &Option<String>| n.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(name));
+    if is(&game.headers.white) {
+        Some(Side::White)
+    } else if is(&game.headers.black) {
+        Some(Side::Black)
+    } else {
+        None
     }
 }
 
