@@ -16,6 +16,7 @@ use coach_core::engine::{Engine, Score, SearchLimits};
 use coach_core::explain::{ExplainRequest, Explainer, Explanation, TemplateExplainer};
 use coach_core::facts::Fact;
 use coach_core::game::{Game, Side};
+use coach_core::report::{self, PlayerReport};
 use coach_core::review::{self, GameReview, MoveJudgement, ReviewOptions, SideSummary};
 
 #[derive(Parser)]
@@ -41,6 +42,27 @@ enum Command {
         #[arg(long)]
         deepen: Option<u32>,
         /// Print the full review as JSON instead of text.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
+    /// Report patterns over many games: how openings go, which move decided
+    /// each game, kinds of misses by phase, endgames and finishing won games.
+    Report {
+        /// PGN files, each holding one or more games (a chess.com or Lichess export works).
+        #[arg(required = true)]
+        pgn: Vec<PathBuf>,
+        /// The player to report on, matched against the White and Black
+        /// headers. Defaults to the name that appears in the most games.
+        #[arg(long, conflicts_with = "side")]
+        player: Option<String>,
+        /// Report on this side in every game instead of a named player.
+        #[arg(long, value_enum)]
+        side: Option<SideArg>,
+        /// Only the last N games (in file order).
+        #[arg(long)]
+        last: Option<usize>,
         #[arg(long)]
         json: bool,
         #[command(flatten)]
@@ -176,6 +198,9 @@ fn run(cli: Cli) -> Result<()> {
                 print_review(&review, &explained);
             }
         }
+        Command::Report { pgn, player, side, last, json, engine } => {
+            run_report(&pgn, player, side.map(Side::from), last, json, &engine)?;
+        }
         Command::Judge { fen, mv, json, engine } => {
             let pos: Chess = fen
                 .parse::<Fen>()
@@ -195,6 +220,213 @@ fn run(cli: Cli) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn run_report(
+    files: &[PathBuf],
+    player: Option<String>,
+    side: Option<Side>,
+    last: Option<usize>,
+    json: bool,
+    engine: &EngineArgs,
+) -> Result<()> {
+    let mut games = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        for (i, g) in Game::all_from_pgn(&text).into_iter().enumerate() {
+            match g {
+                Ok(g) => games.push(g),
+                Err(e) => eprintln!("skipping game {} in {}: {e}", i + 1, path.display()),
+            }
+        }
+    }
+    if let Some(n) = last {
+        let skip = games.len().saturating_sub(n);
+        games.drain(..skip);
+    }
+    if games.is_empty() {
+        bail!("no games to report on");
+    }
+
+    let player = match (player, side) {
+        (Some(p), _) => Some(p),
+        (None, Some(_)) => None,
+        (None, None) => Some(
+            most_common_player(&games)
+                .context("couldn't tell whose games these are: pass --player NAME or --side white|black")?,
+        ),
+    };
+    let side_in = |g: &Game| -> Option<Side> {
+        match &player {
+            None => side,
+            Some(p) => {
+                let is = |name: &Option<String>| name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case(p));
+                if is(&g.headers.white) {
+                    Some(Side::White)
+                } else if is(&g.headers.black) {
+                    Some(Side::Black)
+                } else {
+                    None
+                }
+            }
+        }
+    };
+
+    let mut eng = engine.open()?;
+    let show_progress = std::io::stderr().is_terminal();
+    let selected: Vec<(&Game, Side)> = games.iter().filter_map(|g| side_in(g).map(|s| (g, s))).collect();
+    if selected.is_empty() {
+        bail!("none of the games has {} as a player", player.as_deref().unwrap_or("that side"));
+    }
+    let mut insights = Vec::new();
+    for (n, (game, s)) in selected.iter().enumerate() {
+        let options =
+            ReviewOptions { limits: engine.limits(), multipv: engine.multipv, side: Some(*s), ..Default::default() };
+        let review = review::review_game(eng.as_mut(), game, &options, &mut |done, total| {
+            if show_progress {
+                eprint!("\rgame {}/{}: position {done}/{total}   ", n + 1, selected.len());
+                let _ = std::io::stderr().flush();
+            }
+        })?;
+        insights.push(report::game_insights(game, &review, *s));
+    }
+    if show_progress {
+        eprintln!();
+    }
+    let r = report::player_report(player, insights);
+    if json {
+        print_json(&r)
+    } else {
+        print_report(&r);
+        Ok(())
+    }
+}
+
+/// The name that appears (as White or Black) in the most games, if it's in
+/// more than one game or there is only one game with a single named player.
+fn most_common_player(games: &[Game]) -> Option<String> {
+    let mut counts: Vec<(String, usize)> = Vec::new();
+    for g in games {
+        for name in [&g.headers.white, &g.headers.black].into_iter().flatten() {
+            if name.is_empty() || name == "?" {
+                continue;
+            }
+            match counts.iter_mut().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+                Some((_, c)) => *c += 1,
+                None => counts.push((name.clone(), 1)),
+            }
+        }
+    }
+    counts.sort_by_key(|c| std::cmp::Reverse(c.1));
+    match counts.as_slice() {
+        [(name, c), rest @ ..] if *c > 1 && rest.first().is_none_or(|(_, d)| d < c) => Some(name.clone()),
+        _ => None,
+    }
+}
+
+fn games(n: usize) -> String {
+    if n == 1 { "1 game".into() } else { format!("{n} games") }
+}
+
+fn print_report(r: &PlayerReport) {
+    let who = r.player.as_deref().unwrap_or("the chosen side");
+    println!(
+        "Report for {who}: {} ({} won, {} drawn, {} lost), average accuracy {:.0}%",
+        games(r.games),
+        r.wins,
+        r.draws,
+        r.losses,
+        r.accuracy
+    );
+    println!();
+    let focus: Vec<&str> = r.focus.iter().map(|f| f.name()).collect();
+    println!("Suggested order for lessons: {}", focus.join(", "));
+
+    println!();
+    println!("Mistakes by kind (opening / middlegame / endgame):");
+    if r.misses.is_empty() {
+        println!("  none");
+    }
+    for t in &r.misses {
+        println!(
+            "  {:<22} {:>3}   ({} / {} / {}), {} of them blunders",
+            t.kind.name(),
+            t.total(),
+            t.opening,
+            t.middlegame,
+            t.endgame,
+            t.blunders
+        );
+    }
+
+    let o = &r.opening;
+    if o.games > 0 {
+        println!();
+        println!("Openings ({}, {} reached move 10):", games(o.games), o.full_games);
+        if o.full_games > 0 {
+            println!("  minor pieces out by move 10: {:.1} of 4 on average", o.avg_minor_pieces_developed);
+            println!("  castled by move 10: {:.0}% of games", o.castled_by_10 * 100.0);
+            println!("  queen moves in the first 10: {:.1} on average", o.avg_queen_moves);
+        }
+        if o.games_past_15 > 0 {
+            println!(
+                "  material after move 15: {:+.1} on average, down 2 or more in {}",
+                o.avg_material_after_15,
+                games(o.down_after_15)
+            );
+        }
+    }
+
+    let d = &r.decided;
+    if d.games > 0 {
+        println!();
+        println!(
+            "Decided games: {} (around move {:.0} on average); {} turned on your own mistake",
+            d.games, d.avg_move, d.by_own_error
+        );
+        println!("  decided in the opening {}, middlegame {}, endgame {}", d.in_opening, d.in_middlegame, d.in_endgame);
+    }
+
+    let e = &r.endgames;
+    let bucket = |name: &str, b: &report::EndgameBucket| {
+        if b.games > 0 {
+            println!("  {name:<6} {}: {} won, {} drawn, {} lost", games(b.games), b.wins, b.draws, b.losses);
+        }
+    };
+    if e.up.games + e.even.games + e.down.games > 0 {
+        println!();
+        println!("Endgames, by material going in:");
+        bucket("up", &e.up);
+        bucket("even", &e.even);
+        bucket("down", &e.down);
+    }
+
+    let c = &r.conversion;
+    if c.wins > 0 {
+        println!();
+        print!("Finishing won games: {:.0} moves on average from clearly winning to the end", c.avg_moves_to_finish);
+        if c.mates_measured > 0 {
+            print!(", {:.1} moves slower than the fastest mate", c.avg_extra_mate_moves);
+        }
+        println!();
+    }
+
+    println!();
+    println!("Games:");
+    for g in &r.per_game {
+        let names = format!("{} vs {}", g.white.as_deref().unwrap_or("?"), g.black.as_deref().unwrap_or("?"));
+        let outcome = match g.outcome {
+            report::Outcome::Win => "won",
+            report::Outcome::Loss => "lost",
+            report::Outcome::Draw => "drew",
+            report::Outcome::Unknown => "unfinished",
+        };
+        let decided = g.decisive.as_ref().map_or(String::new(), |d| {
+            let why = d.miss.filter(|_| d.verdict.is_error()).map_or(String::new(), |m| format!(", {}", m.name()));
+            format!(", decided at {}{}", d.label, why)
+        });
+        println!("  {names}: {outcome}, accuracy {:.0}%{decided}", g.accuracy);
+    }
 }
 
 fn explain(m: &MoveJudgement, level: Option<u16>) -> Result<Explanation> {
@@ -254,7 +486,13 @@ fn print_review(r: &GameReview, explained: &[(usize, Explanation)]) {
         (_, Some(t)) => format!("{} ms per position", t.as_millis()),
         _ => String::new(),
     };
-    let deepened = r.options.deepen.as_ref().and_then(|d| d.depth).map(|d| format!(", key moments at depth {d}")).unwrap_or_default();
+    let deepened = r
+        .options
+        .deepen
+        .as_ref()
+        .and_then(|d| d.depth)
+        .map(|d| format!(", key moments at depth {d}"))
+        .unwrap_or_default();
     println!("Engine: {}, {depth}{deepened}\n", r.engine);
 
     let summary = |s: &SideSummary| {
@@ -307,9 +545,10 @@ fn print_moment(m: &MoveJudgement, explanation: Option<&Explanation>) {
         m.win_chance_after * 100.0
     );
     if let Some(best) = &m.best
-        && best.uci != m.played.uci {
-            println!("    Better: {}   line: {}", best.san, m.best_line.join(" "));
-        }
+        && best.uci != m.played.uci
+    {
+        println!("    Better: {}   line: {}", best.san, m.best_line.join(" "));
+    }
     if !m.refutation.is_empty() && m.verdict.is_error() {
         println!("    What happens after {}: {}", m.played.san, m.refutation.join(" "));
     }
@@ -334,8 +573,12 @@ fn show(s: Score) -> String {
 fn describe(f: &Fact) -> String {
     match f {
         Fact::AllowsMate { mate_in, first_move } => format!("allows mate in {mate_in}, starting {first_move}"),
-        Fact::MissedMate { mate_in, line } => format!("missed mate in {mate_in}: {}", line.join(" ")),
-        Fact::ForcesMate { mate_in, line } => format!("forces mate in {mate_in}: {}", line.join(" ")),
+        Fact::MissedMate { mate_in, line } => {
+            format!("missed mate in {mate_in}: {}", line.join(" "))
+        }
+        Fact::ForcesMate { mate_in, line } => {
+            format!("forces mate in {mate_in}: {}", line.join(" "))
+        }
         Fact::HangingPiece { piece, defended, captured_by, reply, already_attacked, .. } => format!(
             "{} on {} can be taken by {} ({}){}{}",
             piece.piece.name(),
@@ -357,12 +600,12 @@ fn describe(f: &Fact) -> String {
             best_move,
             targets.iter().map(|t| format!("{} {}", t.piece.name(), t.square)).collect::<Vec<_>>().join(", ")
         ),
-        Fact::LosesMaterial { pawns, line, .. } => format!("loses {pawns} (pawn units): {}", line.join(" ")),
-        Fact::MissedMaterial { pawns, line, recapture, .. } => format!(
-            "best move {} {pawns}: {}",
-            if *recapture { "takes back" } else { "wins" },
-            line.join(" ")
-        ),
+        Fact::LosesMaterial { pawns, line, .. } => {
+            format!("loses {pawns} (pawn units): {}", line.join(" "))
+        }
+        Fact::MissedMaterial { pawns, line, recapture, .. } => {
+            format!("best move {} {pawns}: {}", if *recapture { "takes back" } else { "wins" }, line.join(" "))
+        }
         Fact::WinsMaterial { pawns, line, .. } => format!("wins {pawns}: {}", line.join(" ")),
         Fact::OnlyMove { best_move, second_best, found } => format!(
             "only move: {best_move} (next best {second_best} is much worse){}",

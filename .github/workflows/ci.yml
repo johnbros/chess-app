@@ -31,5 +31,7 @@ jobs:
       - run: scripts/fetch-net.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --release
-      - name: Review a sample game
-        run: cargo run --release -p coach-cli -- review samples/club-game.pgn --depth 10
+      - name: Review and report on the sample games
+        run: |
+          cargo run --release -p coach-cli -- review samples/club-game.pgn --depth 10
+          cargo run --release -p coach-cli -- report samples/games.pgn --depth 8

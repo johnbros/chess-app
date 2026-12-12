@@ -11,10 +11,10 @@ See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals and
 
 | Crate | What it does |
 | --- | --- |
-| `coach-core` | Game parsing (PGN), the engine interface, the fact layer, move judging, game review (batch or move by move), and the explainer interface with template explanations |
+| `coach-core` | Game parsing (PGN), the engine interface, the fact layer, move judging, game review (batch or move by move), reports across many games, and the explainer interface with template explanations |
 | `coach-stockfish` | Stockfish 19 compiled into the process behind the core's `Engine` trait |
 | `coach-uci` | Any UCI engine binary behind the same trait (handy for tests and desktop tools) |
-| `coach-cli` | The `coach` command: review a PGN, or judge one move |
+| `coach-cli` | The `coach` command: review a PGN, report on many games, or judge one move |
 
 ## Build
 
@@ -61,6 +61,24 @@ cargo run --release -p coach-cli -- judge \
     - loses 4 (pawn units): Ng5 Qxg5 d4 Qd8 Bc4 exd4
     Coach: Ng5 puts your knight where Qxg5 can take it. Nothing defends it. d4 was better, for example d4 exd4 Qxd4 Nf6.
 ```
+
+## Report on many games
+
+Point it at an export with many games (chess.com and Lichess PGN exports work)
+and it reviews each one for one player, then adds them up:
+
+```sh
+cargo run --release -p coach-cli -- report samples/games.pgn --player "Sample Player" --depth 10
+```
+
+It shows the kinds of mistakes by phase, how the openings go (pieces out and
+castling by move 10, queen trips, material after move 15), which move decided
+each game, how endgames start (material up, level or down) and how quickly
+won games get finished, compared with the fastest mate the engine saw. From
+those it suggests an order for lessons; the numbers only order suggestions,
+they don't replace any lessons. `--last 20` keeps the most recent 20 games,
+`--side white` reports on one colour instead of a name, and `--json` prints it
+all as data.
 
 ## How a review works
 
