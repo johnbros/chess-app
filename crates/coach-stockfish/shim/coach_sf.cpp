@@ -138,6 +138,9 @@ int coach_sf_new(CoachSf** out, char* err, size_t err_len) {
 
     sf->engine.set_on_verify_network([](std::string_view) {});
     sf->engine.set_on_update_no_moves([](const Engine::InfoShort&) {});
+    // Every callback must be set: Stockfish calls them unconditionally, and an
+    // empty std::function throws bad_function_call when the search starts.
+    sf->engine.set_on_start([] {});
     sf->engine.set_on_iter([](const Engine::InfoIter&) {});
     sf->engine.set_on_update_full([sf](const Engine::InfoFull& info) {
         StoredLine line;
