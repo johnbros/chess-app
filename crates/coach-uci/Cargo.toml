@@ -1,0 +1,11 @@
+[package]
+name = "coach-uci"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Drive any UCI chess engine binary behind the coach-core Engine trait"
+
+[dependencies]
+coach-core.workspace = true

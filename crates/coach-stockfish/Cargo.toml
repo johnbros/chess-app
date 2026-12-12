@@ -1,0 +1,16 @@
+[package]
+name = "coach-stockfish"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Stockfish linked into the chess coach core, behind the coach-core Engine trait"
+links = "coach_stockfish"
+build = "build.rs"
+
+[dependencies]
+coach-core.workspace = true
+
+[build-dependencies]
+cc.workspace = true

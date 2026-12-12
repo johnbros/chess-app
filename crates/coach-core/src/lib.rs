@@ -1,0 +1,18 @@
+//! Chess coach core: game parsing, engine-agnostic analysis, the fact layer,
+//! game review and the explainer interface.
+//!
+//! The engine itself lives behind the [`engine::Engine`] trait so the core
+//! stays pure Rust and testable; `coach-stockfish` links Stockfish in and
+//! `coach-uci` drives any UCI engine binary.
+
+pub mod engine;
+pub mod explain;
+pub mod facts;
+pub mod game;
+pub mod review;
+
+pub use engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
+pub use explain::{ExplainError, ExplainRequest, Explainer, Explanation, TemplateExplainer};
+pub use facts::{Concept, Fact, Phase};
+pub use game::{Game, GameError, Side};
+pub use review::{GameReview, MissKind, MoveJudgement, ReviewOptions, Verdict, review_game};

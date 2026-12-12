@@ -1,0 +1,14 @@
+[Event "Sample: club game"]
+[Site "offline-chess-coach samples"]
+[Date "2026.12.12"]
+[White "Sample White"]
+[Black "Sample Black"]
+[WhiteElo "780"]
+[BlackElo "740"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 Bc5 5. O-O d6 6. Nc3 Bg4 7. h3 Bh5
+8. g4 Bg6 9. Bg5 h6 10. Bxf6 Qxf6 11. Nd5 Qd8 12. b4 Bb6 13. a4 a6
+14. Nxb6 cxb6 15. Qe2 O-O 16. Nh4 Bh7 17. Nf5 Bxf5 18. gxf5 Qg5+ 19. Kh2 Nd4
+20. Qd1 Nxf5 21. exf5 Qxf5 22. Qg4 Qxf2+ 23. Rxf2 Kh8 24. Raf1 f6 25. Rxf6 Rxf6
+26. Rxf6 gxf6 27. Qg6 Rg8 28. Qxh6# 1-0

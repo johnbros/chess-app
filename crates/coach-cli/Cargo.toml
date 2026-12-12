@@ -1,0 +1,22 @@
+[package]
+name = "coach-cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Command-line game review for the offline chess coach"
+
+[[bin]]
+name = "coach"
+path = "src/main.rs"
+
+[dependencies]
+coach-core.workspace = true
+coach-stockfish.workspace = true
+coach-uci.workspace = true
+clap.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+shakmaty.workspace = true
