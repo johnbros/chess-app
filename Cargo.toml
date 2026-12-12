@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = ["crates/coach-core", "crates/coach-stockfish", "crates/coach-uci", "crates/coach-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/johnbros/chess-app"
+
+[workspace.dependencies]
+coach-core = { path = "crates/coach-core" }
+coach-stockfish = { path = "crates/coach-stockfish" }
+coach-uci = { path = "crates/coach-uci" }
+shakmaty = "0.30"
+pgn-reader = "0.29"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+cc = { version = "1", features = ["parallel"] }
+
+[profile.release]
+lto = "thin"

@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COACH_PORTABLE: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Cache Stockfish network
+        uses: actions/cache@v4
+        with:
+          path: nets
+          key: net-${{ hashFiles('vendor/Stockfish/src/evaluate.h') }}
+      - run: scripts/fetch-net.sh
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --release
+      - name: Review a sample game
+        run: cargo run --release -p coach-cli -- review samples/club-game.pgn --depth 10

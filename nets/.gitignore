@@ -1,0 +1,2 @@
+# Stockfish network files are ~100 MB; fetch them with scripts/fetch-net.sh.
+*.nnue

@@ -1,1 +1,94 @@
 # chess-app
+
+A free, open source chess coach that works fully offline. It reviews your
+games, finds the few moments that decided them, and explains in plain words
+what you missed and what would have happened, or why your move was good.
+
+See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals and
+[docs/apple-apps-plan.md](docs/apple-apps-plan.md) for the iOS and Mac apps.
+
+## What's here
+
+| Crate | What it does |
+| --- | --- |
+| `coach-core` | Game parsing (PGN), the engine interface, the fact layer, move judging, game review (batch or move by move), and the explainer interface with template explanations |
+| `coach-stockfish` | Stockfish 19 compiled into the process behind the core's `Engine` trait |
+| `coach-uci` | Any UCI engine binary behind the same trait (handy for tests and desktop tools) |
+| `coach-cli` | The `coach` command: review a PGN, or judge one move |
+
+## Build
+
+You need Rust 1.100 or newer and a C++17 compiler.
+
+```sh
+git clone --recurse-submodules https://github.com/johnbros/chess-app
+cd chess-app
+scripts/fetch-net.sh          # Stockfish's network, about 100 MB, into nets/
+cargo build --release
+```
+
+With the network in `nets/` at build time it's embedded in the binary. Without
+it the build still works; pass `--net path/to/nn-....nnue` at run time instead.
+If you cloned without `--recurse-submodules`, run `git submodule update --init`.
+
+## Review a game
+
+```sh
+cargo run --release -p coach-cli -- review samples/club-game.pgn
+```
+
+Useful options:
+
+- `--side white` reviews one player's moves only.
+- `--depth 16` or `--movetime 500` sets how hard the engine looks at each position.
+- `--deepen 22` looks at the key moments again, deeper, before printing.
+- `--json` prints the whole review, with facts and explanations, as JSON.
+- `--uci /path/to/stockfish` uses an engine binary you already have.
+
+Judge one move ("how would you move here?"):
+
+```sh
+cargo run --release -p coach-cli -- judge \
+  --fen "rnbqkbnr/ppp2ppp/3p4/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 3" --move Ng5
+```
+
+```
+3. Ng5??  blunder, hung a piece
+    Eval for White: +0.53 before, -4.07 after (winning chances 55% to 18%)
+    Better: d4   line: d4 exd4 Qxd4 Nf6 Nc3 Nc6
+    What happens after Ng5: Qxg5 d4 Qd8 Bc4 exd4 c3
+    - knight on g5 can be taken by queen (Qxg5), undefended
+    - loses 4 (pawn units): Ng5 Qxg5 d4 Qd8 Bc4 exd4
+    Coach: Ng5 puts your knight where Qxg5 can take it. Nothing defends it. d4 was better, for example d4 exd4 Qxd4 Nf6.
+```
+
+## How a review works
+
+1. Every position is analysed with a few candidate lines (MultiPV).
+2. Each move is judged by how much it dropped the mover's winning chances
+   (best, excellent, good, inaccuracy, mistake, blunder).
+3. The fact layer works out, from the engine's lines, what concretely happened:
+   a hung piece, an allowed fork or mate, material lost along the refutation,
+   the tactic the best move had, an only move, and for good moves why the
+   alternatives fail.
+4. The facts go into one structured `ExplainRequest`. Any explainer can turn
+   it into words: the built-in templates now, Apple's on-device model in the
+   apps, a small open model later. Explainers only phrase the facts; they never
+   add chess of their own.
+
+`LiveReview` does the same move by move, so the apps can analyse in the
+background during a game and only deepen the key moments at the end.
+
+## Tests
+
+```sh
+cargo test --workspace
+```
+
+The core's tests use fixed engine lines, so they run in milliseconds without
+Stockfish. The Stockfish tests that need the network skip themselves when it
+isn't available.
+
+## License
+
+GPL-3.0-or-later, the same as Stockfish. See [LICENSE](LICENSE).
