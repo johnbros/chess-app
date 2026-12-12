@@ -11,10 +11,10 @@ See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals and
 
 | Crate | What it does |
 | --- | --- |
-| `coach-core` | Game parsing (PGN), the engine interface, the fact layer, move judging, game review (batch or move by move), reports across many games, and the explainer interface with template explanations |
+| `coach-core` | Game parsing (PGN), the engine interface, the fact layer, move judging, game review (batch or move by move), reports across many games, practice position scoring, and the explainer interface with template explanations |
 | `coach-stockfish` | Stockfish 19 compiled into the process behind the core's `Engine` trait |
 | `coach-uci` | Any UCI engine binary behind the same trait (handy for tests and desktop tools) |
-| `coach-cli` | The `coach` command: review a PGN, report on many games, or judge one move |
+| `coach-cli` | The `coach` command: review a PGN, report on many games, score practice positions, or judge one move |
 
 ## Build
 
@@ -79,6 +79,24 @@ those it suggests an order for lessons; the numbers only order suggestions,
 they don't replace any lessons. `--last 20` keeps the most recent 20 games,
 `--side white` reports on one colour instead of a name, and `--json` prints it
 all as data.
+
+## Practice positions
+
+Practice is "here's a board, your move, play it out against the bot for a few
+moves, then review it". `coach practice` scores positions for that: how many
+moves to play, how hard it is, the moves that keep the advantage and how the
+best line pays off (mate, material, finishing a won endgame, or holding on).
+
+```sh
+cargo run --release -p coach-cli -- practice --file samples/practice-positions.txt
+cargo run --release -p coach-cli -- practice --pgn samples/games.pgn --player "Sample Player"
+cargo run --release -p coach-cli -- practice --file lichess_db_puzzle.csv --limit 1000 --json > practice.jsonl
+```
+
+`--file` takes one FEN per line or the Lichess puzzle CSV (CC0), whose ratings
+come along for checking the difficulty estimate. `--pgn` takes the positions
+just before the player's mistakes, so their own games turn into "your move"
+practice. Positions with nothing to play for are skipped.
 
 ## How a review works
 

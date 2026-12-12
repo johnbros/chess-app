@@ -1,0 +1,5 @@
+# One FEN per line. Try: coach practice --file samples/practice-positions.txt
+# Back rank mate
+6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1
+# Queen and king against king: finish it
+8/8/8/4k3/8/8/8/3QK3 w - - 0 1
