@@ -155,6 +155,25 @@ impl Game {
             Err(e) => Err(GameError::Io(e.to_string())),
         }
     }
+
+    /// Parse every game in a PGN string (a chess.com or Lichess export holds
+    /// many). A game that fails to parse is returned as its error, so one bad
+    /// game doesn't hide the rest.
+    pub fn all_from_pgn(pgn: &str) -> Vec<Result<Game, GameError>> {
+        let mut reader = Reader::new(pgn.as_bytes());
+        let mut out = Vec::new();
+        loop {
+            match reader.read_game(&mut GameVisitor) {
+                Ok(Some(result)) => out.push(result),
+                Ok(None) => break,
+                Err(e) => {
+                    out.push(Err(GameError::Io(e.to_string())));
+                    break;
+                }
+            }
+        }
+        out
+    }
 }
 
 /// FEN of a position, with an en passant square only when a capture is legal.
@@ -197,12 +216,7 @@ impl Visitor for GameVisitor {
         ControlFlow::Continue(Tags { headers: GameHeaders::default(), fen: None })
     }
 
-    fn tag(
-        &mut self,
-        tags: &mut Self::Tags,
-        name: &[u8],
-        value: RawTag<'_>,
-    ) -> ControlFlow<Self::Output> {
+    fn tag(&mut self, tags: &mut Self::Tags, name: &[u8], value: RawTag<'_>) -> ControlFlow<Self::Output> {
         let value = value.decode_utf8_lossy().trim().to_owned();
         let h = &mut tags.headers;
         let text = || (!value.is_empty() && value != "?").then(|| value.clone());
@@ -231,17 +245,14 @@ impl Visitor for GameVisitor {
                     .and_then(|f| f.into_position(CastlingMode::Standard).map_err(|e| e.to_string()));
                 match parsed {
                     Ok(pos) => pos,
-                    Err(e) => return ControlFlow::Break(Err(GameError::BadFen(format!("{fen}: {e}")))),
+                    Err(e) => {
+                        return ControlFlow::Break(Err(GameError::BadFen(format!("{fen}: {e}"))));
+                    }
                 }
             }
             None => Chess::default(),
         };
-        ControlFlow::Continue(Movetext {
-            headers: tags.headers,
-            pos: start.clone(),
-            start,
-            moves: Vec::new(),
-        })
+        ControlFlow::Continue(Movetext { headers: tags.headers, pos: start.clone(), start, moves: Vec::new() })
     }
 
     fn san(&mut self, mt: &mut Self::Movetext, san_plus: SanPlus) -> ControlFlow<Self::Output> {

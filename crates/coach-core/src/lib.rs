@@ -9,10 +9,12 @@ pub mod engine;
 pub mod explain;
 pub mod facts;
 pub mod game;
+pub mod report;
 pub mod review;
 
 pub use engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
 pub use explain::{ExplainError, ExplainRequest, Explainer, Explanation, TemplateExplainer};
 pub use facts::{Concept, Fact, Phase};
 pub use game::{Game, GameError, Side};
+pub use report::{GameInsights, PlayerReport, game_insights, opening_habits, player_report};
 pub use review::{GameReview, MissKind, MoveJudgement, ReviewOptions, Verdict, review_game};
