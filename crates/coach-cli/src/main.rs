@@ -988,6 +988,9 @@ fn print_review(r: &GameReview, explained: &[(usize, Explanation)]) {
     if let Some(event) = h.event.as_deref().filter(|e| !e.is_empty() && *e != "?") {
         println!("{event}{}", h.date.as_deref().map(|d| format!(", {d}")).unwrap_or_default());
     }
+    if let Some(o) = &r.opening {
+        println!("Opening: {} {} (by move {})", o.eco, o.name, o.ply.div_ceil(2));
+    }
     let depth = match (&r.options.limits.depth, &r.options.limits.movetime) {
         (Some(d), _) => format!("depth {d}"),
         (_, Some(t)) => format!("{} ms per position", t.as_millis()),
