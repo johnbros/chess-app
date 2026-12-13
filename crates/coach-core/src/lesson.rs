@@ -735,6 +735,15 @@ fn check_your_move(
         }
         (None, _) => None,
     };
+    // Mate lengths read from a search that reuses the hash of earlier moves
+    // come out longer than they are, so each move starts from a clear hash
+    // when lengths matter.
+    let judge = |engine: &mut dyn Engine, m: Move| {
+        if mate_limit.is_some() {
+            engine.new_game()?;
+        }
+        review::judge_move(engine, &pos, m, options)
+    };
     let mate_of = |m: Move, j: &MoveJudgement| mate_limit.and(mate_length(&pos, m, j));
     let too_slow = |mate: Option<i32>| mate_limit.is_some_and(|(_, limit)| mate.is_none_or(|l| l > limit));
 
@@ -747,7 +756,7 @@ fn check_your_move(
             continue;
         };
         listed.insert(m);
-        let j = review::judge_move(engine, &pos, m, options)?;
+        let j = judge(engine, m)?;
         // Measure against the multi-line search of this position, so all
         // moves are compared to the same best.
         let loss = loss_against(best_chance, &j);
@@ -790,7 +799,7 @@ fn check_your_move(
             continue;
         };
         listed.insert(m);
-        let j = review::judge_move(engine, &pos, m, options)?;
+        let j = judge(engine, m)?;
         let loss = loss_against(best_chance, &j);
         let mate = mate_of(m, &j);
         let slow = loss < WRONG_MIN_LOSS && too_slow(mate);
@@ -913,7 +922,14 @@ fn check_play_out(
         return Ok(None);
     };
     let fen = crate::game::fen(&pos);
-    let analysis = engine.analyse(&fen, &options.limits, 1)?;
+    // A mate in a few moves needs the same deeper search as mate_slack.
+    let limits = match (p.goal, options.limits.depth) {
+        (Goal::Checkmate, Some(d)) if d < MATE_CHECK_DEPTH => {
+            SearchLimits { depth: Some(MATE_CHECK_DEPTH), ..options.limits.clone() }
+        }
+        _ => options.limits.clone(),
+    };
+    let analysis = engine.analyse(&fen, &limits, 1)?;
     let Some(best) = analysis.best() else {
         issues.error("the engine found no move here");
         return Ok(None);

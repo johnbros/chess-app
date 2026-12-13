@@ -89,12 +89,16 @@ keeps the win loses no winning chance, so `accept_loss` alone can't tell a
 quick mate from a slow one. With `mate_slack = 2`, a move is accepted only if
 it keeps a forced mate no more than two moves longer than the fastest, and a
 listed wrong move may be one that still wins but too slowly (it then has no
-`miss`, since nothing was lost but time). The checker searches these
-positions at least 22 ply deep, whatever `--depth` says, because a shallow
-search gets mate lengths wrong by a move or two. Keep them close to the mate,
-within about six moves, so that search sees the whole mate. Feedback that
-says how slow a wrong move is should round ("about seven moves"), since
-long mates are where engines disagree most.
+`miss`, since nothing was lost but time).
+
+The checker searches these positions at least 22 ply deep, whatever
+`--depth` says, because a shallow search gets mate lengths wrong by a move or
+two. It also clears the engine's hash before each move, since a hash left
+over from other moves makes mates look longer. A `play_out` with goal
+`checkmate` gets the same deeper search. Keep these positions within about
+six moves of mate, so that search sees the whole mate. Feedback that says how
+slow a wrong move is should round ("about seven moves"), since long mates are
+where engines disagree most.
 
 ### play_out
 
