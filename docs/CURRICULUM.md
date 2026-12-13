@@ -12,7 +12,7 @@ who wins the middlegame and then takes forever to mate sees unit 5 early.
 
 Why this order: most games under 1200 are decided by a piece left hanging or
 a threat not seen, so the blunder check comes first and every later unit
-reuses it. Openings come next because a sound start avoids the early losses.
+reuses it. Openings come next because a sound start avoids the early losses, taught by their ideas rather than memorised lines.
 Tactics follow because they are the payoff of the blunder check turned around.
 Middlegame plans matter once games stop being decided by one-move tactics.
 The two endgame units close the path: winning a won position cleanly, and
@@ -31,18 +31,34 @@ do, what can they take, and what are my checks, captures and threats?
 | 1.4 | Checks, captures and threats | Forcing moves first, for both sides. Scan them in that order before choosing. |
 | 1.5 | The safety check | After you pick a move and before you play it: what can they do next? Catching the reply you didn't look at. |
 
-## Unit 2: Opening principles
+## Unit 2: Openings by their ideas
 
-Good starts without memorising lines.
+Openings are a few goals combined in different ways, so this unit teaches the
+goals and the kinds of opening they lead to instead of lines to memorise.
+Named openings appear only as examples and labels: the Italian, the Queen's
+Gambit or the Sicilian show up in the explanations, and game review is meant
+to tell you afterwards which opening your game was close to ("this was close
+to the Italian"), so names come up naturally without studying them. (Review
+doesn't name openings yet; that needs an opening name table, such as the
+Lichess openings list, added to the core.) The one place
+some memory pays off is the handful of early traps that win many games below
+1200, which get a lesson of their own.
 
 | # | Lesson | What you learn |
 | --- | --- | --- |
-| 2.1 | Fight for the center | Pawns and pieces on e4, d4, e5 and d5 give your pieces room and take it from theirs. |
-| 2.2 | Develop knights and bishops | Get your minor pieces out early, toward the center, before moving the same piece again. |
-| 2.3 | Castle and keep your king safe | Castle early, keep the pawns in front of your king, don't leave it in the middle once lines open. |
-| 2.4 | Don't move one piece twice or bring the queen out early | Tempo: every wasted move is a move they spend developing. Why an early queen gets chased. |
-| 2.5 | Gambits versus giving pawns away | A pawn given for fast development and open lines is a gambit; a pawn given for nothing is a loss. How to tell. |
-| 2.6 | Your first setup | One plan to play every game: the Italian (e4, Nf3, Bc4, c3, d3, castle) as White; 1...e5 against e4 and a solid ...d5, ...e6, ...Nf6, ...Be7 against d4 as Black. |
+| 2.1 | The three jobs of an opening | Take the center, develop knights and bishops, keep your king safe. Every early move should do at least one; the best do two. |
+| 2.2 | What a pawn move gives up | Pawns can't move back. Center pawns earn their move; the pawns in front of your king are its shelter. Why f6 and g4 lose games. |
+| 2.3 | Tempo: don't waste moves | Moving a piece twice and bringing the queen out early hand the opponent free moves. Developing with an attack gains one. |
+| 2.4 | Gambits and giving pawns away | A pawn given for development, the center or open lines is a gambit; a pawn given for nothing is lost. Accepting, declining, and not clinging to a gambit pawn. |
+| 2.5 | Early traps against f7 and f2 | Queen and bishop on f7 (Scholar's mate), knight and bishop on f7, Fool's mate. Spotting what their move aims at, and cashing in when they fall for it. |
+| 2.6 | Open games | 1.e4 e5 and friends (Italian, Ruy Lopez, Scotch as labels): the center opens early, so develop fast, castle, and expect tactics. Ends with the isolated pawn the center trades often leave, and the plan it gives each side. |
+| 2.7 | Closed games | 1.d4 d5 and locked centers (Queen's Gambit, London, French Advance as labels): develop behind your pawns, watch the b-pawn when a bishop leaves early, and plan the pawn break. Ends with the pawn chain and the rule of playing on the side your pawns point to. |
+| 2.8 | Counterattacking defenses | Let them have the center, then hit it (Sicilian, French, Caro-Kann, King's Indian, Alekhine as labels). Ends with the Sicilian structure: the half-open c-file and what each side does with it. |
+
+Positions in 2.1 to 2.4 and the family lessons usually accept several moves,
+because openings rarely have only one good move; the feedback says which job
+or plan each move serves. The trap positions are the exception: there one
+move saves the game or wins it.
 
 ## Unit 3: Tactics
 
