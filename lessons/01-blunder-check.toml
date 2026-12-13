@@ -1,0 +1,406 @@
+# Unit 1: Blunder check.
+# Format reference: docs/LESSONS.md. Check with: coach lessons check lessons/
+
+format = 1
+id = "blunder-check"
+number = 1
+title = "Blunder check"
+summary = "Most games under 1200 are decided by a piece left hanging or a threat nobody looked at. This unit builds one habit: before every move, ask what their last move does, then check that your own move is safe."
+level = [400, 1200]
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "their-move"
+title = "What does their move do?"
+key_idea = "Before you think about your own plan, ask what your opponent's last move attacks or threatens."
+topics = ["threats"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Every move your opponent makes is a message. Before you look for your own plan, ask one question: what does that move attack, and what does it threaten next? Most blunders happen because this question got skipped, not because the right move was hard to find."
+
+[[lesson.step]]
+kind = "example"
+text = "White's knight jumps to g5. It looks harmless, but together with the bishop it now hits f7 twice, and f7 is only defended by the king. Watch what happens when Black ignores it."
+fen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+[[lesson.step.move]]
+san = "Ng5"
+note = "The knight and bishop both aim at f7."
+[[lesson.step.move]]
+san = "d6"
+note = "Black plays a normal developing move and never asks what Ng5 wanted."
+[[lesson.step.move]]
+san = "Nxf7"
+note = "The knight takes on f7 and forks the queen and the rook."
+[[lesson.step.move]]
+san = "Qd7"
+note = "The queen has to move."
+[[lesson.step.move]]
+san = "Nxh8"
+note = "White wins a whole rook. One skipped question cost five points."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just played a6. What does that pawn want, and how do you answer?"
+fen = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+lead_in = ["a6"]
+hint = "Look at what the pawn on a6 attacks."
+[[lesson.step.answer]]
+move = "Ba4"
+feedback = "Right. The pawn attacked your bishop, so you step back and keep it aimed at the knight on c6."
+[[lesson.step.answer]]
+move = "Bxc6"
+feedback = "Good. You answer the threat by trading the bishop for the knight, which also leaves Black with doubled pawns."
+[[lesson.step.answer]]
+move = "Bc4"
+feedback = "Fine. The bishop is safe again and points at f7."
+[[lesson.step.answer]]
+move = "Be2"
+feedback = "Safe. The bishop is out of danger, though it is a little passive on e2."
+[[lesson.step.wrong]]
+move = "O-O"
+feedback = "Castling is a good habit, but a6 attacked your bishop. After axb5 you have lost a piece for nothing."
+[[lesson.step.wrong]]
+move = "d4"
+feedback = "A strong central move in general, but it ignores a6. Black takes the bishop with axb5."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just pushed e5. What is the pawn attacking?"
+fen = "rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 2 5"
+lead_in = ["e5"]
+hint = "Your knight on d4 is in the pawn's way."
+[[lesson.step.answer]]
+move = "Bb5+"
+feedback = "Nice. You answer with a check first, and the knight can move away after Black blocks."
+[[lesson.step.answer]]
+move = "Nb3"
+feedback = "Right. The knight was attacked by the pawn, so it steps back to a safe square."
+[[lesson.step.answer]]
+move = "Nf3"
+feedback = "Good. The knight gets out of the pawn's way and still covers the center."
+[[lesson.step.answer]]
+move = "Nf5"
+feedback = "Good. The knight escapes to an active square where it eyes d6 and g7."
+[[lesson.step.answer]]
+move = "Ndb5"
+feedback = "Fine. The knight is safe and points at d6."
+[[lesson.step.answer]]
+move = "Nde2"
+feedback = "Safe. The knight is out of danger, though it is a little passive."
+[[lesson.step.wrong]]
+move = "Be3"
+feedback = "Developing is good, but e5 attacked your knight on d4. After exd4 you are a piece down."
+[[lesson.step.wrong]]
+move = "Bg5"
+feedback = "The pin looks tempting, but the pawn on e5 takes your knight on d4 first."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's queen just came to h5. What is it threatening?"
+fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/8/PPPP1PPP/RNBQK1NR w KQkq - 2 3"
+lead_in = ["Qh5"]
+hint = "Count how many white pieces aim at f7."
+[[lesson.step.answer]]
+move = "g6"
+feedback = "Right. The queen and bishop threatened mate on f7. g6 kicks the queen and blocks its path."
+[[lesson.step.answer]]
+move = "Qe7"
+feedback = "Good. Your queen now defends f7, so the mate is off."
+[[lesson.step.answer]]
+move = "Qf6"
+feedback = "That defends f7 too. It works, though the queen can get in the way of your knight on g8."
+[[lesson.step.answer]]
+move = "Nh6"
+feedback = "It works. The knight on h6 guards f7, though it is a clumsy square for it."
+[[lesson.step.wrong]]
+move = "Nf6"
+feedback = "It attacks the queen, but it doesn't stop the threat. Qxf7 is checkmate."
+miss = "allowed_mate"
+[[lesson.step.wrong]]
+move = "d6"
+feedback = "A natural move, but Qxf7 is checkmate. The queen was aiming at f7, not at e5."
+miss = "allowed_mate"
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "hanging-pieces"
+title = "Hanging pieces"
+key_idea = "A piece is hanging when it can be taken for free. Look for theirs and protect yours."
+topics = ["hanging_pieces", "piece_values"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A piece is hanging when the other side can take it and lose nothing back. Pieces are worth roughly: pawn 1, knight 3, bishop 3, rook 5, queen 9. Taking a free piece is often the best move on the board, and leaving one of yours en prise is the most common way games are lost."
+
+[[lesson.step]]
+kind = "example"
+text = "White's knight jumps forward to g5, but nothing defends it there."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+[[lesson.step.move]]
+san = "e4"
+[[lesson.step.move]]
+san = "e5"
+[[lesson.step.move]]
+san = "Nf3"
+[[lesson.step.move]]
+san = "d6"
+note = "This pawn opens the diagonal from the queen to g5."
+[[lesson.step.move]]
+san = "Ng5"
+note = "The knight goes looking for f7, but the black queen can now reach g5."
+[[lesson.step.move]]
+san = "Qxg5"
+note = "Free knight. Nothing white can take back."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White just played Ng5, going after f7. What's the best answer?"
+fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+lead_in = ["Ng5"]
+hint = "Is the knight on g5 defended?"
+[[lesson.step.answer]]
+move = "Qxg5"
+feedback = "Yes. Nothing defends the knight, so you take it for free. The threat on f7 disappears with it."
+[[lesson.step.wrong]]
+move = "Nh6"
+feedback = "It defends f7, but you can just take the knight. Qxg5 wins a whole piece."
+[[lesson.step.wrong]]
+move = "d5"
+feedback = "It blocks the bishop, but you missed a free knight. Qxg5 wins it."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's bishop just landed on d7. How do you take it?"
+fen = "r2q1rk1/1p1B1ppp/p2b1n2/8/P1p5/7P/1P1Q1PP1/RNB2RK1 b - - 0 18"
+hint = "Two pieces can take. After each capture, what can White's queen do?"
+[[lesson.step.answer]]
+move = "Qxd7"
+feedback = "Right. The queen takes, and it still defends your bishop on d6."
+[[lesson.step.wrong]]
+move = "Nxd7"
+feedback = "You win the bishop, but your queen no longer guards d6. Qxd6 wins your bishop right back."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's knight is sitting on e5. Is it safe there?"
+fen = "r1bqk2r/1pp1bppp/p2p1n2/4N3/4P3/2N5/PPP1BPPP/R1BQK2R b KQkq - 0 10"
+hint = "Which of your pieces attacks e5?"
+[[lesson.step.answer]]
+move = "dxe5"
+feedback = "Yes. Your d6 pawn attacks e5 and nothing defends the knight, so you win it for free."
+[[lesson.step.wrong]]
+move = "O-O"
+feedback = "Castling is good, but the knight on e5 was free. dxe5 wins a piece."
+[[lesson.step.wrong]]
+move = "Nxe4"
+feedback = "You grab a pawn, but the knight on e5 was worth three. Take the knight first."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "counting"
+title = "Counting attackers and defenders"
+key_idea = "Before you capture, count attackers and defenders, and remember a cheap piece can win an expensive one."
+topics = ["counting", "piece_values"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A defended piece is not always safe, and an attacked piece is not always lost. Count how many of your pieces attack a square and how many of theirs defend it. If you have more attackers, the capture usually works. One more rule beats counting: if a cheaper piece attacks a more valuable one, the valuable piece is in trouble even when it is defended."
+fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+highlight = ["e5"]
+arrows = ["f3e5", "c6e5"]
+
+[[lesson.step]]
+kind = "example"
+text = "The e5 pawn is attacked once and defended once. Taking it doesn't win anything."
+fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+[[lesson.step.move]]
+san = "Nxe5"
+note = "One attacker against one defender."
+[[lesson.step.move]]
+san = "Nxe5"
+note = "Black takes back. White gave a knight for a pawn."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just played h6, attacking your bishop. Where should it go?"
+fen = "r1bq1rk1/ppp2ppp/2np1n2/2b1p1B1/2B1P3/2NP1N2/PPP2PPP/R2Q1RK1 b - - 3 7"
+lead_in = ["h6"]
+hint = "A pawn attacking a bishop wins it even if you defend it."
+[[lesson.step.answer]]
+move = "Bh4"
+feedback = "Good. The bishop steps back and keeps the pin on the knight."
+[[lesson.step.answer]]
+move = "Bxf6"
+feedback = "Fine. You trade the bishop for the knight before the pawn can take it."
+[[lesson.step.answer]]
+move = "Be3"
+feedback = "Safe. The bishop moves away from the pawn."
+[[lesson.step.answer]]
+move = "Bd2"
+feedback = "Safe, though the bishop is a little passive on d2."
+[[lesson.step.answer]]
+move = "Bc1"
+feedback = "Safe, but the bishop goes all the way home."
+[[lesson.step.wrong]]
+move = "Qd2"
+feedback = "Now the bishop is defended, but hxg5 still wins it. A pawn for a bishop is a bad trade for you, whatever the count."
+miss = "ignored_threat"
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Can White win the pawn on e5? Count, then choose a move."
+fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+hint = "How many pieces attack e5, and how many defend it?"
+[[lesson.step.answer]]
+move = "c3"
+feedback = "Good. You leave e5 alone, since the knight on c6 defends it, and prepare d4."
+[[lesson.step.answer]]
+move = "O-O"
+feedback = "Good. e5 is defended once and attacked once, so you castle instead."
+[[lesson.step.answer]]
+move = "d3"
+feedback = "Good. You defend e4 and develop calmly. e5 isn't free."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Good. You develop a piece instead of grabbing a defended pawn."
+[[lesson.step.answer]]
+move = "h3"
+feedback = "Fine. A quiet move that keeps Black's pieces off g4."
+[[lesson.step.answer]]
+move = "a4"
+feedback = "Fine. A quiet move that makes room for the bishop on a2."
+[[lesson.step.wrong]]
+move = "Nxe5"
+feedback = "One attacker against one defender: after Nxe5 you have given a knight for a pawn."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "forcing-moves"
+title = "Checks, captures and threats"
+key_idea = "Look at every check, capture and threat first, yours and theirs."
+topics = ["forcing_moves"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Forcing moves are checks, captures and threats. They leave the other side few choices, so they are where most tactics hide. Before you play a quiet move, list your checks, your captures and your threats. Then ask what theirs would be after your move."
+
+[[lesson.step]]
+kind = "example"
+text = "Black has just pinned the knight to the queen. White uses forcing moves to win anyway."
+fen = "rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5"
+[[lesson.step.move]]
+san = "Nxe5"
+note = "A capture, and it lets the pin happen on purpose."
+[[lesson.step.move]]
+san = "Bxd1"
+note = "Black grabs the queen without looking at White's checks."
+[[lesson.step.move]]
+san = "Bxf7+"
+note = "Check."
+[[lesson.step.move]]
+san = "Ke7"
+note = "The only move."
+[[lesson.step.move]]
+san = "Nd5#"
+note = "Checkmate. Three forcing moves beat a queen."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's knight just went back to f6. Find White's strongest forcing move."
+fen = "rnbqkb1r/pppp1ppp/8/4N3/4n3/8/PPPPQPPP/RNB1KB1R b KQkq - 1 4"
+lead_in = ["Nf6"]
+hint = "Your queen and Black's queen are on the same file."
+[[lesson.step.answer]]
+move = "Nc6+"
+feedback = "Yes. The knight gives a discovered check from your queen and attacks the queen on d8 at the same time. Black has to answer the check, and you take the queen."
+[[lesson.step.wrong]]
+move = "d4"
+feedback = "A solid move, but you had a discovered check. Nc6+ wins the queen."
+miss = "missed_tactic"
+[[lesson.step.wrong]]
+move = "Ng4+"
+feedback = "A discovered check, but the wrong one. Nc6+ checks and attacks the queen."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just played Nf6 to attack your queen. Check your captures first."
+fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+lead_in = ["Nf6"]
+hint = "What can your queen take, and with what support?"
+[[lesson.step.answer]]
+move = "Qxf7#"
+feedback = "Checkmate. The capture on f7 was also a check, and the bishop protects the queen."
+[[lesson.step.wrong]]
+move = "Qh4"
+feedback = "Saving the queen is natural, but you had mate in one: Qxf7#."
+miss = "missed_mate"
+[[lesson.step.wrong]]
+move = "Bxf7+"
+feedback = "A check, but you lose the queen to Nxh5. Qxf7 was checkmate."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "safety-check"
+title = "The safety check"
+key_idea = "Before you let go of the piece, ask: after my move, what are their checks, captures and threats?"
+topics = ["safety_check", "forcing_moves"]
+
+[[lesson.step]]
+kind = "explain"
+text = "This is the habit the whole unit builds. When you have picked a move, stop for a few seconds. Imagine it on the board and ask what your opponent's checks, captures and threats would be. If one of them hurts, find another move. Many tempting moves fail this test, and it takes seconds to run."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just put a knight on d4. The pawn on e5 looks free. Run the safety check before you take it."
+fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+lead_in = ["Nd4"]
+hint = "After Nxe5, what can Black's queen do?"
+[[lesson.step.answer]]
+move = "Nxd4"
+feedback = "Good. You trade off the strong knight, and nothing of yours is left loose."
+[[lesson.step.answer]]
+move = "O-O"
+feedback = "Good. You castle and leave the e5 bait alone."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Fine. You develop and leave the e5 bait alone."
+[[lesson.step.answer]]
+move = "d3"
+feedback = "Fine. You defend e4 and leave the e5 bait alone."
+[[lesson.step.wrong]]
+move = "Nxe5"
+feedback = "It fails the safety check. Qg5 attacks your knight and g2 at once. You can wriggle out with Bxf7+, but you still end up giving more than you took."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "The pawn on d5 looks free. Is it? Check Black's forcing moves after you take."
+fen = "r1bqkb1r/pppn1ppp/4pn2/3P2B1/3P4/2N5/PP2PPPP/R2QKBNR b KQkq - 0 5"
+lead_in = ["exd5"]
+hint = "After Nxd5 Nxd5 Bxd8, does Black have a check?"
+[[lesson.step.answer]]
+move = "e3"
+feedback = "Right. You develop and leave d5 alone. Taking it walks into a trap."
+[[lesson.step.answer]]
+move = "Qc2"
+feedback = "Good. A useful move that leaves the bait alone."
+[[lesson.step.answer]]
+move = "Nf3"
+feedback = "Good. You develop and don't fall for the free pawn."
+[[lesson.step.answer]]
+move = "Rc1"
+feedback = "Fine. The rook goes to the open file, and d5 stays a trap."
+[[lesson.step.answer]]
+move = "a3"
+feedback = "Fine. It keeps the bishop off b4 for good, which is exactly the trick behind the d5 bait."
+[[lesson.step.wrong]]
+move = "Nxd5"
+feedback = "It fails the safety check. After Nxd5 Bxd8 Bb4+, White has to block with the queen and Black wins it back with interest."
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "You are a piece up. Play five moves and run the safety check before each one, so you keep the extra piece."
+fen = "rnb1kbnr/ppp2ppp/3p2q1/4p3/3PP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 2 5"
+moves = 5
+goal = "keep_advantage"
+bot = 800

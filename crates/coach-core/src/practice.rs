@@ -207,7 +207,7 @@ fn score(pos: &Chess, analysis: &Analysis, pitfall: Option<Pitfall>) -> Option<P
 /// Where the best line pays off: the first checkmate, or the first quiet
 /// point (no capture next) at which the mover is up `PAYOFF_MATERIAL` on
 /// where they started.
-fn payoff(start: &Chess, pv: &[String], score: Score) -> Payoff {
+pub(crate) fn payoff(start: &Chess, pv: &[String], score: Score) -> Payoff {
     let side: Color = start.turn();
     let balance = |p: &Chess| crate::report::material_balance(p, side);
     let base = balance(start);

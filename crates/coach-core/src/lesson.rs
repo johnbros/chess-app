@@ -1,0 +1,1154 @@
+//! Lessons for the Learn path: the file format, loading, the engine checker
+//! and grading a move in a lesson position.
+//!
+//! A unit is one TOML file (see `docs/LESSONS.md` and the files in
+//! `lessons/`). Content is written ahead of time and checked here before it
+//! ships: every position and move must be legal, the engine must agree that
+//! the accepted moves are good and the wrong moves really lose, and when a
+//! wrong move's feedback names a kind of miss (a hung piece, an ignored
+//! threat) the engine's facts must find that same miss.
+//!
+//! At run time [`grade`] turns the engine's judgement of the player's move
+//! into feedback: the lesson's own words when the move was anticipated, the
+//! live explanation from engine facts when it wasn't.
+
+use std::collections::HashSet;
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use shakmaty::fen::Fen;
+use shakmaty::san::{San, SanPlus};
+use shakmaty::{CastlingMode, Chess, Move, Position, Square};
+
+use crate::engine::{Engine, EngineError, Score, SearchLimits};
+use crate::facts::{parse_uci, san_line};
+use crate::practice::{self, Payoff};
+use crate::review::{self, MissKind, MoveJudgement, ReviewOptions, Verdict};
+
+/// The format version this code reads.
+pub const FORMAT: u32 = 1;
+
+/// Default: a move may lose at most this much winning chance (0 to 1) and
+/// still be accepted. It matches the edge of the "good" verdict, so an
+/// accepted move is never called an inaccuracy in review.
+pub const ACCEPT_LOSS: f32 = 0.10;
+
+/// A listed wrong move must lose at least this much (the inaccuracy band).
+pub const WRONG_MIN_LOSS: f32 = 0.10;
+
+/// The best listed answer must be within this much of the engine's best
+/// move, or the lesson is teaching a second-best move.
+pub const TOP_ANSWER_MARGIN: f32 = 0.03;
+
+/// One unit of the curriculum, one file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unit {
+    pub format: u32,
+    pub id: String,
+    /// Place in the path, 1 for the first unit.
+    pub number: u32,
+    pub title: String,
+    pub summary: String,
+    /// Rating range the unit is written for, e.g. `[400, 1200]`.
+    pub level: [u16; 2],
+    #[serde(rename = "lesson", default)]
+    pub lessons: Vec<Lesson>,
+}
+
+/// One idea, taught, shown and practised.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Lesson {
+    /// Unique within the unit; the full id is `unit/lesson`.
+    pub id: String,
+    pub title: String,
+    /// The one sentence to remember.
+    pub key_idea: String,
+    pub topics: Vec<Topic>,
+    #[serde(rename = "step", default)]
+    pub steps: Vec<Step>,
+}
+
+/// One screen of a lesson.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Step {
+    /// Text, optionally with a board to look at.
+    Explain(Explain),
+    /// A short line played out on the board with a note on each move.
+    Example(Example),
+    /// "How would you move here?"
+    YourMove(YourMove),
+    /// Play a few moves against the bot, then review them.
+    PlayOut(PlayOut),
+}
+
+impl Step {
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Step::Explain(_) => "explain",
+            Step::Example(_) => "example",
+            Step::YourMove(_) => "your_move",
+            Step::PlayOut(_) => "play_out",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Explain {
+    pub text: String,
+    pub fen: Option<String>,
+    /// Squares to highlight, e.g. `["e5", "f7"]`.
+    #[serde(default)]
+    pub highlight: Vec<String>,
+    /// Arrows as from-to square pairs, e.g. `["f3e5"]`.
+    #[serde(default)]
+    pub arrows: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Example {
+    pub text: String,
+    pub fen: String,
+    #[serde(rename = "move")]
+    pub moves: Vec<LineMove>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LineMove {
+    pub san: String,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct YourMove {
+    pub prompt: String,
+    pub fen: String,
+    /// Moves played on the board (animated) before it's the player's turn,
+    /// usually the opponent's last move. SAN.
+    #[serde(default)]
+    pub lead_in: Vec<String>,
+    /// Shown on request before the player moves.
+    pub hint: Option<String>,
+    /// Override [`ACCEPT_LOSS`] for this position.
+    pub accept_loss: Option<f32>,
+    /// Accepted moves, the best first, each with its own feedback.
+    #[serde(rename = "answer")]
+    pub answers: Vec<Answer>,
+    /// Tempting moves that go wrong, with feedback naming the idea.
+    #[serde(rename = "wrong", default)]
+    pub wrong: Vec<Wrong>,
+}
+
+impl YourMove {
+    pub fn accept_loss(&self) -> f32 {
+        self.accept_loss.unwrap_or(ACCEPT_LOSS)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answer {
+    #[serde(rename = "move")]
+    pub mv: String,
+    pub feedback: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wrong {
+    #[serde(rename = "move")]
+    pub mv: String,
+    pub feedback: String,
+    /// The kind of miss the feedback describes. When set, the engine's facts
+    /// must find the same kind.
+    pub miss: Option<MissKind>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlayOut {
+    pub prompt: String,
+    pub fen: String,
+    #[serde(default)]
+    pub lead_in: Vec<String>,
+    /// How many of the player's moves before the review.
+    pub moves: u8,
+    pub goal: Goal,
+    /// Rough strength of the bot, as a rating.
+    pub bot: Option<u16>,
+}
+
+/// What a play-out asks for; the checker confirms the position offers it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Goal {
+    /// Force checkmate within the stretch.
+    Checkmate,
+    /// Come out at least two pawns up within the stretch.
+    WinMaterial,
+    /// Keep a winning position winning (endgames).
+    Convert,
+    /// Stay better: don't give the edge away.
+    KeepAdvantage,
+    /// Hold a worse position to a draw.
+    Draw,
+}
+
+/// The idea a lesson is about. The full vocabulary for the curriculum in
+/// `docs/CURRICULUM.md`; a tag outside it is a format error.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Topic {
+    // Unit 1
+    Threats,
+    HangingPieces,
+    PieceValues,
+    Counting,
+    ForcingMoves,
+    SafetyCheck,
+    // Unit 2
+    Center,
+    Development,
+    KingSafety,
+    Tempo,
+    Gambits,
+    OpeningSetup,
+    // Unit 3
+    Fork,
+    Pin,
+    Skewer,
+    DiscoveredAttack,
+    RemovingTheDefender,
+    Overloading,
+    BackRank,
+    // Unit 4
+    PieceActivity,
+    Trades,
+    OpenFiles,
+    PawnStructure,
+    KingAttack,
+    // Unit 5
+    BasicMates,
+    LadderMate,
+    Stalemate,
+    Conversion,
+    Opposition,
+    PassedPawns,
+    // Unit 6
+    PerpetualCheck,
+    InsufficientMaterial,
+    DrawnEndings,
+    RookEndgames,
+    Fortress,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum LessonError {
+    #[error("could not read the unit: {0}")]
+    Parse(String),
+    #[error("unit format {found} isn't supported (this build reads format {FORMAT})")]
+    Format { found: u32 },
+}
+
+impl Unit {
+    /// Parse a unit file. Only the TOML shape is checked here; run
+    /// [`check_structure`] and [`check_unit`] for the rest.
+    pub fn from_toml(text: &str) -> Result<Unit, LessonError> {
+        let unit: Unit = toml::from_str(text).map_err(|e| LessonError::Parse(e.to_string()))?;
+        if unit.format != FORMAT {
+            return Err(LessonError::Format { found: unit.format });
+        }
+        Ok(unit)
+    }
+
+    pub fn lesson(&self, id: &str) -> Option<&Lesson> {
+        self.lessons.iter().find(|l| l.id == id)
+    }
+}
+
+/// The position after `fen` and the lead-in moves.
+pub fn position(fen: &str, lead_in: &[String]) -> Result<Chess, String> {
+    let mut pos: Chess = fen
+        .parse::<Fen>()
+        .map_err(|e| format!("bad FEN {fen:?}: {e}"))?
+        .into_position(CastlingMode::Standard)
+        .map_err(|e| format!("illegal position {fen:?}: {e}"))?;
+    for san in lead_in {
+        let m = parse_san(&pos, san).ok_or_else(|| format!("lead-in move {san} isn't legal"))?;
+        pos.play_unchecked(m);
+    }
+    Ok(pos)
+}
+
+/// A move in SAN, or None if it isn't legal in `pos`.
+pub fn parse_san(pos: &Chess, san: &str) -> Option<Move> {
+    san.parse::<San>().ok()?.to_move(pos).ok()
+}
+
+fn san_of(pos: &Chess, m: Move) -> String {
+    SanPlus::from_move(pos.clone(), m).to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Checking
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Warning,
+    Error,
+}
+
+/// One problem found in a unit.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Issue {
+    pub severity: Severity,
+    /// Lesson id, when the issue is inside a lesson.
+    pub lesson: Option<String>,
+    /// 1-based step number within the lesson.
+    pub step: Option<usize>,
+    pub message: String,
+}
+
+impl fmt::Display for Issue {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let level = match self.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        write!(f, "{level}")?;
+        match (&self.lesson, self.step) {
+            (Some(l), Some(s)) => write!(f, " [{l} step {s}]")?,
+            (Some(l), None) => write!(f, " [{l}]")?,
+            _ => {}
+        }
+        write!(f, ": {}", self.message)
+    }
+}
+
+/// What the engine said about one listed move.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MoveCheck {
+    pub san: String,
+    /// True for a listed answer, false for a listed wrong move.
+    pub accepted: bool,
+    pub loss: f32,
+    pub verdict: Verdict,
+    pub miss: Option<MissKind>,
+    /// Their best reply and what follows, after this move.
+    pub refutation: Vec<String>,
+}
+
+/// What the engine said about one position, for the author to read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PositionCheck {
+    pub lesson: String,
+    pub step: usize,
+    pub kind: String,
+    pub fen: String,
+    /// Evaluation for the side to move.
+    pub eval: Score,
+    pub best_line: Vec<String>,
+    /// Every move the engine found within the accepted margin (SAN).
+    pub good_moves: Vec<String>,
+    pub moves: Vec<MoveCheck>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CheckReport {
+    pub unit: String,
+    pub engine: String,
+    pub lessons: usize,
+    pub positions: Vec<PositionCheck>,
+    pub issues: Vec<Issue>,
+}
+
+impl CheckReport {
+    pub fn errors(&self) -> usize {
+        self.issues
+            .iter()
+            .filter(|i| i.severity == Severity::Error)
+            .count()
+    }
+    pub fn warnings(&self) -> usize {
+        self.issues
+            .iter()
+            .filter(|i| i.severity == Severity::Warning)
+            .count()
+    }
+    pub fn passed(&self) -> bool {
+        self.errors() == 0
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CheckOptions {
+    pub limits: SearchLimits,
+    /// Lines per position, used to find good moves the lesson doesn't list.
+    pub multipv: u32,
+}
+
+impl Default for CheckOptions {
+    fn default() -> Self {
+        CheckOptions {
+            limits: SearchLimits::depth(18),
+            multipv: 5,
+        }
+    }
+}
+
+struct Issues {
+    list: Vec<Issue>,
+    lesson: Option<String>,
+    step: Option<usize>,
+}
+
+impl Issues {
+    fn push(&mut self, severity: Severity, message: impl Into<String>) {
+        self.list.push(Issue {
+            severity,
+            lesson: self.lesson.clone(),
+            step: self.step,
+            message: message.into(),
+        });
+    }
+    fn error(&mut self, message: impl Into<String>) {
+        self.push(Severity::Error, message);
+    }
+    fn warn(&mut self, message: impl Into<String>) {
+        self.push(Severity::Warning, message);
+    }
+}
+
+fn blank(s: &str) -> bool {
+    s.trim().is_empty()
+}
+
+fn check_square(issues: &mut Issues, s: &str, what: &str) {
+    if s.parse::<Square>().is_err() {
+        issues.error(format!("{what} {s:?} isn't a square"));
+    }
+}
+
+/// Everything that can be checked without an engine: ids, required text,
+/// legal positions and moves, sensible thresholds.
+pub fn check_structure(unit: &Unit) -> Vec<Issue> {
+    let mut issues = Issues {
+        list: Vec::new(),
+        lesson: None,
+        step: None,
+    };
+    if blank(&unit.id) || blank(&unit.title) || blank(&unit.summary) {
+        issues.error("the unit needs an id, a title and a summary");
+    }
+    if unit.level[0] >= unit.level[1] {
+        issues.error("level should be [low, high]");
+    }
+    if unit.lessons.is_empty() {
+        issues.error("the unit has no lessons");
+    }
+    let mut ids = HashSet::new();
+    for lesson in &unit.lessons {
+        issues.lesson = Some(lesson.id.clone());
+        issues.step = None;
+        if !ids.insert(lesson.id.as_str()) {
+            issues.error("duplicate lesson id");
+        }
+        if blank(&lesson.id) || blank(&lesson.title) || blank(&lesson.key_idea) {
+            issues.error("a lesson needs an id, a title and a key idea");
+        }
+        if lesson.topics.is_empty() {
+            issues.error("a lesson needs at least one topic");
+        }
+        if !lesson.steps.iter().any(|s| matches!(s, Step::Explain(_))) {
+            issues.error("a lesson starts by explaining the idea: add an explain step");
+        }
+        let your_moves = lesson
+            .steps
+            .iter()
+            .filter(|s| matches!(s, Step::YourMove(_)))
+            .count();
+        match your_moves {
+            0 => issues.error("a lesson needs at least one your_move position"),
+            1 => issues
+                .warn("only one your_move position; two to four give the idea a chance to stick"),
+            _ => {}
+        }
+        for (i, step) in lesson.steps.iter().enumerate() {
+            issues.step = Some(i + 1);
+            check_step_structure(&mut issues, step);
+        }
+    }
+    issues.list
+}
+
+fn check_step_structure(issues: &mut Issues, step: &Step) {
+    match step {
+        Step::Explain(e) => {
+            if blank(&e.text) {
+                issues.error("empty text");
+            }
+            if let Some(fen) = &e.fen
+                && let Err(msg) = position(fen, &[])
+            {
+                issues.error(msg);
+            }
+            for s in &e.highlight {
+                check_square(issues, s, "highlight");
+            }
+            for a in &e.arrows {
+                let ok = a.len() == 4
+                    && a[..2].parse::<Square>().is_ok()
+                    && a[2..].parse::<Square>().is_ok();
+                if !ok {
+                    issues.error(format!("arrow {a:?} should be two squares, like \"f3e5\""));
+                }
+            }
+            if (!e.highlight.is_empty() || !e.arrows.is_empty()) && e.fen.is_none() {
+                issues.error("highlights and arrows need a board (fen)");
+            }
+        }
+        Step::Example(e) => {
+            if blank(&e.text) {
+                issues.error("empty text");
+            }
+            if e.moves.is_empty() {
+                issues.error("an example needs at least one move");
+            }
+            match position(&e.fen, &[]) {
+                Err(msg) => issues.error(msg),
+                Ok(mut pos) => {
+                    for (n, lm) in e.moves.iter().enumerate() {
+                        match parse_san(&pos, &lm.san) {
+                            Some(m) => pos.play_unchecked(m),
+                            None => {
+                                issues.error(format!(
+                                    "example move {} ({}) isn't legal",
+                                    n + 1,
+                                    lm.san
+                                ));
+                                break;
+                            }
+                        }
+                        if lm.note.as_deref().is_some_and(blank) {
+                            issues.error(format!("example move {} has an empty note", n + 1));
+                        }
+                    }
+                }
+            }
+        }
+        Step::YourMove(y) => {
+            if blank(&y.prompt) {
+                issues.error("empty prompt");
+            }
+            if y.answers.is_empty() {
+                issues.error("no accepted answers");
+            }
+            let accept = y.accept_loss();
+            if !(0.0..=0.30).contains(&accept) {
+                issues.error(format!("accept_loss {accept} is outside 0 to 0.30"));
+            }
+            let pos = match position(&y.fen, &y.lead_in) {
+                Ok(p) => p,
+                Err(msg) => return issues.error(msg),
+            };
+            if pos.is_game_over() {
+                return issues.error("the position is already over: no move to make");
+            }
+            let mut seen = HashSet::new();
+            let listed = y
+                .answers
+                .iter()
+                .map(|a| (&a.mv, &a.feedback))
+                .chain(y.wrong.iter().map(|w| (&w.mv, &w.feedback)));
+            for (mv, feedback) in listed {
+                match parse_san(&pos, mv) {
+                    None => issues.error(format!("{mv} isn't legal in this position")),
+                    Some(m) => {
+                        if !seen.insert(m) {
+                            issues.error(format!("{mv} is listed twice"));
+                        }
+                    }
+                }
+                if blank(feedback) {
+                    issues.error(format!("{mv} has no feedback"));
+                }
+            }
+        }
+        Step::PlayOut(p) => {
+            if blank(&p.prompt) {
+                issues.error("empty prompt");
+            }
+            if !(1..=10).contains(&p.moves) {
+                issues.error("moves should be 1 to 10");
+            }
+            match position(&p.fen, &p.lead_in) {
+                Err(msg) => issues.error(msg),
+                Ok(pos) if pos.is_game_over() => issues.error("the position is already over"),
+                Ok(_) => {}
+            }
+        }
+    }
+}
+
+/// Check a unit against an engine: the structure first, then every
+/// your_move and play_out position. Returns the issues and what the engine
+/// saw in each position.
+pub fn check_unit(
+    unit: &Unit,
+    engine: &mut dyn Engine,
+    options: &CheckOptions,
+    progress: &mut dyn FnMut(usize, usize),
+) -> Result<CheckReport, EngineError> {
+    let structural = check_structure(unit);
+    let broken: HashSet<(Option<String>, Option<usize>)> = structural
+        .iter()
+        .filter(|i| i.severity == Severity::Error)
+        .map(|i| (i.lesson.clone(), i.step))
+        .collect();
+    let mut issues = Issues {
+        list: structural,
+        lesson: None,
+        step: None,
+    };
+    let mut positions = Vec::new();
+
+    let total = unit
+        .lessons
+        .iter()
+        .flat_map(|l| &l.steps)
+        .filter(|s| matches!(s, Step::YourMove(_) | Step::PlayOut(_)))
+        .count();
+    let mut done = 0;
+    let review_options = ReviewOptions {
+        limits: options.limits.clone(),
+        multipv: options.multipv,
+        ..Default::default()
+    };
+
+    for lesson in &unit.lessons {
+        issues.lesson = Some(lesson.id.clone());
+        for (i, step) in lesson.steps.iter().enumerate() {
+            issues.step = Some(i + 1);
+            if !matches!(step, Step::YourMove(_) | Step::PlayOut(_)) {
+                continue;
+            }
+            done += 1;
+            progress(done, total);
+            // Structure errors already reported; the engine can't help.
+            if broken.contains(&(issues.lesson.clone(), issues.step)) {
+                continue;
+            }
+            engine.new_game()?;
+            let check = match step {
+                Step::YourMove(y) => check_your_move(&mut issues, engine, &review_options, y)?,
+                Step::PlayOut(p) => check_play_out(&mut issues, engine, options, p)?,
+                _ => unreachable!(),
+            };
+            if let Some(mut c) = check {
+                c.lesson = lesson.id.clone();
+                c.step = i + 1;
+                c.kind = step.kind().into();
+                positions.push(c);
+            }
+        }
+    }
+
+    Ok(CheckReport {
+        unit: unit.id.clone(),
+        engine: engine.name(),
+        lessons: unit.lessons.len(),
+        positions,
+        issues: issues.list,
+    })
+}
+
+fn check_your_move(
+    issues: &mut Issues,
+    engine: &mut dyn Engine,
+    options: &ReviewOptions,
+    y: &YourMove,
+) -> Result<Option<PositionCheck>, EngineError> {
+    let Ok(pos) = position(&y.fen, &y.lead_in) else {
+        return Ok(None);
+    };
+    let fen = crate::game::fen(&pos);
+    let analysis = engine.analyse(&fen, &options.limits, options.multipv.max(1))?;
+    let Some(best) = analysis.best() else {
+        issues.error("the engine found no move here");
+        return Ok(None);
+    };
+    let best_chance = best.score.win_chance() as f32;
+    let accept = y.accept_loss();
+
+    let mut moves = Vec::new();
+    let mut listed: HashSet<Move> = HashSet::new();
+    let mut top_answer_loss = f32::MAX;
+
+    for answer in &y.answers {
+        let Some(m) = parse_san(&pos, &answer.mv) else {
+            continue;
+        };
+        listed.insert(m);
+        let j = review::judge_move(engine, &pos, m, options)?;
+        // Measure against the multi-line search of this position, so all
+        // moves are compared to the same best.
+        let loss = loss_against(best_chance, &j);
+        top_answer_loss = top_answer_loss.min(loss);
+        if loss > accept {
+            issues.error(format!(
+                "answer {} loses {:.0}% winning chance ({}, eval {} for the mover); accepted moves may lose at most {:.0}%. Engine line after it: {}",
+                answer.mv,
+                loss * 100.0,
+                j.verdict.name(),
+                j.eval_after.display(),
+                accept * 100.0,
+                j.refutation.join(" ")
+            ));
+        }
+        moves.push(MoveCheck {
+            san: answer.mv.clone(),
+            accepted: true,
+            loss,
+            verdict: j.verdict,
+            miss: j.miss,
+            refutation: j.refutation,
+        });
+    }
+
+    for wrong in &y.wrong {
+        let Some(m) = parse_san(&pos, &wrong.mv) else {
+            continue;
+        };
+        listed.insert(m);
+        let j = review::judge_move(engine, &pos, m, options)?;
+        let loss = loss_against(best_chance, &j);
+        if loss < WRONG_MIN_LOSS {
+            issues.error(format!(
+                "wrong move {} only loses {:.0}% winning chance (eval {} for the mover); the engine thinks it's fine",
+                wrong.mv,
+                loss * 100.0,
+                j.eval_after.display()
+            ));
+        } else if let Some(expected) = wrong.miss
+            && j.miss != Some(expected)
+        {
+            issues.error(format!(
+                "wrong move {}: the feedback says \"{}\" but the engine's facts say {}. Line: {}",
+                wrong.mv,
+                expected.name(),
+                j.miss.map_or("no miss", MissKind::name),
+                j.refutation.join(" ")
+            ));
+        }
+        moves.push(MoveCheck {
+            san: wrong.mv.clone(),
+            accepted: false,
+            loss,
+            verdict: j.verdict,
+            miss: j.miss,
+            refutation: j.refutation,
+        });
+    }
+
+    if top_answer_loss > TOP_ANSWER_MARGIN && top_answer_loss != f32::MAX {
+        let best_san = san_line(&pos, &best.pv, 1).pop().unwrap_or_default();
+        issues.error(format!(
+            "the engine's best move {best_san} is clearly better than every listed answer (the best listed loses {:.0}%)",
+            top_answer_loss * 100.0
+        ));
+    }
+
+    let mut good_moves = Vec::new();
+    for line in &analysis.lines {
+        let Some(m) = line.pv.first().and_then(|u| parse_uci(&pos, u)) else {
+            continue;
+        };
+        if best_chance - line.score.win_chance() as f32 <= accept {
+            good_moves.push(san_of(&pos, m));
+            if !listed.contains(&m) {
+                issues.warn(format!(
+                    "{} is also good here (eval {}) and isn't listed; it will get generated feedback",
+                    san_of(&pos, m),
+                    line.score.display()
+                ));
+            }
+        }
+    }
+    let legal = pos.legal_moves().len();
+    if good_moves.len() >= options.multipv as usize && legal > options.multipv as usize {
+        issues.warn(format!(
+            "at least {} moves keep the evaluation; the position may not test the idea",
+            good_moves.len()
+        ));
+    }
+
+    Ok(Some(PositionCheck {
+        lesson: String::new(),
+        step: 0,
+        kind: String::new(),
+        fen,
+        eval: best.score,
+        best_line: san_line(&pos, &best.pv, 8),
+        good_moves,
+        moves,
+    }))
+}
+
+/// Winning chance a judged move gives up against the best line of the
+/// position's own multi-line search. The best move loses nothing.
+fn loss_against(best_chance: f32, j: &MoveJudgement) -> f32 {
+    if j.verdict == Verdict::Best {
+        0.0
+    } else {
+        (best_chance - j.win_chance_after).max(0.0)
+    }
+}
+
+fn check_play_out(
+    issues: &mut Issues,
+    engine: &mut dyn Engine,
+    options: &CheckOptions,
+    p: &PlayOut,
+) -> Result<Option<PositionCheck>, EngineError> {
+    let Ok(pos) = position(&p.fen, &p.lead_in) else {
+        return Ok(None);
+    };
+    let fen = crate::game::fen(&pos);
+    let analysis = engine.analyse(&fen, &options.limits, 1)?;
+    let Some(best) = analysis.best() else {
+        issues.error("the engine found no move here");
+        return Ok(None);
+    };
+    let chance = best.score.win_chance();
+    let plies = u32::from(p.moves) * 2;
+    let ok = match p.goal {
+        Goal::Checkmate => matches!(best.score, Score::Mate(n) if n > 0 && n <= i32::from(p.moves)),
+        Goal::WinMaterial => match practice::payoff(&pos, &best.pv, best.score) {
+            Payoff::Mate { plies: n } | Payoff::Material { plies: n, .. } => n <= plies,
+            _ => false,
+        },
+        Goal::Convert => chance >= practice::WON,
+        Goal::KeepAdvantage => chance >= 0.60,
+        Goal::Draw => matches!(best.score, Score::Cp(cp) if cp.abs() <= 80),
+    };
+    if !ok {
+        issues.error(format!(
+            "goal {:?} doesn't fit the position: eval {} for the mover, line {}",
+            p.goal,
+            best.score.display(),
+            san_line(&pos, &best.pv, 8).join(" ")
+        ));
+    }
+    Ok(Some(PositionCheck {
+        lesson: String::new(),
+        step: 0,
+        kind: String::new(),
+        fen,
+        eval: best.score,
+        best_line: san_line(&pos, &best.pv, 8),
+        good_moves: Vec::new(),
+        moves: Vec::new(),
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// Grading at run time
+
+/// Where the words come from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "source", content = "text", rename_all = "snake_case")]
+pub enum Feedback {
+    /// Written for this position in the lesson.
+    Authored(String),
+    /// Not anticipated: explain from the engine's judgement (facts, line).
+    Generated,
+}
+
+/// The result of the player's move in a your_move position.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Grade {
+    pub accepted: bool,
+    pub feedback: Feedback,
+    /// The engine's judgement, for the board (refutation line, best move).
+    pub judgement: MoveJudgement,
+}
+
+/// Grade a move the player made in a your_move position, given the engine's
+/// judgement of it ([`review::judge_move`] on the same position). Listed
+/// answers are always accepted and listed wrong moves never are, since the
+/// checker confirmed both; anything else is accepted when it loses no more
+/// than the position's accept margin.
+pub fn grade(step: &YourMove, pos: &Chess, judgement: MoveJudgement) -> Grade {
+    let played = parse_san(pos, &judgement.played.san);
+    let same = |mv: &str| played.is_some() && parse_san(pos, mv) == played;
+    if let Some(a) = step.answers.iter().find(|a| same(&a.mv)) {
+        return Grade {
+            accepted: true,
+            feedback: Feedback::Authored(a.feedback.clone()),
+            judgement,
+        };
+    }
+    if let Some(w) = step.wrong.iter().find(|w| same(&w.mv)) {
+        return Grade {
+            accepted: false,
+            feedback: Feedback::Authored(w.feedback.clone()),
+            judgement,
+        };
+    }
+    let accepted = judgement.win_chance_loss <= step.accept_loss();
+    Grade {
+        accepted,
+        feedback: Feedback::Generated,
+        judgement,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{Analysis, EngineLine};
+    use std::collections::HashMap;
+
+    const UNIT: &str = r#"
+format = 1
+id = "test"
+number = 1
+title = "Test unit"
+summary = "For tests."
+level = [400, 1200]
+
+[[lesson]]
+id = "hanging"
+title = "Hanging pieces"
+key_idea = "Take what's free."
+topics = ["hanging_pieces"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A piece nothing defends can be taken."
+fen = "4k3/8/8/3n4/8/8/8/3QK3 w - - 0 1"
+highlight = ["d5"]
+arrows = ["d1d5"]
+
+[[lesson.step]]
+kind = "example"
+text = "White takes the knight."
+fen = "4k3/8/8/3n4/8/8/8/3QK3 w - - 0 1"
+[[lesson.step.move]]
+san = "Qxd5"
+note = "Free."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Your move."
+fen = "4k3/8/8/3n4/8/8/8/3QK3 w - - 0 1"
+[[lesson.step.answer]]
+move = "Qxd5"
+feedback = "Free knight."
+[[lesson.step.wrong]]
+move = "Qd4"
+feedback = "The knight was free."
+miss = "missed_tactic"
+"#;
+
+    /// The shipped lessons parse and pass the structure checks; the engine
+    /// checks run in CI through `coach lessons check`.
+    #[test]
+    fn shipped_lessons_are_well_formed() {
+        const SHIPPED: &[(&str, &str)] = &[(
+            "01-blunder-check",
+            include_str!("../../../lessons/01-blunder-check.toml"),
+        )];
+        for (name, text) in SHIPPED {
+            let unit = Unit::from_toml(text).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let errors: Vec<String> = check_structure(&unit)
+                .into_iter()
+                .filter(|i| i.severity == Severity::Error)
+                .map(|i| i.to_string())
+                .collect();
+            assert!(errors.is_empty(), "{name}: {errors:?}");
+        }
+    }
+
+    #[test]
+    fn parses_and_structure_is_clean() {
+        let unit = Unit::from_toml(UNIT).unwrap();
+        assert_eq!(unit.lessons.len(), 1);
+        assert_eq!(unit.lessons[0].steps.len(), 3);
+        let issues = check_structure(&unit);
+        assert!(
+            issues.iter().all(|i| i.severity == Severity::Warning),
+            "{issues:?}"
+        );
+    }
+
+    #[test]
+    fn unknown_fields_and_topics_are_rejected() {
+        let bad = UNIT.replace("topics = [\"hanging_pieces\"]", "topics = [\"made_up\"]");
+        assert!(Unit::from_toml(&bad).is_err());
+        let bad = UNIT.replace("key_idea =", "colour = \"red\"\nkey_idea =");
+        assert!(Unit::from_toml(&bad).is_err());
+        let bad = UNIT.replace("format = 1", "format = 9");
+        assert!(matches!(
+            Unit::from_toml(&bad),
+            Err(LessonError::Format { found: 9 })
+        ));
+    }
+
+    #[test]
+    fn illegal_moves_are_structure_errors() {
+        let bad = UNIT.replace("move = \"Qd4\"", "move = \"Qh8\"");
+        let unit = Unit::from_toml(&bad).unwrap();
+        let issues = check_structure(&unit);
+        assert!(
+            issues
+                .iter()
+                .any(|i| i.severity == Severity::Error && i.message.contains("Qh8")),
+            "{issues:?}"
+        );
+        let bad = UNIT.replace("san = \"Qxd5\"", "san = \"Nf3\"");
+        let issues = check_structure(&Unit::from_toml(&bad).unwrap());
+        assert!(
+            issues.iter().any(|i| i.message.contains("isn't legal")),
+            "{issues:?}"
+        );
+    }
+
+    /// An engine that answers from a table of FEN -> lines.
+    struct TableEngine(HashMap<String, Analysis>);
+    impl Engine for TableEngine {
+        fn name(&self) -> String {
+            "table".into()
+        }
+        fn analyse(
+            &mut self,
+            fen: &str,
+            _: &SearchLimits,
+            _: u32,
+        ) -> Result<Analysis, EngineError> {
+            self.0
+                .get(fen)
+                .cloned()
+                .ok_or_else(|| EngineError::BadPosition(fen.into()))
+        }
+    }
+
+    fn lines(v: &[(Score, &[&str])]) -> Analysis {
+        Analysis {
+            lines: v
+                .iter()
+                .enumerate()
+                .map(|(i, (s, pv))| EngineLine {
+                    rank: i as u32 + 1,
+                    depth: 18,
+                    score: *s,
+                    pv: pv.iter().map(|m| m.to_string()).collect(),
+                    wdl: None,
+                })
+                .collect(),
+        }
+    }
+
+    fn table() -> TableEngine {
+        let start = "4k3/8/8/3n4/8/8/8/3QK3 w - - 0 1";
+        let after_take = "4k3/8/8/3Q4/8/8/8/4K3 b - - 0 1";
+        let after_qd4 = "4k3/8/8/3n4/3Q4/8/8/4K3 b - - 1 1";
+        let mut t = HashMap::new();
+        t.insert(
+            start.into(),
+            lines(&[
+                (Score::Cp(900), &["d1d5", "e8f8"]),
+                (Score::Cp(600), &["d1d4"]),
+            ]),
+        );
+        t.insert(after_take.into(), lines(&[(Score::Cp(-900), &["e8f8"])]));
+        t.insert(after_qd4.into(), lines(&[(Score::Cp(-50), &["d5f6"])]));
+        TableEngine(t)
+    }
+
+    #[test]
+    fn engine_check_passes_a_sound_position() {
+        let unit = Unit::from_toml(UNIT).unwrap();
+        let mut engine = table();
+        let report =
+            check_unit(&unit, &mut engine, &CheckOptions::default(), &mut |_, _| {}).unwrap();
+        let errors: Vec<_> = report
+            .issues
+            .iter()
+            .filter(|i| i.severity == Severity::Error)
+            .collect();
+        // The declared miss kind must match what the facts find; with this
+        // table the facts call Qd4 a missed tactic (the free knight).
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(report.positions.len(), 1);
+        let p = &report.positions[0];
+        assert!(p.moves[0].accepted && p.moves[0].loss == 0.0);
+        assert!(!p.moves[1].accepted && p.moves[1].loss > 0.3);
+    }
+
+    #[test]
+    fn engine_check_flags_a_bad_answer() {
+        let swapped = UNIT
+            .replace(
+                "move = \"Qxd5\"\nfeedback = \"Free knight.\"",
+                "move = \"Qd4\"\nfeedback = \"Centralised.\"",
+            )
+            .replace(
+                "move = \"Qd4\"\nfeedback = \"The knight was free.\"\nmiss = \"missed_tactic\"",
+                "move = \"Qxd5\"\nfeedback = \"No.\"",
+            );
+        let unit = Unit::from_toml(&swapped).unwrap();
+        let mut engine = table();
+        let report =
+            check_unit(&unit, &mut engine, &CheckOptions::default(), &mut |_, _| {}).unwrap();
+        let text: Vec<String> = report.issues.iter().map(|i| i.to_string()).collect();
+        assert!(
+            text.iter().any(|t| t.contains("answer Qd4 loses")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter()
+                .any(|t| t.contains("wrong move Qxd5 only loses")),
+            "{text:?}"
+        );
+        assert!(
+            text.iter()
+                .any(|t| t.contains("clearly better than every listed answer")),
+            "{text:?}"
+        );
+        assert!(!report.passed());
+    }
+
+    #[test]
+    fn grading_uses_authored_feedback_first() {
+        let unit = Unit::from_toml(UNIT).unwrap();
+        let Step::YourMove(y) = &unit.lessons[0].steps[2] else {
+            panic!()
+        };
+        let pos = position(&y.fen, &y.lead_in).unwrap();
+        let mut engine = table();
+        let opts = ReviewOptions::default();
+        let take = parse_san(&pos, "Qxd5").unwrap();
+        let g = grade(
+            y,
+            &pos,
+            review::judge_move(&mut engine, &pos, take, &opts).unwrap(),
+        );
+        assert!(g.accepted);
+        assert_eq!(g.feedback, Feedback::Authored("Free knight.".into()));
+        let qd4 = parse_san(&pos, "Qd4").unwrap();
+        let g = grade(
+            y,
+            &pos,
+            review::judge_move(&mut engine, &pos, qd4, &opts).unwrap(),
+        );
+        assert!(!g.accepted);
+    }
+}
