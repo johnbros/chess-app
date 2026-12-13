@@ -104,7 +104,7 @@ error.
 - Unit 1: `threats`, `hanging_pieces`, `piece_values`, `counting`,
   `forcing_moves`, `safety_check`
 - Unit 2: `center`, `development`, `king_safety`, `tempo`, `gambits`,
-  `opening_setup`
+  `opening_traps`, `open_games`, `closed_games`, `counterattack`
 - Unit 3: `fork`, `pin`, `skewer`, `discovered_attack`,
   `removing_the_defender`, `overloading`, `back_rank`
 - Unit 4: `piece_activity`, `trades`, `open_files`, `pawn_structure`,

@@ -102,8 +102,8 @@ practice. Positions with nothing to play for are skipped.
 ## Lessons
 
 The Learn path is a curriculum of six units
-([docs/CURRICULUM.md](docs/CURRICULUM.md)): blunder check, opening
-principles, tactics, middlegame plans, endgames when ahead and endgames when
+([docs/CURRICULUM.md](docs/CURRICULUM.md)): blunder check, openings
+by their ideas, tactics, middlegame plans, endgames when ahead and endgames when
 behind. Each unit is a TOML file in `lessons/` written in the format in
 [docs/LESSONS.md](docs/LESSONS.md): an explanation, an example on the board,
 then "your move" positions with the accepted moves, the tempting wrong ones

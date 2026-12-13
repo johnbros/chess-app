@@ -218,7 +218,10 @@ pub enum Topic {
     KingSafety,
     Tempo,
     Gambits,
-    OpeningSetup,
+    OpeningTraps,
+    OpenGames,
+    ClosedGames,
+    Counterattack,
     // Unit 3
     Fork,
     Pin,
@@ -962,10 +965,16 @@ miss = "missed_tactic"
     /// checks run in CI through `coach lessons check`.
     #[test]
     fn shipped_lessons_are_well_formed() {
-        const SHIPPED: &[(&str, &str)] = &[(
-            "01-blunder-check",
-            include_str!("../../../lessons/01-blunder-check.toml"),
-        )];
+        const SHIPPED: &[(&str, &str)] = &[
+            (
+                "01-blunder-check",
+                include_str!("../../../lessons/01-blunder-check.toml"),
+            ),
+            (
+                "02-openings",
+                include_str!("../../../lessons/02-openings.toml"),
+            ),
+        ];
         for (name, text) in SHIPPED {
             let unit = Unit::from_toml(text).unwrap_or_else(|e| panic!("{name}: {e}"));
             let errors: Vec<String> = check_structure(&unit)

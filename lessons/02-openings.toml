@@ -1,0 +1,795 @@
+# Unit 2: Openings by their ideas.
+# Format reference: docs/LESSONS.md. Check with: coach lessons check lessons/
+#
+# Openings are taught as a few goals combined in different ways, not as lines
+# to memorise. Named openings appear only as labels for what the player is
+# already doing; game review uses the same labels ("this was close to the
+# Italian") after the game.
+
+format = 1
+id = "openings"
+number = 2
+title = "Openings by their ideas"
+summary = "Every opening is the same few goals in a different order: take the center, get your pieces out, and keep your king safe. This unit teaches those goals, the three kinds of opening they lead to, and the early traps that win a lot of games below 1200."
+level = [400, 1600]
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "three-jobs"
+title = "The three jobs of an opening"
+key_idea = "In the first ten moves, every move should help take the center, bring a new piece out, or make your king safe."
+topics = ["center", "development", "king_safety"]
+
+[[lesson.step]]
+kind = "explain"
+text = "An opening has three jobs. Take the center: pawns and pieces on or aimed at e4, d4, e5 and d5 give your pieces room and take it from theirs. Develop: bring knights and bishops off the back rank, toward the middle. Keep your king safe: castle, usually within the first ten moves. A good opening move does at least one of these, and the best ones do two at once. You don't need the names of openings to play them well; you need to know which job each move does."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+highlight = ["e4", "d4", "e5", "d5"]
+
+[[lesson.step]]
+kind = "example"
+text = "A calm, sound start for both sides. Watch which job each move does."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+[[lesson.step.move]]
+san = "e4"
+note = "Center. It also opens lines for the queen and the light-squared bishop."
+[[lesson.step.move]]
+san = "e5"
+note = "Black takes an equal share of the center."
+[[lesson.step.move]]
+san = "Nf3"
+note = "Develops a knight toward the center and attacks e5. Two jobs in one move."
+[[lesson.step.move]]
+san = "Nc6"
+note = "Develops and defends e5. Also two jobs."
+[[lesson.step.move]]
+san = "Bc4"
+note = "Develops the bishop to a square where it aims at f7, the weakest point near Black's king."
+[[lesson.step.move]]
+san = "Bc5"
+note = "Black does the same, aiming at f2."
+[[lesson.step.move]]
+san = "O-O"
+note = "King safety, and the rook comes toward the center."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Develops and attacks e4."
+[[lesson.step.move]]
+san = "d3"
+note = "Defends e4 and opens a path for the other bishop. After eight moves both sides have done all three jobs or are one move away."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black answered your e4 with e5. Pick your second move, and know which job it does."
+fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+lead_in = ["e5"]
+hint = "A move that develops a piece and attacks something does two jobs at once."
+[[lesson.step.answer]]
+move = "Nf3"
+feedback = "Great. The knight develops toward the center and attacks the pawn on e5, so Black has to spend a move on it. This is the most popular move here for that reason."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Good. A knight comes out toward the center and guards e4 and d5."
+[[lesson.step.answer]]
+move = "Bc4"
+feedback = "Good. The bishop develops and aims at f7, the square only Black's king defends."
+[[lesson.step.answer]]
+move = "d4"
+feedback = "Fine. You strike at the center right away. After exd4, take back with a piece and keep developing; if you take with the queen, expect it to be chased."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's bishop just pinned your knight to the queen. Pick a move that does one of the three jobs."
+fen = "rnbqkb1r/ppp2ppp/4pn2/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4"
+lead_in = ["Bg5"]
+hint = "Which of your pieces still sit on the back rank, and which one could also break the pin?"
+[[lesson.step.answer]]
+move = "Be7"
+feedback = "Right. The bishop develops, breaks the pin on the knight, and gets you one move from castling. Three jobs' worth of progress in one move."
+[[lesson.step.answer]]
+move = "Nbd7"
+feedback = "Good. The other knight develops and backs up the one on f6. Your king still needs the bishop to move before you can castle."
+[[lesson.step.answer]]
+move = "c6"
+feedback = "Fine. It makes d5 rock solid. It's a pawn move, so remember to get your bishop out and castle soon."
+[[lesson.step.answer]]
+move = "Bb4"
+feedback = "Fine. The bishop develops with a pin of its own on White's knight, and you're ready to castle."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Both sides have two pieces out. Which job is left for you, and which move does it?"
+fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/3P1N2/PPP2PPP/RNBQK2R b KQkq - 0 4"
+lead_in = ["Nf6"]
+hint = "Count: your knights, your bishops, your king. What hasn't happened yet?"
+[[lesson.step.answer]]
+move = "O-O"
+feedback = "Yes. Your king is safe and the rook joins the game. Castling early means you never have to worry about it later."
+[[lesson.step.answer]]
+move = "c3"
+feedback = "Good. It prepares d4 to take more of the center, and gives your bishop a retreat on c2 or b3. Castle soon after."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Good. Another piece comes out toward the center. Castling is next."
+[[lesson.step.answer]]
+move = "h3"
+feedback = "It works. It keeps Black's bishop off g4, but it does none of the three jobs, so castle next move."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "pawn-moves"
+title = "What a pawn move gives up"
+key_idea = "A pawn can never move back. Every pawn move takes some squares and gives up others for good, so make the center pawns count and leave the pawns in front of your king alone."
+topics = ["center", "king_safety", "pawn_structure"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Pieces can go back; pawns can't. When a pawn moves, the squares it used to guard stay unguarded for the rest of the game. Center pawns (d and e) are worth it: they take space and open lines for your bishops and queen. Edge pawns mostly cost time. The f, g and h pawns in front of your king are its shelter: moving them early opens diagonals straight at your king. One or two center pawn moves, then pieces, is a good rule."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+highlight = ["f2", "g2", "f7", "g7"]
+
+[[lesson.step]]
+kind = "example"
+text = "Black defends e5 with a pawn instead of a piece. The pawn on f6 guards e5, but it also stops guarding the diagonal to Black's king."
+fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+[[lesson.step.move]]
+san = "f6"
+note = "It looks solid, but the e8-h5 diagonal is now open."
+[[lesson.step.move]]
+san = "Nxe5"
+note = "White gives the knight anyway."
+[[lesson.step.move]]
+san = "fxe5"
+note = "If Black takes..."
+[[lesson.step.move]]
+san = "Qh5+"
+note = "...the queen checks down the diagonal the f-pawn used to cover."
+[[lesson.step.move]]
+san = "Ke7"
+note = "g6 would lose the rook on h8 to Qxe5+, so the king has to walk."
+[[lesson.step.move]]
+san = "Qxe5+"
+note = "White has two pawns for the knight and Black's king is stuck in the middle of the board, where White's attack is very strong. Nc6 or d6 instead of f6 would have avoided all of it."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Your first move was f3. Black played e5. Pick a second move, and think about what each pawn move leaves open."
+fen = "rnbqkbnr/pppppppp/8/8/8/5P2/PPPPP1PP/RNBQKBNR b KQkq - 0 1"
+lead_in = ["e5"]
+hint = "f3 opened the diagonal from h4 to your king. Don't open it any further."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Good. You develop a piece and leave your king's pawns alone."
+[[lesson.step.answer]]
+move = "e3"
+feedback = "Good. It takes a share of the center and opens a path for your bishop, and the pawn on e3 doesn't weaken your king further."
+[[lesson.step.answer]]
+move = "e4"
+feedback = "Fine. You take the center. Keep in mind that f3 already loosened your king, so after e4 Black's queen can check on h4 and you'll need g3."
+[[lesson.step.answer]]
+move = "c3"
+feedback = "It works. It prepares d4, though it's a slow move after a loosening one like f3."
+[[lesson.step.wrong]]
+move = "g4"
+feedback = "Now both pawns in front of your king are gone. Qh4 is checkmate: the queen checks along the diagonal f3 and g4 used to block, and nothing can block or capture."
+miss = "allowed_mate"
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's queen came out early to h5. It attacks your pawn on e5. Defend it, and don't create a new weakness doing it."
+fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+lead_in = ["Qh5"]
+hint = "Before you push a pawn at the queen, ask what that pawn stops guarding."
+[[lesson.step.answer]]
+move = "Nc6"
+feedback = "Best. A piece defends e5 and develops at the same time, and your pawns stay where they are."
+[[lesson.step.answer]]
+move = "d6"
+feedback = "Good. The pawn defends e5 and opens a path for your bishop. Keep an eye on f7: White's bishop may come to c4."
+[[lesson.step.answer]]
+move = "Qe7"
+feedback = "It works. The queen guards e5 and f7, though it blocks your bishop for now."
+[[lesson.step.answer]]
+move = "Nf6"
+feedback = "Fine. You give up e5 for speed: after Qxe5+ Be7 you have two pieces out and White's queen will be chased again."
+[[lesson.step.wrong]]
+move = "g6"
+feedback = "Kicking the queen feels natural, but the g7 pawn was blocking the diagonal from e5 to your rook on h8. Qxe5+ checks your king and attacks the rook at the same time."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "tempo"
+title = "Tempo: don't waste moves"
+key_idea = "Each move is a tempo. Moving a piece twice, or bringing the queen out to be chased, hands your opponent free moves to develop."
+topics = ["tempo", "development"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A tempo is one move. In the opening both sides race to get their pieces out, so a move that does nothing new is a move the opponent gets for free. Two habits waste the most tempi: moving the same piece again before the others are out, and bringing the queen out early, where every knight and bishop can attack it and make it move again. When you develop a piece and attack something at the same time, you gain a tempo."
+
+[[lesson.step]]
+kind = "example"
+text = "Black takes back on d5 with the queen. Count how many times it has to move while White develops."
+fen = "rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2"
+[[lesson.step.move]]
+san = "Qxd5"
+note = "The queen is out on move two."
+[[lesson.step.move]]
+san = "Nc3"
+note = "White develops a knight and attacks the queen. That's a gained tempo."
+[[lesson.step.move]]
+san = "Qa5"
+note = "The queen moves again."
+[[lesson.step.move]]
+san = "d4"
+note = "White takes the center and opens a path for the bishop."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Black's first developed piece."
+[[lesson.step.move]]
+san = "Nf3"
+note = "White has the center and two knights out, and the bishops come next. Black has one piece out and has spent three moves on the queen."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just took on d5 with the queen. How do you make that queen cost Black time?"
+fen = "rnbqkbnr/ppp1pppp/8/3P4/8/8/PPPP1PPP/RNBQKBNR b KQkq - 0 2"
+lead_in = ["Qxd5"]
+hint = "Look for a developing move that attacks the queen."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Exactly. The knight develops and attacks the queen, so Black spends the next move on the queen instead of on a new piece."
+[[lesson.step.answer]]
+move = "d4"
+feedback = "Good. You take the center and free your bishop. Nc3 next comes with a threat to the queen."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Your knight is out and your e-pawn is in the center. What's the best way to spend your third move?"
+fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+lead_in = ["Nc6"]
+hint = "Bring out something new instead of moving the knight again."
+[[lesson.step.answer]]
+move = "d4"
+feedback = "Great. You open the center while Black's pieces are still at home. After exd4 Nxd4 your knight sits in the middle of the board."
+[[lesson.step.answer]]
+move = "Bb5"
+feedback = "Good. The bishop develops and attacks the knight that defends e5, and you're ready to castle."
+[[lesson.step.answer]]
+move = "Bc4"
+feedback = "Good. The bishop develops toward f7 and you're ready to castle."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Good. A second knight comes out toward the center."
+[[lesson.step.wrong]]
+move = "Ng5"
+feedback = "Moving the same knight twice already costs a tempo, and here it costs the knight too: Black's queen takes it on g5, because the e-pawn moved and opened the diagonal from d8."
+miss = "hung_piece"
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You brought your queen out on move two and now g6 attacks it. It has to move again. Where is it most useful?"
+fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+lead_in = ["g6"]
+hint = "If the queen has to move anyway, make it threaten something."
+[[lesson.step.answer]]
+move = "Qf3"
+feedback = "The best of a bad job. The queen moves with a threat, Qxf7 mate again, so Black has to spend a move answering it. Still, you've moved your queen twice while Black develops."
+[[lesson.step.answer]]
+move = "Qe2"
+feedback = "Fine. The queen is safe and guards e4. Next time, develop knights and bishops first and you won't have to spend two moves on the queen."
+[[lesson.step.answer]]
+move = "Qd1"
+feedback = "Safe. The queen goes home, which honestly admits Qh5 was two wasted tempi. Black gets a free lead in development."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "gambits"
+title = "Gambits and giving pawns away"
+key_idea = "A pawn given for faster development, the center or open lines against the king is a gambit. A pawn given for none of those is just a lost pawn."
+topics = ["gambits", "tempo"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A gambit gives up a pawn on purpose to get something back: a lead in development, a big center, or open lines toward the enemy king. Giving a pawn 'to see if they take it' is not a gambit unless you can name what you get for it. When someone offers you a gambit, you have three good choices: take it and give it back later when that suits you, take it and develop fast, or decline it with a solid move. The bad choice is taking it and then spending move after move trying to keep it."
+
+[[lesson.step]]
+kind = "example"
+text = "A real gambit. White gives the b-pawn to gain time for the center."
+fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+[[lesson.step.move]]
+san = "b4"
+note = "The pawn attacks Black's bishop and offers itself."
+[[lesson.step.move]]
+san = "Bxb4"
+note = "Black takes."
+[[lesson.step.move]]
+san = "c3"
+note = "With tempo: the pawn attacks the bishop again, and prepares d4."
+[[lesson.step.move]]
+san = "Ba5"
+note = "The bishop moves a second time."
+[[lesson.step.move]]
+san = "d4"
+note = "White gets two big center pawns and quick development for one pawn. That's what a gambit buys."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White just offered the b-pawn. Take it or decline it, but know what you're doing."
+fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+lead_in = ["b4"]
+hint = "Both taking and declining are fine. What does each one cost you?"
+[[lesson.step.answer]]
+move = "Bxb4"
+feedback = "Good. You take the pawn. Expect c3 and d4 with tempo, and be ready to give the pawn back to finish developing and castle."
+[[lesson.step.answer]]
+move = "Bb6"
+feedback = "Good. You decline and keep your bishop on its good diagonal toward f2. White's b-pawn is just a little loose now."
+[[lesson.step.answer]]
+move = "Nxb4"
+feedback = "Fine. The knight takes, and after c3 it will move again. You're a pawn up, but watch the time it costs."
+[[lesson.step.answer]]
+move = "Be7"
+feedback = "Fine. A solid way to decline. The bishop is a bit more passive on e7 than on b6."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White offers the c-pawn. This one's called the Queen's Gambit. What do you do?"
+fen = "rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w KQkq - 0 2"
+lead_in = ["c4"]
+hint = "If you take, don't try to keep the pawn forever. If you decline, keep d5 strong."
+[[lesson.step.answer]]
+move = "e6"
+feedback = "Good. You decline and support d5 with a pawn, and your dark-squared bishop can come out. Your light-squared bishop on c8 gets stuck behind the e6 pawn for a while; that's the price."
+[[lesson.step.answer]]
+move = "c6"
+feedback = "Good. You support d5 and keep the c8 bishop free to come out."
+[[lesson.step.answer]]
+move = "dxc4"
+feedback = "Fine. You take, but this pawn usually comes back: White plays e3 and Bxc4. Use the time to develop, not to hold on to the pawn."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black took on c4 and is now holding on to the pawn with b5. How do you make that cost Black?"
+fen = "rnbqkbnr/ppp1pppp/8/8/2pP4/4P3/PP3PPP/RNBQKBNR b KQkq - 0 3"
+lead_in = ["b5"]
+hint = "Attack the pawn that holds the extra pawn."
+[[lesson.step.answer]]
+move = "a4"
+feedback = "Right. The pawn on b5 is the support, so you attack it. Black can't keep both pawns, and every move Black spends on them is a move not spent developing."
+[[lesson.step.answer]]
+move = "Nf3"
+feedback = "Fine. You develop first and leave a4 for next move. Black's queenside pawns aren't going anywhere."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "early-traps"
+title = "Early traps against f7 and f2"
+key_idea = "Early on, f7 and f2 are guarded only by the king. When the enemy queen, bishop or knight aims at that square, deal with it before anything else."
+topics = ["opening_traps", "threats", "king_safety"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A handful of traps win a lot of games below 1200, and nearly all of them hit one square: f7 for Black, f2 for White. At the start only the king guards it. A queen on h5 or f3 plus a bishop on c4 threatens mate there; a knight on g5 plus a bishop on c4 threatens to win material there. The fix is always to ask what their last move aims at, then block the line, guard the square, or hit back with a stronger threat. You don't need to memorise traps by name, just know where they point."
+fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+highlight = ["f7"]
+arrows = ["h5f7", "c4f7"]
+
+[[lesson.step]]
+kind = "example"
+text = "The four-move checkmate, often called Scholar's mate."
+fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+[[lesson.step.move]]
+san = "Bc4"
+note = "The bishop aims at f7."
+[[lesson.step.move]]
+san = "Nc6"
+note = "A normal developing move."
+[[lesson.step.move]]
+san = "Qh5"
+note = "Now the queen aims at f7 too. Two attackers, one defender."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Black attacks the queen and forgets about f7."
+[[lesson.step.move]]
+san = "Qxf7#"
+note = "Checkmate. g6, Qe7 or Qf6 on the previous move would have stopped it."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You stopped Qh5 with g6. Now the queen came back to f3, aiming at f7 again. What do you do?"
+fen = "r1bqkbnr/pppp1p1p/2n3p1/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR w KQkq - 0 4"
+lead_in = ["Qf3"]
+hint = "Count the white pieces aiming at f7. Block the line or add a defender."
+[[lesson.step.answer]]
+move = "Nf6"
+feedback = "Best. The knight blocks the queen's line to f7 and develops. Your next moves are Bg7 and castling."
+[[lesson.step.answer]]
+move = "Qf6"
+feedback = "It works. The queens face each other and f7 is guarded. It takes the f6 square from your knight, though."
+[[lesson.step.answer]]
+move = "Qe7"
+feedback = "It works. The queen guards f7, and your knight can still go to f6 next."
+[[lesson.step.wrong]]
+move = "Bg7"
+feedback = "A natural developing move, but it ignores the queen. Qxf7 is checkmate."
+miss = "allowed_mate"
+[[lesson.step.wrong]]
+move = "d6"
+feedback = "It frees your bishop, but f7 is still attacked twice and defended once. Qxf7 is checkmate."
+miss = "allowed_mate"
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's knight just jumped to g5. With the bishop on c4, it now hits f7 twice. How do you stop it?"
+fen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+lead_in = ["Ng5"]
+hint = "You can't guard f7 enough in one move. Can you block the bishop's line instead?"
+[[lesson.step.answer]]
+move = "d5"
+feedback = "Right. The pawn blocks the bishop's diagonal to f7 and attacks it. After exd5, play Na5 to chase the bishop. You may lose a pawn, but you keep a healthy position and quick development."
+[[lesson.step.wrong]]
+move = "h6"
+feedback = "Kicking the knight is too slow. Nxf7 takes the pawn and forks your queen and the rook on h8."
+[[lesson.step.wrong]]
+move = "d6"
+feedback = "It opens your bishop but doesn't block anything. Nxf7 forks your queen and rook."
+[[lesson.step.wrong]]
+move = "Be7"
+feedback = "Getting ready to castle is good in general, but f7 falls first. Nxf7 forks your queen and rook."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White opened with f3 and now g4. Look at the diagonal toward White's king."
+fen = "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2"
+lead_in = ["g4"]
+hint = "Which of your pieces can reach h4?"
+[[lesson.step.answer]]
+move = "Qh4#"
+feedback = "Checkmate in two moves, called Fool's mate. The f and g pawns used to block the h4-e1 diagonal, and with both gone nothing can stop the check."
+[[lesson.step.wrong]]
+move = "d5"
+feedback = "A good move in most openings, but here you miss Qh4, which is checkmate."
+miss = "missed_mate"
+[[lesson.step.wrong]]
+move = "Nc6"
+feedback = "Developing is good, but there's mate on the board. Qh4 ends the game."
+miss = "missed_mate"
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "Black played h6 instead of answering the attack on f7. Take what the trap gives you and keep it for three moves."
+fen = "r1bqkb1r/pppp1ppp/2n2n2/4p1N1/2B1P3/8/PPPP1PPP/RNBQK2R b KQkq - 5 4"
+lead_in = ["h6"]
+moves = 3
+goal = "win_material"
+bot = 800
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "open-games"
+title = "Open games: fast pieces, early fights"
+key_idea = "When both sides start with the e-pawn, the center opens early. Develop fast, castle quickly, and expect tactics against f7 and f2."
+topics = ["open_games", "development", "center", "pawn_structure"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Openings come in three families, sorted by what they aim for. The first is open games: usually 1.e4 e5, where both sides put a pawn in the center and the center pawns soon trade off with d4 or d5. Lines open quickly, so the side that develops faster and castles first usually gets the play, and early tactics on f7 and f2 are common. The Italian (Bc4), the Ruy Lopez (Bb5) and the Scotch (an early d4) are names for open games; they're all the same three jobs with the bishop on a different square."
+fen = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+arrows = ["f1c4", "f1b5", "d2d4"]
+
+[[lesson.step]]
+kind = "example"
+text = "An open game in action: White breaks in the center with d4 and Black hits right back with d5."
+fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
+[[lesson.step.move]]
+san = "c3"
+note = "Prepares d4 with pawn support."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Black develops and hits e4."
+[[lesson.step.move]]
+san = "d4"
+note = "The center break. It attacks e5 and the bishop behind it."
+[[lesson.step.move]]
+san = "exd4"
+note = "Black trades and opens the center."
+[[lesson.step.move]]
+san = "cxd4"
+note = "White has two center pawns for now."
+[[lesson.step.move]]
+san = "Bb4+"
+note = "The bishop escapes with check."
+[[lesson.step.move]]
+san = "Bd2"
+note = "Block and offer a trade."
+[[lesson.step.move]]
+san = "Bxd2+"
+note = "Black trades."
+[[lesson.step.move]]
+san = "Nbxd2"
+note = "White recaptures and develops."
+[[lesson.step.move]]
+san = "d5"
+note = "Black's own center break, so White's center can't roll forward."
+[[lesson.step.move]]
+san = "exd5"
+note = "White trades."
+[[lesson.step.move]]
+san = "Nxd5"
+note = "Ten moves in, the center is wide open and every piece has lines to use."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "A typical open game. Choose your plan: open the center now, or build first."
+fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R b KQkq - 0 4"
+lead_in = ["Nf6"]
+hint = "c3 was played to support a pawn move in the center."
+[[lesson.step.answer]]
+move = "d3"
+feedback = "Good. The slow way: defend e4, develop, castle, and play d4 later. Many strong players prefer this quieter version."
+[[lesson.step.answer]]
+move = "d4"
+feedback = "Good. The direct way: open the center while Black's king is still on e8. Be ready for Bb4+ and a fight for the center."
+[[lesson.step.answer]]
+move = "b4"
+feedback = "Fine. You gain space on the queenside and chase the bishop, but your center and king still need attention."
+[[lesson.step.answer]]
+move = "O-O"
+feedback = "It works: if Black takes on e4, Bd5 wins the pawn back. Castling is rarely wrong, though d3 or d4 first keeps things simpler."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White just pushed d4, hitting e5 and, behind it, your bishop. How do you answer?"
+fen = "r1bqk2r/pppp1ppp/2n2n2/2b1p3/2B1P3/2P2N2/PP1P1PPP/RNBQK2R w KQkq - 1 5"
+lead_in = ["d4"]
+hint = "If the e-pawn stays, d4 can take on c5 or e5. Trade first."
+[[lesson.step.answer]]
+move = "exd4"
+feedback = "Right. Trade in the center. After cxd4, your bishop gets out with check on b4, and you're ready to hit back with d5."
+[[lesson.step.wrong]]
+move = "d6"
+feedback = "It keeps e5 defended, but the bishop on c5 is still attacked. dxc5 wins it."
+[[lesson.step.wrong]]
+move = "Nxe4"
+feedback = "Grabbing the pawn leaves your bishop hanging. dxc5 takes it, and your knight on e4 is the next target."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "In this open game White put the bishop on b5, then a4, and castled. What's your move?"
+fen = "r1bqkb1r/1ppp1ppp/p1n2n2/4p3/B3P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 5"
+lead_in = ["O-O"]
+hint = "You haven't castled yet and White has. Which move gets you closer?"
+[[lesson.step.answer]]
+move = "Be7"
+feedback = "Good. The bishop develops and you can castle next. This is the most common move here."
+[[lesson.step.answer]]
+move = "b5"
+feedback = "Good. You push the bishop away from your knight with tempo. The pawn can't come back, so the queenside is a bit looser now."
+[[lesson.step.answer]]
+move = "Nxe4"
+feedback = "Fine. You take the pawn and open the center. White gets play with Re1 and d4, so follow up with ...b5 and ...d5 to get your pieces out."
+[[lesson.step.answer]]
+move = "Bc5"
+feedback = "Fine. An active square for the bishop, aiming at f2. Castle next."
+
+[[lesson.step]]
+kind = "explain"
+text = "After the example's trades, White's d-pawn has no pawns beside it on the c or e files. That's an isolated pawn, and it decides the plans for both sides. White's pieces get open files and the e5 square, so White plays for an attack: rook to e1, knight to e5, bishop aiming at the king. Black blockades the pawn by putting a piece on d5, trades pieces, and aims at the pawn later, when it's easier to win. Open games often end the opening this way: lines open, pieces active, and the pawn structure telling you what to do next."
+fen = "r1bqk2r/ppp2ppp/2n5/3n4/2BP4/5N2/PP1N1PPP/R2QK2R w KQkq - 0 10"
+highlight = ["d4", "d5", "e5"]
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "closed-games"
+title = "Closed games: slow build-up and pawn breaks"
+key_idea = "When the center pawns lock together, there's no rush. Develop behind your pawns, keep the pawn chain safe, and plan the pawn break that opens the side you want."
+topics = ["closed_games", "center", "pawn_structure"]
+
+[[lesson.step]]
+kind = "explain"
+text = "The second family is closed games, usually starting 1.d4 d5. Here the center pawns block each other instead of trading, so the game is slower and there are fewer early tactics. The fight is about pawn breaks: a pawn move like c4 or c5, e4 or e5, that attacks the other side's pawns and opens a file. Pieces develop behind the pawns, both sides castle, and then each side plays the break that suits it. The Queen's Gambit and the London are names for closed games. One thing to watch: when a bishop leaves c1 or c8 early, the b-pawn behind it can be left without a guard."
+
+[[lesson.step]]
+kind = "example"
+text = "A typical closed start. Nobody rushes; both sides develop behind their pawns and castle."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+[[lesson.step.move]]
+san = "d4"
+note = "Center, and it's defended by the queen, so it's harder to attack than e4."
+[[lesson.step.move]]
+san = "d5"
+note = "Black blocks it."
+[[lesson.step.move]]
+san = "c4"
+note = "The first pawn break: it attacks d5 from the side."
+[[lesson.step.move]]
+san = "e6"
+note = "Black keeps the pawn on d5 with another pawn."
+[[lesson.step.move]]
+san = "Nc3"
+note = "Develops and adds pressure on d5."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Develops and defends d5."
+[[lesson.step.move]]
+san = "Bg5"
+note = "Pins the knight that guards d5."
+[[lesson.step.move]]
+san = "Be7"
+note = "Unpins and gets ready to castle."
+[[lesson.step.move]]
+san = "e3"
+note = "Opens a path for the other bishop."
+[[lesson.step.move]]
+san = "O-O"
+note = "Black's king is safe. The center is still locked; the game will be decided by who times the next pawn break better, like Black's ...c5 or ...e5."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's dark-squared bishop left c1 early, and Black's queen now hits b2 and d4. How do you cover both?"
+fen = "r1bqkbnr/pp2pppp/2n5/2pp4/3P1B2/4PN2/PPP2PPP/RN1QKB1R b KQkq - 2 4"
+lead_in = ["Qb6"]
+hint = "Look for a developing move that guards b2 or makes taking it bad for Black."
+[[lesson.step.answer]]
+move = "Nc3"
+feedback = "Right. The knight develops and covers b5 and d5. If Black grabs b2 anyway, Nxd5 threatens Nc7+ and Rb1, and the queen is in real danger."
+[[lesson.step.wrong]]
+move = "c3"
+feedback = "Normally a fine move in this setup, but here it leaves b2 hanging. Qxb2 wins a pawn, and the queen also threatens the rook on a1 and the c3 pawn."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White locked the center with e5. The pawns now point toward your kingside. Where do you strike?"
+fen = "rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 3"
+lead_in = ["e5"]
+hint = "A pawn chain is weakest at its base, the pawn at the back that holds the others up."
+[[lesson.step.answer]]
+move = "c5"
+feedback = "Right. White's chain is d4 and e5, and d4 is its base. c5 attacks it right away and opens the c-file for you. This is the main plan in the French Advance."
+[[lesson.step.answer]]
+move = "Bd7"
+feedback = "Fine. You develop first and keep c5 for later. Don't wait too long; the base of the chain is your target."
+[[lesson.step.answer]]
+move = "Ne7"
+feedback = "Fine. The knight heads for f5, where it will add pressure on d4. c5 should follow soon."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black is piling up on d4, the base of your pawn chain. Keep it standing."
+fen = "r1bqkbnr/pp3ppp/2n1p3/2ppP3/3P4/2P2N2/PP3PPP/RNBQKB1R b KQkq - 2 5"
+lead_in = ["Qb6"]
+hint = "d4 is attacked by the c5 pawn, the knight and the queen. Your c3 pawn and knight defend it. Don't take any defender away."
+[[lesson.step.answer]]
+move = "a3"
+feedback = "Good. It prepares b4, which would gain space and knock away the c5 pawn that attacks your chain. Your d4 pawn stays defended."
+[[lesson.step.answer]]
+move = "Be2"
+feedback = "Good. You develop and get ready to castle while c3 and the knight keep d4 safe."
+[[lesson.step.answer]]
+move = "Bd3"
+feedback = "Fine. An active square for the bishop. Watch out: after cxd4 cxd4, the pawn on d4 has fewer defenders, so count before you allow Nxd4."
+[[lesson.step.answer]]
+move = "Na3"
+feedback = "Fine. The knight heads for c2, where it adds a defender to d4."
+
+[[lesson.step]]
+kind = "explain"
+text = "This is the pawn structure closed games are built around: a chain of pawns pointing diagonally. Each side plays on the side its pawns point toward. White's chain d4 and e5 points at Black's kingside, so White attacks there, often with f4 and f5. Black's chain points at the queenside, so Black attacks there and hits the base of White's chain with c5, and sometimes the head with f6. Before you move in a closed game, ask which pawn break you're preparing."
+fen = "r1bqkbnr/pp3ppp/2n1p3/2ppP3/3P4/2P2N2/PP3PPP/RNBQKB1R b KQkq - 2 5"
+highlight = ["d4", "e5"]
+arrows = ["c5d4", "f7f6", "f2f4"]
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "counterattacks"
+title = "Counterattacking defenses: let them have the center, then hit it"
+key_idea = "Black can let White build a big center on purpose, then attack it with pawns and pieces. A center that can't be defended is a target, not a strength."
+topics = ["counterattack", "center", "pawn_structure"]
+
+[[lesson.step]]
+kind = "explain"
+text = "The third family is counterattacking defenses, mostly for Black. Instead of copying White's center, Black lets White have it, develops, then attacks it from the side with pawns (c5, e5, d5) and pieces. The Sicilian (1.e4 c5), the French and Caro-Kann (e6 or c6, then d5), the King's Indian and the Pirc (a bishop on g7, then e5 or c5), and the Alekhine (a knight that lures White's pawns forward) all work this way. They're riskier than copying White, and they give Black more ways to play for a win."
+
+[[lesson.step]]
+kind = "example"
+text = "The Sicilian. Black trades a side pawn for a center pawn and gets a half-open file in return."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+[[lesson.step.move]]
+san = "e4"
+note = "White takes the center."
+[[lesson.step.move]]
+san = "c5"
+note = "Black controls d4 from the side instead of copying with e5."
+[[lesson.step.move]]
+san = "Nf3"
+note = "White develops and prepares d4."
+[[lesson.step.move]]
+san = "d6"
+note = "Guards e5 and opens the bishop."
+[[lesson.step.move]]
+san = "d4"
+note = "White opens the center."
+[[lesson.step.move]]
+san = "cxd4"
+note = "Black gives a c-pawn for a d-pawn. Now Black has two center pawns (d and e) to White's one."
+[[lesson.step.move]]
+san = "Nxd4"
+note = "White's knight is centralised and White is ahead in development."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Black develops with an attack on e4."
+[[lesson.step.move]]
+san = "Nc3"
+note = "White defends."
+[[lesson.step.move]]
+san = "a6"
+note = "A useful waiting move: it keeps White's pieces off b5. Black's play will come down the half-open c-file."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You played the Sicilian and White just struck with d4. How do you answer?"
+fen = "r1bqkbnr/pp1ppppp/2n5/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+lead_in = ["d4"]
+hint = "Trade your side pawn for White's center pawn."
+[[lesson.step.answer]]
+move = "cxd4"
+feedback = "Right. Your c-pawn takes a center pawn, which is a good trade. You keep two center pawns, and the c-file is half-open for your rook later."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You started with Nf6 and White's pawn just attacked your knight. Where does it go?"
+fen = "rnbqkb1r/pppppppp/5n2/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 1 2"
+lead_in = ["e5"]
+hint = "In this defense you want White's pawns to come forward, so they can be attacked later."
+[[lesson.step.answer]]
+move = "Nd5"
+feedback = "Right. The knight sits in the center and dares White to chase it with more pawns. Pawns that rush forward get far from home and become targets for your d6 and c5 breaks. This is the Alekhine Defense."
+[[lesson.step.answer]]
+move = "Ng8"
+feedback = "Safe, but you've moved the same knight twice to end up where you started. White's pawn on e5 now gains space for free."
+[[lesson.step.wrong]]
+move = "Ng4"
+feedback = "Nothing guards g4. White's queen takes the knight."
+miss = "hung_piece"
+[[lesson.step.wrong]]
+move = "d5"
+feedback = "A good central move in general, but your knight is still attacked. exf6 wins it."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Your bishop is on g7 and your king is castled. White has a big center. Hit it."
+fen = "rnbq1rk1/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP3PPP/R1BQKB1R w KQ - 2 6"
+lead_in = ["Be2"]
+hint = "Your bishop on g7 already aims at d4. Which pawn can join it?"
+[[lesson.step.answer]]
+move = "e5"
+feedback = "Right. You strike at d4 with a pawn. If White pushes d5, the center locks and you'll attack on the kingside with f5. This is the King's Indian plan."
+[[lesson.step.answer]]
+move = "c5"
+feedback = "Good. You hit d4 from the other side, and your bishop on g7 joins in."
+[[lesson.step.answer]]
+move = "Nbd7"
+feedback = "Fine. The knight supports e5 next move."
+[[lesson.step.answer]]
+move = "Na6"
+feedback = "Fine. The knight also gets ready for e5, and can go to c5 later."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You let White have two center pawns. Now the knight defends e4. How do you challenge the center?"
+fen = "rnbqkbnr/pp2pppp/2p5/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 3"
+lead_in = ["Nc3"]
+hint = "Your d5 pawn can trade itself for White's e-pawn."
+[[lesson.step.answer]]
+move = "dxe4"
+feedback = "Right. You trade off White's e-pawn. After Nxe4, develop with Bf5 or Nf6 to hit the knight. This is the main line of the Caro-Kann."
+[[lesson.step.answer]]
+move = "e6"
+feedback = "Fine. You hold d5 with another pawn, but your light-squared bishop gets stuck behind it. That's why most players take on e4 here."
+
+[[lesson.step]]
+kind = "explain"
+text = "This is the pawn structure the Sicilian leads to. Black traded the c-pawn for White's d-pawn, so the c-file is half-open for Black and Black has two center pawns to White's one. The plans follow from that: Black puts a rook on c8, attacks on the queenside and in the center, and breaks with d5 when ready. White, with more space, attacks on the kingside with the pieces and sometimes the f and g pawns. In counterattacking defenses, Black is often a bit behind early and wins the long game by hitting the center at the right moment."
+fen = "rnbqkb1r/1p2pppp/p2p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R w KQkq - 0 6"
+highlight = ["c8", "c7", "c6", "c5", "c4"]

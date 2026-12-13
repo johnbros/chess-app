@@ -72,10 +72,13 @@ These show what personalization means in practice.
 
 - **Blunder check habit.** Before each move: what are the opponent's checks,
   captures and threats?
-- **Openings start from principles:** fight for the center, develop, castle,
-  don't hand out pawns. An opening report over the last N games shows pieces
-  developed by move 10, the castling move, and free pawns lost. Then one simple
-  setup, such as the Italian.
+- **Openings are taught by their ideas:** fight for the center, develop,
+  castle, don't hand out pawns, then the three opening families (open games,
+  closed games, counterattacking defenses) and the plan each pawn structure
+  leads to. Named openings are labels, not lines to memorise; review is meant to
+  name the opening a game was close to. One lesson covers the common early traps. An
+  opening report over the last N games shows pieces developed by move 10, the
+  castling move, and free pawns lost.
 - **Endgames as converting a winning position faster:** queen vs king, rook vs
   king, the ladder, mating nets, stalemate awareness. Measured as moves to mate
   against the tablebase's fastest mate.
@@ -92,4 +95,4 @@ what's covered.
 | Trustworthy explanations | `coach-core` facts layer, then `ExplainRequest` into any explainer |
 | Offline on a phone | Stockfish linked in (`coach-stockfish`), Apple on-device model for words |
 | Review during play | `LiveReview`: feed moves as they happen, deepen key moments at the end |
-| Learning path | Six-unit curriculum (`docs/CURRICULUM.md`), lessons as TOML in `lessons/` (`docs/LESSONS.md`), every lesson checked by the engine with `coach lessons check`; unit 1 written |
+| Learning path | Six-unit curriculum (`docs/CURRICULUM.md`), lessons as TOML in `lessons/` (`docs/LESSONS.md`), every lesson checked by the engine with `coach lessons check`; units 1 and 2 written |
