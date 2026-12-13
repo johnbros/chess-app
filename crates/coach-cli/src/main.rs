@@ -817,8 +817,9 @@ fn print_lesson_report(file: &str, r: &lesson::CheckReport, verbose: bool) {
                     .miss
                     .map(|k| format!(", {}", k.name()))
                     .unwrap_or_default();
+                let mate = m.mate.map(|n| format!(", mate in {n}")).unwrap_or_default();
                 println!(
-                    "      {tag} {:<7} loses {:>3.0}%  {}{miss}  then: {}",
+                    "      {tag} {:<7} loses {:>3.0}%  {}{miss}{mate}  then: {}",
                     m.san,
                     m.loss * 100.0,
                     m.verdict.name(),
@@ -870,6 +871,9 @@ fn run_lessons_show(file: &PathBuf, only: Option<&str>) -> Result<()> {
                     }
                     if let Some(h) = &y.hint {
                         println!("     Hint: {}", h.trim());
+                    }
+                    if let Some(s) = y.mate_slack {
+                        println!("     Mate: within {s} move(s) of the fastest");
                     }
                     for a in &y.answers {
                         println!("     + {}: {}", a.mv, a.feedback.trim());

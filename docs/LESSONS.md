@@ -69,6 +69,7 @@ the core of every lesson.
 | `lead_in` | no | Moves animated before it's the player's turn, usually the opponent's last move, in SAN. |
 | `hint` | no | Shown on request before the player moves. |
 | `accept_loss` | no | How much winning chance (0 to 0.30) an accepted move may lose. Default 0.10, the edge of a "good" move. |
+| `mate_slack` | no | For positions with a forced mate: an accepted move must keep a mate at most this many moves slower than the fastest (0 to 10). |
 | `answer` | yes | Accepted moves, best first, each with `move` (SAN) and `feedback`. |
 | `wrong` | no | Tempting moves that go wrong, each with `move`, `feedback` and optionally `miss`. |
 
@@ -82,6 +83,22 @@ wants to teach it.
 A move the player makes that isn't listed still gets graded: accepted if it
 loses no more than `accept_loss`, with feedback generated from the engine
 facts the same way game review explains a move.
+
+`mate_slack` is for the endgame lessons. In a won position every move that
+keeps the win loses no winning chance, so `accept_loss` alone can't tell a
+quick mate from a slow one. With `mate_slack = 2`, a move is accepted only if
+it keeps a forced mate no more than two moves longer than the fastest, and a
+listed wrong move may be one that still wins but too slowly (it then has no
+`miss`, since nothing was lost but time).
+
+The checker searches these positions at least 22 ply deep, whatever
+`--depth` says, because a shallow search gets mate lengths wrong by a move or
+two. It also clears the engine's hash before each move, since a hash left
+over from other moves makes mates look longer. A `play_out` with goal
+`checkmate` gets the same deeper search. Keep these positions within about
+six moves of mate, so that search sees the whole mate. Feedback that says how
+slow a wrong move is should round ("about seven moves"), since long mates are
+where engines disagree most.
 
 ### play_out
 
@@ -132,6 +149,9 @@ Engine checks, for every `your_move`:
   move;
 - each wrong move loses at least 0.10 (an inaccuracy or worse);
 - a declared `miss` matches the engine's facts;
+- with `mate_slack`, the position has a forced mate, every answer keeps one
+  within the slack, and each wrong move either loses winning chance or mates
+  too slowly;
 - the engine's best move is listed, or the best listed answer is within
   0.03 of it, so a lesson never teaches a second-best move.
 
