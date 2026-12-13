@@ -57,9 +57,6 @@ feedback = "Fine. The bishop is safe again and points at f7."
 [[lesson.step.answer]]
 move = "Be2"
 feedback = "Safe. The bishop is out of danger, though it is a little passive on e2."
-[[lesson.step.answer]]
-move = "Bf1"
-feedback = "Safe, but slow. The bishop goes all the way home and has to come out again."
 [[lesson.step.wrong]]
 move = "O-O"
 feedback = "Castling is a good habit, but a6 attacked your bishop. After axb5 you have lost a piece for nothing."
@@ -368,9 +365,6 @@ feedback = "Good. You castle and leave the e5 bait alone."
 [[lesson.step.answer]]
 move = "Nc3"
 feedback = "Fine. You develop and leave the e5 bait alone."
-[[lesson.step.answer]]
-move = "c3"
-feedback = "Fine. You prepare to kick the knight and leave e5 alone."
 [[lesson.step.answer]]
 move = "d3"
 feedback = "Fine. You defend e4 and leave the e5 bait alone."
