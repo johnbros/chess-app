@@ -99,6 +99,8 @@ Turning a won position into a win, quickly and without stalemate.
 | 5.6 | King and pawn basics | The square of the pawn, opposition, and getting your king in front of your pawn. |
 | 5.7 | Passed pawns | Creating one, escorting it, and the rook behind it. |
 
+As written: the mate positions accept only moves that keep a mate within one or two moves of the fastest (`mate_slack` in [LESSONS.md](LESSONS.md)), so a slow win counts as a miss. Trading when ahead (5.5) and the rook behind the passed pawn (5.7) are taught in the explanation and example; their positions are about mating with pieces on and pawn races.
+
 ## Unit 6: Endgames when you're behind
 
 Saving half a point from a lost position.
@@ -112,6 +114,8 @@ Saving half a point from a lost position.
 | 6.5 | King and pawn defense | Get your king in front of the pawn and keep the opposition. Why king and pawn against king is often a draw. |
 | 6.6 | Known drawn endings | Wrong-colored bishop with a rook pawn, opposite-colored bishops, queen against a rook or bishop pawn on the seventh. |
 | 6.7 | Basic rook endgame defense | Keep your rook active, cut their king off, check from behind. The third rank defense (Philidor) for the 1200+ end of the path. |
+
+As written: opposite-colored bishops are explained but have no position yet, and the queen against a seventh-rank pawn is practiced with a c-pawn. The draws in this unit are checked by Stockfish's evaluation, not by endgame tablebases, which the build doesn't ship yet.
 
 ## How each lesson is built
 
