@@ -40,6 +40,15 @@ pub const WRONG_MIN_LOSS: f32 = 0.10;
 /// move, or the lesson is teaching a second-best move.
 pub const TOP_ANSWER_MARGIN: f32 = 0.03;
 
+/// The largest `mate_slack` a position may set.
+pub const MAX_MATE_SLACK: u8 = 10;
+
+/// Positions with `mate_slack` are searched at least this deep. Mate lengths
+/// from a shallow search wobble by a move or two, which is the whole margin
+/// these positions grade on; the positions are small endgames, so the deeper
+/// search stays cheap.
+pub const MATE_CHECK_DEPTH: u32 = 22;
+
 /// One unit of the curriculum, one file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -137,6 +146,11 @@ pub struct YourMove {
     pub hint: Option<String>,
     /// Override [`ACCEPT_LOSS`] for this position.
     pub accept_loss: Option<f32>,
+    /// For positions with a forced mate: an accepted move must keep a mate
+    /// at most this many moves slower than the fastest one. A move that
+    /// still wins but takes longer is not accepted, which is how endgame
+    /// lessons grade converting quickly rather than only converting.
+    pub mate_slack: Option<u8>,
     /// Accepted moves, the best first, each with its own feedback.
     #[serde(rename = "answer")]
     pub answers: Vec<Answer>,
@@ -344,6 +358,10 @@ pub struct MoveCheck {
     pub loss: f32,
     pub verdict: Verdict,
     pub miss: Option<MissKind>,
+    /// Moves to mate after this move, counting it, when it keeps a forced
+    /// mate. Only filled in positions that set `mate_slack`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mate: Option<i32>,
     /// Their best reply and what follows, after this move.
     pub refutation: Vec<String>,
 }
@@ -557,6 +575,11 @@ fn check_step_structure(issues: &mut Issues, step: &Step) {
             if !(0.0..=0.30).contains(&accept) {
                 issues.error(format!("accept_loss {accept} is outside 0 to 0.30"));
             }
+            if let Some(s) = y.mate_slack
+                && s > MAX_MATE_SLACK
+            {
+                issues.error(format!("mate_slack {s} is above {MAX_MATE_SLACK}"));
+            }
             let pos = match position(&y.fen, &y.lead_in) {
                 Ok(p) => p,
                 Err(msg) => return issues.error(msg),
@@ -681,6 +704,17 @@ fn check_your_move(
     let Ok(pos) = position(&y.fen, &y.lead_in) else {
         return Ok(None);
     };
+    let deep;
+    let options = match (y.mate_slack, options.limits.depth) {
+        (Some(_), Some(d)) if d < MATE_CHECK_DEPTH => {
+            deep = ReviewOptions {
+                limits: SearchLimits { depth: Some(MATE_CHECK_DEPTH), ..options.limits.clone() },
+                ..options.clone()
+            };
+            &deep
+        }
+        _ => options,
+    };
     let fen = crate::game::fen(&pos);
     let analysis = engine.analyse(&fen, &options.limits, options.multipv.max(1))?;
     let Some(best) = analysis.best() else {
@@ -689,6 +723,20 @@ fn check_your_move(
     };
     let best_chance = best.score.win_chance() as f32;
     let accept = y.accept_loss();
+    // With mate_slack, the fastest mate and the slowest one still accepted.
+    let mate_limit = match (y.mate_slack, best.score) {
+        (Some(s), Score::Mate(n)) if n > 0 => Some((n, n + i32::from(s))),
+        (Some(_), s) => {
+            issues.error(format!(
+                "mate_slack is set but the engine finds no forced mate here (eval {} for the mover)",
+                s.display()
+            ));
+            None
+        }
+        (None, _) => None,
+    };
+    let mate_of = |m: Move, j: &MoveJudgement| mate_limit.and(mate_length(&pos, m, j));
+    let too_slow = |mate: Option<i32>| mate_limit.is_some_and(|(_, limit)| mate.is_none_or(|l| l > limit));
 
     let mut moves = Vec::new();
     let mut listed: HashSet<Move> = HashSet::new();
@@ -704,6 +752,17 @@ fn check_your_move(
         // moves are compared to the same best.
         let loss = loss_against(best_chance, &j);
         top_answer_loss = top_answer_loss.min(loss);
+        let mate = mate_of(m, &j);
+        if let Some((fastest, limit)) = mate_limit
+            && too_slow(mate)
+        {
+            issues.error(format!(
+                "answer {} {}; the fastest mate is in {fastest} and this position accepts up to {limit}. Engine line after it: {}",
+                answer.mv,
+                mate.map_or("gives up the forced mate".to_string(), |l| format!("mates in {l}")),
+                j.refutation.join(" ")
+            ));
+        }
         if loss > accept {
             issues.error(format!(
                 "answer {} loses {:.0}% winning chance ({}, eval {} for the mover); accepted moves may lose at most {:.0}%. Engine line after it: {}",
@@ -721,6 +780,7 @@ fn check_your_move(
             loss,
             verdict: j.verdict,
             miss: j.miss,
+            mate,
             refutation: j.refutation,
         });
     }
@@ -732,13 +792,22 @@ fn check_your_move(
         listed.insert(m);
         let j = review::judge_move(engine, &pos, m, options)?;
         let loss = loss_against(best_chance, &j);
-        if loss < WRONG_MIN_LOSS {
+        let mate = mate_of(m, &j);
+        let slow = loss < WRONG_MIN_LOSS && too_slow(mate);
+        if loss < WRONG_MIN_LOSS && !slow {
             issues.error(format!(
                 "wrong move {} only loses {:.0}% winning chance (eval {} for the mover); the engine thinks it's fine",
                 wrong.mv,
                 loss * 100.0,
                 j.eval_after.display()
             ));
+        } else if slow {
+            if wrong.miss.is_some() {
+                issues.error(format!(
+                    "wrong move {} still wins, only more slowly, so it has no kind of miss; leave miss out",
+                    wrong.mv
+                ));
+            }
         } else if let Some(expected) = wrong.miss
             && j.miss != Some(expected)
         {
@@ -756,6 +825,7 @@ fn check_your_move(
             loss,
             verdict: j.verdict,
             miss: j.miss,
+            mate,
             refutation: j.refutation,
         });
     }
@@ -773,7 +843,12 @@ fn check_your_move(
         let Some(m) = line.pv.first().and_then(|u| parse_uci(&pos, u)) else {
             continue;
         };
-        if best_chance - line.score.win_chance() as f32 <= accept {
+        let fast_enough = match (mate_limit, line.score) {
+            (None, _) => true,
+            (Some((_, limit)), Score::Mate(n)) => n > 0 && n <= limit,
+            (Some(_), _) => false,
+        };
+        if fast_enough && best_chance - line.score.win_chance() as f32 <= accept {
             good_moves.push(san_of(&pos, m));
             if !listed.contains(&m) {
                 issues.warn(format!(
@@ -802,6 +877,20 @@ fn check_your_move(
         good_moves,
         moves,
     }))
+}
+
+/// Moves the mover needs to mate after playing `m` in `pos`, counting `m`
+/// itself, when the move keeps a forced mate according to the judgement.
+pub fn mate_length(pos: &Chess, m: Move, j: &MoveJudgement) -> Option<i32> {
+    let mut after = pos.clone();
+    after.play_unchecked(m);
+    if after.is_checkmate() {
+        return Some(1);
+    }
+    match j.eval_after {
+        Score::Mate(k) if k > 0 => Some(k + 1),
+        _ => None,
+    }
 }
 
 /// Winning chance a judged move gives up against the best line of the
@@ -905,7 +994,14 @@ pub fn grade(step: &YourMove, pos: &Chess, judgement: MoveJudgement) -> Grade {
             judgement,
         };
     }
-    let accepted = judgement.win_chance_loss <= step.accept_loss();
+    let mut accepted = judgement.win_chance_loss <= step.accept_loss();
+    // In a forced mate with mate_slack, winning slowly isn't enough.
+    if let (Some(slack), Score::Mate(fastest), Some(m)) = (step.mate_slack, judgement.eval_before, played)
+        && fastest > 0
+    {
+        let limit = fastest + i32::from(slack);
+        accepted &= mate_length(pos, m, &judgement).is_some_and(|l| l <= limit);
+    }
     Grade {
         accepted,
         feedback: Feedback::Generated,
@@ -981,6 +1077,10 @@ miss = "missed_tactic"
             (
                 "04-middlegame-plans",
                 include_str!("../../../lessons/04-middlegame-plans.toml"),
+            ),
+            (
+                "05-endgames-ahead",
+                include_str!("../../../lessons/05-endgames-ahead.toml"),
             ),
         ];
         for (name, text) in SHIPPED {
@@ -1167,5 +1267,88 @@ miss = "missed_tactic"
             review::judge_move(&mut engine, &pos, qd4, &opts).unwrap(),
         );
         assert!(!g.accepted);
+    }
+
+    /// A forced mate where the table says Qc1 mates in two and Qd4 still
+    /// wins but needs five moves.
+    #[test]
+    fn mate_slack_rejects_slow_wins() {
+        const MATE: &str = r#"
+format = 1
+id = "mates"
+number = 5
+title = "Mates"
+summary = "For tests."
+level = [400, 1200]
+
+[[lesson]]
+id = "queen"
+title = "Queen mate"
+key_idea = "Mate quickly."
+topics = ["basic_mates"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Box the king."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Mate fast."
+fen = "k7/8/1K6/8/8/8/8/6Q1 w - - 0 1"
+mate_slack = 1
+[[lesson.step.answer]]
+move = "Qc1"
+feedback = "Mate in two."
+[[lesson.step.wrong]]
+move = "Qd4"
+feedback = "Still winning, but slower."
+"#;
+        let start = "k7/8/1K6/8/8/8/8/6Q1 w - - 0 1";
+        let after_qh8 = "k7/8/1K6/8/8/8/8/2Q5 b - - 1 1";
+        let after_qd5 = "k7/8/1K6/8/3Q4/8/8/8 b - - 1 1";
+        let mut t = HashMap::new();
+        t.insert(start.into(), lines(&[(Score::Mate(2), &["g1c1", "a8b8"]), (Score::Mate(5), &["g1d4"])]));
+        t.insert(after_qh8.into(), lines(&[(Score::Mate(-1), &["a8a7"])]));
+        t.insert(after_qd5.into(), lines(&[(Score::Mate(-4), &["a8b8"])]));
+        let mut engine = TableEngine(t);
+        let unit = Unit::from_toml(MATE).unwrap();
+        let report =
+            check_unit(&unit, &mut engine, &CheckOptions::default(), &mut |_, _| {}).unwrap();
+        let errors: Vec<String> = report
+            .issues
+            .iter()
+            .filter(|i| i.severity == Severity::Error)
+            .map(|i| i.to_string())
+            .collect();
+        assert!(errors.is_empty(), "{errors:?}");
+        let p = &report.positions[0];
+        assert_eq!(p.moves[0].mate, Some(2));
+        assert_eq!(p.moves[1].mate, Some(5));
+
+        // At run time the slow win is not accepted, even unlisted.
+        let Step::YourMove(y) = &unit.lessons[0].steps[1] else {
+            panic!()
+        };
+        let mut y = y.clone();
+        y.wrong.clear();
+        let pos = position(&y.fen, &[]).unwrap();
+        let qd5 = parse_san(&pos, "Qd4").unwrap();
+        let j = review::judge_move(&mut engine, &pos, qd5, &ReviewOptions::default()).unwrap();
+        assert!(j.win_chance_loss < 0.01);
+        assert!(!grade(&y, &pos, j).accepted);
+
+        // Listing the slow move as an answer is an error.
+        let swapped = MATE.replace("move = \"Qc1\"", "move = \"Qd4\"").replace(
+            "[[lesson.step.wrong]]\nmove = \"Qd4\"\nfeedback = \"Still winning, but slower.\"\n",
+            "",
+        );
+        let unit = Unit::from_toml(&swapped).unwrap();
+        let report =
+            check_unit(&unit, &mut engine, &CheckOptions::default(), &mut |_, _| {}).unwrap();
+        assert!(
+            report.issues.iter().any(|i| i.to_string().contains("answer Qd4 mates in 5")),
+            "{:?}",
+            report.issues
+        );
     }
 }
