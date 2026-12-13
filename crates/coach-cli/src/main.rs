@@ -16,6 +16,7 @@ use coach_core::engine::{Engine, Score, SearchLimits};
 use coach_core::explain::{ExplainRequest, Explainer, Explanation, TemplateExplainer};
 use coach_core::facts::Fact;
 use coach_core::game::{Game, Side};
+use coach_core::lesson;
 use coach_core::practice;
 use coach_core::report::{self, PlayerReport};
 use coach_core::review::{self, GameReview, MoveJudgement, ReviewOptions, SideSummary};
@@ -96,6 +97,11 @@ enum Command {
         #[command(flatten)]
         engine: EngineArgs,
     },
+    /// Lessons for the Learn path: check them against the engine, or print one.
+    Lessons {
+        #[command(subcommand)]
+        command: LessonsCommand,
+    },
     /// Judge one move in a position: was it good, and why (or what did it miss)?
     Judge {
         /// Position in FEN.
@@ -111,17 +117,48 @@ enum Command {
     },
 }
 
+#[derive(Subcommand)]
+enum LessonsCommand {
+    /// Check unit files (or folders of them): format, legal positions and
+    /// moves, then the engine: accepted moves are good, wrong moves really
+    /// lose, and the kind of miss matches the feedback.
+    Check {
+        /// Unit files (.toml) or folders holding them.
+        #[arg(required = true)]
+        paths: Vec<PathBuf>,
+        /// Skip the engine: only the format, positions and moves.
+        #[arg(long)]
+        no_engine: bool,
+        /// Print what the engine saw in every position, not only problems.
+        #[arg(long, short)]
+        verbose: bool,
+        /// Print the reports as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
+    /// Print a unit, or one lesson, as text to read it through.
+    Show {
+        file: PathBuf,
+        /// Only this lesson (its id).
+        #[arg(long)]
+        lesson: Option<String>,
+    },
+}
+
 #[derive(Args)]
 struct EngineArgs {
-    /// Search depth per position.
-    #[arg(long, default_value_t = 14, conflicts_with = "movetime")]
-    depth: u32,
+    /// Search depth per position [default: 14; 18 for `lessons check`].
+    #[arg(long, conflicts_with = "movetime")]
+    depth: Option<u32>,
     /// Search time per position in milliseconds, instead of a fixed depth.
     #[arg(long)]
     movetime: Option<u64>,
-    /// Lines to consider in each position (needed for "only move" and "why not X").
-    #[arg(long, default_value_t = 3)]
-    multipv: u32,
+    /// Lines to consider in each position (needed for "only move" and "why not X")
+    /// [default: 3; 5 for `lessons check`].
+    #[arg(long)]
+    multipv: Option<u32>,
     /// Engine threads.
     #[arg(long, default_value_t = 1)]
     threads: u32,
@@ -156,10 +193,18 @@ impl From<SideArg> for Side {
 
 impl EngineArgs {
     fn limits(&self) -> SearchLimits {
+        self.limits_or(14)
+    }
+
+    fn limits_or(&self, depth: u32) -> SearchLimits {
         match self.movetime {
             Some(ms) => SearchLimits::movetime(Duration::from_millis(ms)),
-            None => SearchLimits::depth(self.depth),
+            None => SearchLimits::depth(self.depth.unwrap_or(depth)),
         }
+    }
+
+    fn multipv(&self) -> u32 {
+        self.multipv.unwrap_or(3)
     }
 
     fn open(&self) -> Result<Box<dyn Engine>> {
@@ -194,7 +239,7 @@ fn run(cli: Cli) -> Result<()> {
             let game = Game::from_pgn(&text)?;
             let options = ReviewOptions {
                 limits: engine.limits(),
-                multipv: engine.multipv,
+                multipv: engine.multipv(),
                 key_moments: moments,
                 side: side.map(Side::from),
                 deepen: deepen.map(SearchLimits::depth),
@@ -232,6 +277,12 @@ fn run(cli: Cli) -> Result<()> {
         Command::Practice { fen, file, pgn, player, side, limit, json, engine } => {
             run_practice(fen, file, pgn, player, side.map(Side::from), limit, json, &engine)?;
         }
+        Command::Lessons { command: LessonsCommand::Check { paths, no_engine, verbose, json, engine } } => {
+            run_lessons_check(&paths, no_engine, verbose, json, &engine)?;
+        }
+        Command::Lessons { command: LessonsCommand::Show { file, lesson } } => {
+            run_lessons_show(&file, lesson.as_deref())?;
+        }
         Command::Judge { fen, mv, json, engine } => {
             let pos: Chess = fen
                 .parse::<Fen>()
@@ -239,7 +290,7 @@ fn run(cli: Cli) -> Result<()> {
                 .into_position(CastlingMode::Standard)
                 .context("illegal position")?;
             let mv = parse_move(&pos, &mv)?;
-            let options = ReviewOptions { limits: engine.limits(), multipv: engine.multipv, ..Default::default() };
+            let options = ReviewOptions { limits: engine.limits(), multipv: engine.multipv(), ..Default::default() };
             let mut eng = engine.open()?;
             let j = review::judge_move(eng.as_mut(), &pos, mv, &options)?;
             let e = explain(&j, engine.level)?;
@@ -303,7 +354,7 @@ fn run_report(
     let mut insights = Vec::new();
     for (n, (game, s)) in selected.iter().enumerate() {
         let options =
-            ReviewOptions { limits: engine.limits(), multipv: engine.multipv, side: Some(*s), ..Default::default() };
+            ReviewOptions { limits: engine.limits(), multipv: engine.multipv(), side: Some(*s), ..Default::default() };
         let review = review::review_game(eng.as_mut(), game, &options, &mut |done, total| {
             if show_progress {
                 eprint!("\rgame {}/{}: position {done}/{total}   ", n + 1, selected.len());
@@ -520,7 +571,7 @@ fn run_practice(
     }
 
     let mut eng = engine.open()?;
-    let multipv = engine.multipv.max(4);
+    let multipv = engine.multipv().max(4);
     let limits = engine.limits();
 
     if let Some(path) = &pgn {
@@ -539,7 +590,7 @@ fn run_practice(
                 Some(p) => player_side(game, p),
             };
             let Some(s) = s else { continue };
-            let options = ReviewOptions { limits: limits.clone(), multipv: engine.multipv, side: Some(s), ..Default::default() };
+            let options = ReviewOptions { limits: limits.clone(), multipv: engine.multipv(), side: Some(s), ..Default::default() };
             let review = review::review_game(eng.as_mut(), game, &options, &mut |_, _| {})?;
             let positions = game.positions();
             for &i in &review.key_moments {
@@ -629,6 +680,241 @@ fn print_practice(src: &Source, p: &practice::PracticePosition) {
         println!("  Themes: {}", src.themes.join(", "));
     }
     println!();
+}
+
+/// Unit files from the paths given: files as they are, folders' .toml files
+/// in name order.
+fn unit_files(paths: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut files = Vec::new();
+    for p in paths {
+        if p.is_dir() {
+            let mut found: Vec<PathBuf> = std::fs::read_dir(p)
+                .with_context(|| format!("reading {}", p.display()))?
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|f| f.extension().is_some_and(|x| x == "toml"))
+                .collect();
+            found.sort();
+            files.extend(found);
+        } else {
+            files.push(p.clone());
+        }
+    }
+    if files.is_empty() {
+        bail!("no unit files found");
+    }
+    Ok(files)
+}
+
+fn load_unit(file: &PathBuf) -> Result<lesson::Unit> {
+    let text =
+        std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    lesson::Unit::from_toml(&text).with_context(|| format!("in {}", file.display()))
+}
+
+fn run_lessons_check(
+    paths: &[PathBuf],
+    no_engine: bool,
+    verbose: bool,
+    json: bool,
+    engine: &EngineArgs,
+) -> Result<()> {
+    let files = unit_files(paths)?;
+    let options = lesson::CheckOptions {
+        limits: engine.limits_or(18),
+        multipv: engine.multipv.unwrap_or(5),
+    };
+    let mut eng = if no_engine {
+        None
+    } else {
+        Some(engine.open()?)
+    };
+    let show_progress = std::io::stderr().is_terminal() && !json;
+    let mut reports = Vec::new();
+    let mut errors = 0;
+    let mut warnings = 0;
+    for file in &files {
+        let unit = match load_unit(file) {
+            Ok(u) => u,
+            Err(e) => {
+                eprintln!("error: {e:#}");
+                errors += 1;
+                continue;
+            }
+        };
+        let report = match eng.as_mut() {
+            Some(eng) => {
+                let report =
+                    lesson::check_unit(&unit, eng.as_mut(), &options, &mut |done, total| {
+                        if show_progress {
+                            eprint!("\r{}: checking position {done}/{total}", unit.id);
+                            let _ = std::io::stderr().flush();
+                        }
+                    })?;
+                if show_progress {
+                    eprintln!();
+                }
+                report
+            }
+            None => lesson::CheckReport {
+                unit: unit.id.clone(),
+                engine: "none".into(),
+                lessons: unit.lessons.len(),
+                positions: Vec::new(),
+                issues: lesson::check_structure(&unit),
+            },
+        };
+        errors += report.errors();
+        warnings += report.warnings();
+        if !json {
+            print_lesson_report(&file.display().to_string(), &report, verbose);
+        }
+        reports.push(report);
+    }
+    if json {
+        print_json(&reports)?;
+    } else {
+        println!(
+            "{} unit(s): {errors} error(s), {warnings} warning(s)",
+            files.len()
+        );
+    }
+    if errors > 0 {
+        bail!("{errors} error(s) in the lessons");
+    }
+    Ok(())
+}
+
+fn print_lesson_report(file: &str, r: &lesson::CheckReport, verbose: bool) {
+    let verdict = if r.passed() { "passed" } else { "FAILED" };
+    println!(
+        "{file} ({}): {verdict}. {} lessons, {} positions checked with {}; {} error(s), {} warning(s)",
+        r.unit,
+        r.lessons,
+        r.positions.len(),
+        r.engine,
+        r.errors(),
+        r.warnings()
+    );
+    for issue in &r.issues {
+        println!("  {issue}");
+    }
+    if verbose {
+        for p in &r.positions {
+            println!(
+                "  [{} step {}] {}  eval {}  best: {}",
+                p.lesson,
+                p.step,
+                p.kind,
+                p.eval.display(),
+                p.best_line.join(" ")
+            );
+            if !p.good_moves.is_empty() {
+                println!("      good moves: {}", p.good_moves.join(", "));
+            }
+            for m in &p.moves {
+                let tag = if m.accepted { "answer" } else { "wrong " };
+                let miss = m
+                    .miss
+                    .map(|k| format!(", {}", k.name()))
+                    .unwrap_or_default();
+                println!(
+                    "      {tag} {:<7} loses {:>3.0}%  {}{miss}  then: {}",
+                    m.san,
+                    m.loss * 100.0,
+                    m.verdict.name(),
+                    m.refutation.join(" ")
+                );
+            }
+        }
+    }
+}
+
+fn run_lessons_show(file: &PathBuf, only: Option<&str>) -> Result<()> {
+    let unit = load_unit(file)?;
+    println!(
+        "Unit {}: {} ({} to {})",
+        unit.number, unit.title, unit.level[0], unit.level[1]
+    );
+    println!("{}\n", unit.summary.trim());
+    let mut shown = 0;
+    for (n, l) in unit.lessons.iter().enumerate() {
+        if only.is_some_and(|id| id != l.id) {
+            continue;
+        }
+        shown += 1;
+        println!("{}.{} {}  [{}]", unit.number, n + 1, l.title, l.id);
+        println!("Key idea: {}\n", l.key_idea.trim());
+        for (i, step) in l.steps.iter().enumerate() {
+            match step {
+                lesson::Step::Explain(e) => {
+                    println!("  {}. Explain", i + 1);
+                    print_wrapped(&e.text, "     ");
+                    if let Some(fen) = &e.fen {
+                        println!("     Board: {fen}");
+                    }
+                }
+                lesson::Step::Example(e) => {
+                    println!("  {}. Example", i + 1);
+                    print_wrapped(&e.text, "     ");
+                    println!("     Board: {}", e.fen);
+                    for m in &e.moves {
+                        println!("       {}  {}", m.san, m.note.as_deref().unwrap_or(""));
+                    }
+                }
+                lesson::Step::YourMove(y) => {
+                    println!("  {}. Your move", i + 1);
+                    print_wrapped(&y.prompt, "     ");
+                    println!("     Board: {}", y.fen);
+                    if !y.lead_in.is_empty() {
+                        println!("     First: {}", y.lead_in.join(" "));
+                    }
+                    if let Some(h) = &y.hint {
+                        println!("     Hint: {}", h.trim());
+                    }
+                    for a in &y.answers {
+                        println!("     + {}: {}", a.mv, a.feedback.trim());
+                    }
+                    for w in &y.wrong {
+                        println!("     - {}: {}", w.mv, w.feedback.trim());
+                    }
+                }
+                lesson::Step::PlayOut(p) => {
+                    println!(
+                        "  {}. Play it out ({} moves, goal {:?})",
+                        i + 1,
+                        p.moves,
+                        p.goal
+                    );
+                    print_wrapped(&p.prompt, "     ");
+                    println!("     Board: {}", p.fen);
+                }
+            }
+            println!();
+        }
+    }
+    if shown == 0 {
+        bail!("no lesson {} in {}", only.unwrap_or("?"), file.display());
+    }
+    Ok(())
+}
+
+fn print_wrapped(text: &str, indent: &str) {
+    for para in text.trim().split("\n\n") {
+        let mut line = String::new();
+        for word in para.split_whitespace() {
+            if !line.is_empty() && line.len() + word.len() + 1 > 76 {
+                println!("{indent}{line}");
+                line.clear();
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            println!("{indent}{line}");
+        }
+    }
 }
 
 fn parse_fen(s: &str) -> Result<Chess> {

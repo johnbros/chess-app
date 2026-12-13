@@ -1,0 +1,149 @@
+# Lesson format
+
+Lessons for the Learn path live in `lessons/`, one TOML file per unit of the
+curriculum in [CURRICULUM.md](CURRICULUM.md). The core reads them
+(`coach_core::lesson`), the checker validates them against the engine before
+they ship, and the apps show them and grade the player's moves with
+`lesson::grade`.
+
+## A unit
+
+```toml
+format = 1                 # format version; the core rejects others
+id = "blunder-check"       # stable id, used in progress tracking
+number = 1                 # place in the path
+title = "Blunder check"
+summary = "One or two sentences for the unit's card."
+level = [400, 1200]        # rating range it is written for
+
+[[lesson]]
+id = "their-move"          # unique in the unit; full id is unit/lesson
+title = "What does their move do?"
+key_idea = "The one sentence to remember."
+topics = ["threats"]       # tags from the fixed vocabulary below
+
+[[lesson.step]]
+kind = "explain"
+# ...
+```
+
+Every lesson needs at least one `explain` step and at least one `your_move`
+step. Two or more `your_move` steps is better; the checker warns on one.
+
+## Steps
+
+### explain
+
+Text, optionally with a board.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `text` | yes | The explanation, a short paragraph. |
+| `fen` | no | A board to show beside it. |
+| `highlight` | no | Squares to mark, e.g. `["e5"]`. |
+| `arrows` | no | Arrows as from-to pairs, e.g. `["f3e5"]`. |
+
+### example
+
+A short line played on the board, with a note on any move.
+
+```toml
+[[lesson.step]]
+kind = "example"
+text = "What to watch for."
+fen = "..."
+[[lesson.step.move]]
+san = "Ng5"
+note = "The knight and bishop both aim at f7."
+```
+
+### your_move
+
+"How would you move here?" The player moves, then gets feedback. This is
+the core of every lesson.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `prompt` | yes | The question, e.g. "Black just played a6. How do you answer?" |
+| `fen` | yes | The position before `lead_in`. |
+| `lead_in` | no | Moves animated before it's the player's turn, usually the opponent's last move, in SAN. |
+| `hint` | no | Shown on request before the player moves. |
+| `accept_loss` | no | How much winning chance (0 to 0.30) an accepted move may lose. Default 0.10, the edge of a "good" move. |
+| `answer` | yes | Accepted moves, best first, each with `move` (SAN) and `feedback`. |
+| `wrong` | no | Tempting moves that go wrong, each with `move`, `feedback` and optionally `miss`. |
+
+`miss` names the kind of mistake the feedback describes: `allowed_mate`,
+`hung_piece`, `ignored_threat`, `allowed_tactic`, `missed_mate`,
+`missed_tactic` or `positional`. When it is set, the engine's facts must
+find the same kind, so the words and the analysis can't drift apart. Leave
+it out when the facts describe the move differently from how the lesson
+wants to teach it.
+
+A move the player makes that isn't listed still gets graded: accepted if it
+loses no more than `accept_loss`, with feedback generated from the engine
+facts the same way game review explains a move.
+
+### play_out
+
+Play a few moves against the bot from a position, then review them.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `prompt` | yes | What to do. |
+| `fen` | yes | Start position (before `lead_in`). |
+| `lead_in` | no | Moves animated first. |
+| `moves` | yes | How many of the player's moves before the review. |
+| `goal` | yes | `checkmate`, `win_material`, `convert`, `keep_advantage` or `draw`. |
+| `bot` | no | Rough bot strength as a rating. |
+
+## Topics
+
+The tag vocabulary covers the whole curriculum; a tag outside it is a format
+error.
+
+- Unit 1: `threats`, `hanging_pieces`, `piece_values`, `counting`,
+  `forcing_moves`, `safety_check`
+- Unit 2: `center`, `development`, `king_safety`, `tempo`, `gambits`,
+  `opening_setup`
+- Unit 3: `fork`, `pin`, `skewer`, `discovered_attack`,
+  `removing_the_defender`, `overloading`, `back_rank`
+- Unit 4: `piece_activity`, `trades`, `open_files`, `pawn_structure`,
+  `king_attack`
+- Unit 5: `basic_mates`, `ladder_mate`, `stalemate`, `conversion`,
+  `opposition`, `passed_pawns`
+- Unit 6: `perpetual_check`, `insufficient_material`, `drawn_endings`,
+  `rook_endgames`, `fortress`
+
+## The checker
+
+```sh
+coach lessons check lessons/                 # structure + engine, depth 18
+coach lessons check lessons/ --no-engine     # structure only, instant
+coach lessons check lessons/ -v              # every move with its loss and line
+coach lessons show lessons/01-blunder-check.toml --lesson their-move
+```
+
+Structure checks: legal FENs, lead-ins and example moves; valid squares;
+no duplicate or illegal listed moves; no empty feedback.
+
+Engine checks, for every `your_move`:
+
+- each answer loses no more than `accept_loss` against the engine's best
+  move;
+- each wrong move loses at least 0.10 (an inaccuracy or worse);
+- a declared `miss` matches the engine's facts;
+- the engine's best move is listed, or the best listed answer is within
+  0.03 of it, so a lesson never teaches a second-best move.
+
+Warnings (they don't fail the check): a good move that isn't listed, which
+will get generated feedback, and positions where five or more moves are all
+fine, which may not test the idea.
+
+For every `play_out`, the checker confirms the start position offers the
+goal: a forced mate within the stretch for `checkmate`, a material gain the
+engine's line reaches within the stretch for `win_material`, a won position
+for `convert`, a winning chance of at least 0.60 for `keep_advantage`, and an
+evaluation within 0.80 pawns of equal for `draw`.
+
+Run it with the built-in engine, or with any UCI engine through `--uci`.
+CI runs it on every change at a lower depth.

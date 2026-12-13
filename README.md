@@ -4,17 +4,18 @@ A free, open source chess coach that works fully offline. It reviews your
 games, finds the few moments that decided them, and explains in plain words
 what you missed and what would have happened, or why your move was good.
 
-See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals and
+See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals,
+[docs/CURRICULUM.md](docs/CURRICULUM.md) for the lesson plan and
 [docs/apple-apps-plan.md](docs/apple-apps-plan.md) for the iOS and Mac apps.
 
 ## What's here
 
 | Crate | What it does |
 | --- | --- |
-| `coach-core` | Game parsing (PGN), the engine interface, the fact layer, move judging, game review (batch or move by move), reports across many games, practice position scoring, and the explainer interface with template explanations |
+| `coach-core` | Game parsing (PGN), the engine interface, the fact layer, move judging, game review (batch or move by move), reports across many games, practice position scoring, lessons (format, engine checker, grading), and the explainer interface with template explanations |
 | `coach-stockfish` | Stockfish 19 compiled into the process behind the core's `Engine` trait |
 | `coach-uci` | Any UCI engine binary behind the same trait (handy for tests and desktop tools) |
-| `coach-cli` | The `coach` command: review a PGN, report on many games, score practice positions, or judge one move |
+| `coach-cli` | The `coach` command: review a PGN, report on many games, score practice positions, judge one move, or check lessons |
 
 ## Build
 
@@ -97,6 +98,26 @@ cargo run --release -p coach-cli -- practice --file lichess_db_puzzle.csv --limi
 come along for checking the difficulty estimate. `--pgn` takes the positions
 just before the player's mistakes, so their own games turn into "your move"
 practice. Positions with nothing to play for are skipped.
+
+## Lessons
+
+The Learn path is a curriculum of six units
+([docs/CURRICULUM.md](docs/CURRICULUM.md)): blunder check, opening
+principles, tactics, middlegame plans, endgames when ahead and endgames when
+behind. Each unit is a TOML file in `lessons/` written in the format in
+[docs/LESSONS.md](docs/LESSONS.md): an explanation, an example on the board,
+then "your move" positions with the accepted moves, the tempting wrong ones
+and feedback for each.
+
+The checker makes sure the chess in every lesson holds up: the accepted moves
+really are good, the wrong moves really lose, and the kind of mistake the
+feedback names is the one the engine finds.
+
+```sh
+cargo run --release -p coach-cli -- lessons check lessons/
+cargo run --release -p coach-cli -- lessons check lessons/ -v --uci /usr/games/stockfish
+cargo run --release -p coach-cli -- lessons show lessons/01-blunder-check.toml
+```
 
 ## How a review works
 
