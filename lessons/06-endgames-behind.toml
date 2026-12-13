@@ -1,0 +1,624 @@
+# Unit 6: Endgames when you're behind.
+# Format reference: docs/LESSONS.md. Check with: coach lessons check lessons/
+#
+# The player is the side that is worse in every position here. A good move
+# keeps the evaluation near a draw (stalemate, repetition, too little
+# material, a known drawn ending); a wrong move lets it go to clearly lost.
+
+format = 1
+id = "endgames-behind"
+number = 6
+title = "Endgames when you're behind"
+summary = "A lost position is not a lost game until it's over. This unit teaches the ways to save half a point: stalemate tricks, perpetual check, trading the right things, too little material to mate, and the endings every player should know are drawn."
+level = [600, 1600]
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "stalemate-tricks"
+title = "Stalemate tricks"
+key_idea = "When your king has no moves, try to get rid of your other pieces with check, so taking them leaves you stalemated."
+topics = ["stalemate"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Stalemate means the side to move is not in check and has no legal move. The game ends at once as a draw, even if the other side has a queen more. So when you're losing, look at your own king. If it has no squares left, every move you make has to come from your other pieces. Give those pieces away with check, so your opponent must take them, and once they're gone you have no moves at all. A rook that keeps checking and doesn't mind being taken is called a desperado."
+fen = "8/7k/6pp/8/2Q5/7p/5q1P/7K w - - 0 45"
+highlight = ["g1", "g2", "h2"]
+
+[[lesson.step]]
+kind = "example"
+text = "Black threatens Qg2 mate, and White can't stop it. But White's king is boxed in: g1 and g2 are covered and the h2 pawn is blocked. White's only other piece is the queen."
+fen = "8/7k/6pp/8/2Q5/7p/5q1P/7K w - - 0 45"
+[[lesson.step.move]]
+san = "Qg8+"
+note = "The queen offers itself with check. The king's other squares, g7 and h8, are covered by the queen, so Black has to take."
+[[lesson.step.move]]
+san = "Kxg8"
+note = "Stalemate. White is not in check and has no legal move, so the game is a draw."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just pushed h3 to box in your king, and Qe1 mate is coming. You're a queen for a rook down. How do you save the game?"
+fen = "6k1/R7/6p1/1p6/1P5p/4q3/7P/7K b - - 3 50"
+lead_in = ["h3"]
+hint = "Your king has no moves and your pawns are blocked. What if your rook disappeared with check?"
+[[lesson.step.answer]]
+move = "Rg7+"
+feedback = "That's the desperado rook. If the king takes it, you're stalemated. If the king runs, the rook keeps checking along the rank and file, and it never matters whether Black takes it."
+[[lesson.step.wrong]]
+move = "Rb7"
+feedback = "Your rook stays safe, but Qe1 is checkmate. When your king has no moves, the rook is worth more as something for Black to take."
+miss = "allowed_mate"
+[[lesson.step.wrong]]
+move = "Rf7"
+feedback = "It covers f1, but Qe1+ Rf1 Qxf1 is checkmate. Use the rook for checks instead."
+miss = "allowed_mate"
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's queen just came to e7. Qf8 mate and Qg7 mate are both threatened, and you can't stop them. Look at your king first."
+fen = "7k/7p/2q4P/p7/P1B5/8/4Q1PP/7K w - - 0 41"
+lead_in = ["Qe7"]
+hint = "Your king can't move and your pawns are blocked. Can your queen vanish with check?"
+[[lesson.step.answer]]
+move = "Qxg2+"
+feedback = "Right. The queen on g2 checks and covers every square around White's king, so Kxg2 is forced. Then you have no legal move: stalemate, a draw."
+[[lesson.step.wrong]]
+move = "Qxc4"
+feedback = "You win the bishop, but Qg7 is checkmate. Your queen was more useful as a gift."
+miss = "allowed_mate"
+[[lesson.step.wrong]]
+move = "Qxh6"
+feedback = "You take a pawn and free a square for your king, but Qe5+ Qg7 Qb8+ Qf8 Qxf8 is mate."
+miss = "allowed_mate"
+[[lesson.step.wrong]]
+move = "Qg6"
+feedback = "It guards g7, but Qe5+ forces your queen to block on f6 or g7, and White takes it with mate. Give the queen away with check instead."
+miss = "allowed_mate"
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "perpetual-check"
+title = "Perpetual check"
+key_idea = "When you can't win and you're about to lose, check forever: if their king can't escape your checks, the game is a draw."
+topics = ["perpetual_check"]
+
+[[lesson.step]]
+kind = "explain"
+text = "If you can give check after check and their king can never escape, the position repeats and the game is drawn. The same position three times is a draw by repetition. Queens are best at this because they check from far away and from every direction. Look for a king with few squares: pawns missing in front of it, or its own pieces blocking its escape. Then count: after each check, where can the king go, and can you check it there too?"
+fen = "2r2rk1/pp3p1p/8/6Q1/1q6/8/PP3PPP/6K1 b - - 1 30"
+highlight = ["g8", "h8", "f8"]
+arrows = ["g5g8"]
+
+[[lesson.step]]
+kind = "example"
+text = "White is two rooks down, and Black's queen attacks White's queen. Taking the queen with Qxb4 runs into Rc1+ and mate on the back rank. White checks instead."
+fen = "2r2rk1/pp3p1p/8/8/1q6/8/PP1Q1PPP/6K1 w - - 0 30"
+[[lesson.step.move]]
+san = "Qg5+"
+note = "The g-file is open. The king can't go to f8, its own rook is there."
+[[lesson.step.move]]
+san = "Kh8"
+note = "The only move."
+[[lesson.step.move]]
+san = "Qf6+"
+note = "Check along the diagonal."
+[[lesson.step.move]]
+san = "Kg8"
+note = "Again the only move."
+[[lesson.step.move]]
+san = "Qg5+"
+note = "Back again. Black can't escape and can't block."
+[[lesson.step.move]]
+san = "Kh8"
+[[lesson.step.move]]
+san = "Qf6+"
+[[lesson.step.move]]
+san = "Kg8"
+[[lesson.step.move]]
+san = "Qg5+"
+note = "The same position for the third time. Draw by repetition, two rooks down."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just played b6, attacking your queen. You're a rook down. Black's rook on h3 looks free. What do you play?"
+fen = "6k1/pp3p1p/8/Q7/8/2q4r/P4PPP/6K1 b - - 0 31"
+lead_in = ["b6"]
+hint = "Black's king has no g-pawn in front of it. How many checks do you have?"
+[[lesson.step.answer]]
+move = "Qg5+"
+feedback = "Yes. Black's king has nowhere to hide: after Kf8 you check on d8, after Kh8 you check on f6, and if Black blocks with Qg7, Qd8+ Qf8 Qg5+ repeats. Perpetual check, a draw."
+[[lesson.step.wrong]]
+move = "gxh3"
+feedback = "The rook was bait. bxa5 takes your queen, and then you're a queen down."
+[[lesson.step.wrong]]
+move = "Qxc3"
+feedback = "Rxc3 takes back, and you're left a rook down with no queens on the board. Keep your queen when you're behind: it's the piece that can check forever."
+[[lesson.step.wrong]]
+move = "Qa6"
+feedback = "The queen is safe, but you're still a rook down and Black's pieces take over. You had a perpetual with Qg5+."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White just put a rook on b7. You're two rooks down. Find the draw."
+fen = "6k1/p4ppp/Q7/8/3q4/8/P4P1P/1R3RK1 w - - 0 30"
+lead_in = ["Rb7"]
+hint = "White has no g-pawn, and White's own rook on f1 blocks the king's escape."
+[[lesson.step.answer]]
+move = "Qg4+"
+feedback = "Right. After Kh1 you check on f3, after Kg1 on g4 again, and the rook on f1 keeps the king from running. Perpetual check."
+[[lesson.step.wrong]]
+move = "Qxf2+"
+feedback = "A check, but Rxf2 takes your queen. Check from a square where nothing can take you."
+[[lesson.step.wrong]]
+move = "h6"
+feedback = "Making room for your king is a good habit, but here you're two rooks down. White consolidates and wins. You had a perpetual with Qg4+."
+[[lesson.step.wrong]]
+move = "Qf4"
+feedback = "It attacks f2, but White defends and stays two rooks up. Check first: Qg4+ draws."
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "You're a rook down, but Black's king has no g-pawn. Give four checks in a row without letting the king escape."
+fen = "3Q4/p4pkp/1p6/8/1r6/2q5/P4PPP/6K1 w - - 0 30"
+moves = 4
+goal = "draw"
+bot = 1200
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "what-to-trade"
+title = "What to trade when you're behind"
+key_idea = "When you're behind, trade pawns and keep pieces: every pawn that comes off is one less way for them to win."
+topics = ["drawn_endings", "insufficient_material"]
+
+[[lesson.step]]
+kind = "explain"
+text = "This is lesson 4.2 turned around. When you're ahead, trading pieces makes your extra material count for more. When you're behind, it's the opposite. Keep your pieces: they defend, and they make it harder for the other side to push a pawn. Trade pawns: a piece alone often can't win, but a piece and a pawn can. And be careful with the last trade: a pawn ending one pawn down is usually lost, even when the same ending with rooks is a draw."
+
+[[lesson.step]]
+kind = "example"
+text = "Black has an extra knight, but only one pawn left, and it attacks yours."
+fen = "8/8/8/4n1kp/6P1/6K1/8/8 w - - 0 60"
+[[lesson.step.move]]
+san = "gxh5"
+note = "Trade the last pawns."
+[[lesson.step.move]]
+san = "Kxh5"
+note = "Draw. A king and knight can't checkmate a lone king, so the game ends here."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You're a pawn down, and Black just offered to trade rooks with Rd8. What do you do?"
+fen = "2r5/4kp1p/6p1/4p3/7P/6P1/4KP2/3R4 b - - 1 29"
+lead_in = ["Rd8"]
+hint = "Imagine the board without rooks. Who wins that race?"
+[[lesson.step.answer]]
+move = "Rc1"
+feedback = "Good. You keep your rook and take the open c-file. With rooks on the board, Black's extra pawn is hard to use."
+[[lesson.step.answer]]
+move = "Ra1"
+feedback = "Good. You step off the d-file so Black can't force the trade, and your rook can head for the seventh rank."
+[[lesson.step.answer]]
+move = "Rb1"
+feedback = "Good. You keep the rooks on. With rooks, this ending is close to a draw."
+[[lesson.step.wrong]]
+move = "Rxd8"
+feedback = "After Kxd8 it's a king and pawn ending a pawn down, and that's lost: Black's king gets to the middle first and the extra pawn decides. Keep the rooks on."
+[[lesson.step.wrong]]
+move = "f3"
+feedback = "You leave the rook where Black can take it: Rxd1 Kxd1, and the pawn ending is lost. Move your rook off the d-file."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black has a bishop and you have nothing but one pawn. Black's last pawn faces yours. What now?"
+fen = "8/4k3/8/2b2p2/4P3/5K2/8/8 b - - 0 50"
+lead_in = ["Kf6"]
+hint = "What can a bishop do on its own?"
+[[lesson.step.answer]]
+move = "exf5"
+feedback = "Right. Trade the last pawns. After Kxf5 Black has only a bishop, and a king and bishop can't checkmate. Draw."
+[[lesson.step.wrong]]
+move = "e5+"
+feedback = "Kxe5 wins your pawn and Black keeps the f-pawn. A bishop and a pawn win easily."
+[[lesson.step.wrong]]
+move = "Kg3"
+feedback = "fxe4 takes your pawn, and Black's e-pawn is passed. Bishop and pawn against a lone king is a win for Black."
+[[lesson.step.wrong]]
+move = "Kf4"
+feedback = "Bd6+ pushes your king back, and Black keeps the f-pawn. Take on f5 while you can."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You're a pawn down and White's queen just came to d4, offering a trade. What do you do?"
+fen = "6k1/3q1ppp/8/8/8/4P3/3Q1PPP/6K1 w - - 0 32"
+lead_in = ["Qd4"]
+hint = "Picture the ending with no queens. Whose king gets to the pawns first, and who has the extra one?"
+# Every queen move that keeps the queens is about equal, but a shallow search
+# swings between them by up to 10%; the wider margin keeps that noise out.
+accept_loss = 0.15
+[[lesson.step.answer]]
+move = "Qc7"
+feedback = "Good. You keep the queens on. A queen ending one pawn down gives you checks and chances to hold."
+[[lesson.step.answer]]
+move = "Qe8"
+feedback = "Good. You step out of the trade and keep the queens."
+[[lesson.step.answer]]
+move = "Qc8"
+feedback = "Good. Queens stay on, and your queen watches the back rank."
+[[lesson.step.answer]]
+move = "Qe7"
+feedback = "Good. You decline the trade and keep the queens."
+[[lesson.step.wrong]]
+move = "Qxd4"
+feedback = "After exd4 White has the extra pawn in a king and pawn ending, and it's lost for you. Don't trade your last piece when you're behind."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "too-little-material"
+title = "Drawn by too little material"
+key_idea = "A lone knight, a lone bishop, or even two knights can't force checkmate, so giving a piece for their last pawn can save the game."
+topics = ["insufficient_material"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Some material can't checkmate. King and knight against king can't mate. King and bishop against king can't mate. King and two knights can't force mate either, unless the defender walks into it. So when your opponent is left with only a minor piece and one pawn, that pawn is everything. Win it, even if it costs you your last piece, and the game is a draw."
+fen = "8/8/8/8/3n4/5k2/8/4n2K w - - 0 61"
+
+[[lesson.step]]
+kind = "example"
+text = "Black's pawn is one step from queening. White's knight can take it."
+fen = "8/K7/8/8/8/3N2b1/4kp2/8 w - - 0 70"
+[[lesson.step.move]]
+san = "Nxf2"
+note = "Give the knight for the pawn."
+[[lesson.step.move]]
+san = "Bxf2"
+note = "Black has only king and bishop left. That can never checkmate, so the game is drawn."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just pushed g3. If it gets to g1, you lose. What do you do?"
+fen = "8/8/1K6/8/4n1p1/7k/8/4B3 b - - 0 60"
+lead_in = ["g3"]
+hint = "What would Black have left if the pawn were gone?"
+[[lesson.step.answer]]
+move = "Bxg3"
+feedback = "Right. If Nxg3, Black has only a knight, and a knight can't mate. If Black leaves your bishop alone, it's knight against bishop. Either way it's a draw."
+[[lesson.step.wrong]]
+move = "Kc6"
+feedback = "Your king is far too slow. g2 and g1 come first, and a queen against a bishop wins."
+[[lesson.step.wrong]]
+move = "Bb4"
+feedback = "Moving the bishop doesn't stop the pawn: g2 and g1 come, and the knight and king help it through. Take the pawn while it's on g3."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just pushed c2. Black has two knights, and the pawn will queen next move. What do you do?"
+fen = "8/8/8/5B2/3n4/2p2k2/8/4n2K b - - 0 60"
+lead_in = ["c2"]
+hint = "Two knights and a king against a lone king: can that mate by force?"
+[[lesson.step.answer]]
+move = "Bxc2"
+feedback = "Yes. Once the pawn is gone, Black has only two knights, and two knights can't force checkmate. Keep your king out of the corner traps and it's a draw."
+[[lesson.step.wrong]]
+move = "Kg1"
+feedback = "Nxf5 takes your bishop, and then c1 queens. Give the bishop for the pawn while you can."
+[[lesson.step.wrong]]
+move = "Bd3"
+feedback = "It covers c2, but Nxd3 takes the bishop and the pawn queens. Take the pawn while you can."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just played g5 with check. Black's bishop can stop your a-pawn, and Black has one pawn left. Where does your king go?"
+fen = "8/8/2k3p1/P7/3b1K2/8/8/8 b - - 0 54"
+lead_in = ["g5+"]
+hint = "What can't Black do with a bishop alone?"
+[[lesson.step.answer]]
+move = "Kxg5"
+feedback = "Right. Take the last pawn. Black can win your a-pawn, but a king and bishop alone can't mate. Draw."
+[[lesson.step.wrong]]
+move = "Kf5"
+feedback = "Your king attacks the pawn, but the bishop comes back to guard it. Black then picks up your a-pawn, and bishop and pawn win."
+[[lesson.step.wrong]]
+move = "Ke4"
+feedback = "Your king walks away from the g-pawn. Black wins your a-pawn and keeps the g-pawn, and bishop and pawn win."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "king-pawn-defense"
+title = "King and pawn defense"
+key_idea = "Get your king in front of the pawn and keep the opposition: face their king with one square between, so they have to give way."
+topics = ["opposition", "drawn_endings"]
+
+[[lesson.step]]
+kind = "explain"
+text = "King and pawn against king is often a draw if the defending king gets in front of the pawn. The key tool is the opposition: the two kings face each other with one square between them, and the side that does not have to move has the opposition. When their king steps forward, step in front of it. When the pawn reaches the seventh with check, step straight back in front of it, not to the side. The attacker's last try ends in stalemate."
+fen = "8/4k3/8/4K3/4P3/8/8/8 w - - 0 1"
+highlight = ["e7", "e5"]
+
+[[lesson.step]]
+kind = "example"
+text = "White to move. Watch Black's king stay in front of the pawn and answer each king move with the opposition."
+fen = "8/4k3/8/4K3/4P3/8/8/8 w - - 0 1"
+[[lesson.step.move]]
+san = "Kd5"
+[[lesson.step.move]]
+san = "Kd7"
+note = "Opposition: the kings face each other with one square between."
+[[lesson.step.move]]
+san = "e5"
+[[lesson.step.move]]
+san = "Ke7"
+note = "Back in front of the pawn."
+[[lesson.step.move]]
+san = "e6"
+[[lesson.step.move]]
+san = "Ke8"
+note = "Straight back. Kd8 or Kf8 would let White's king in."
+[[lesson.step.move]]
+san = "Kd6"
+[[lesson.step.move]]
+san = "Kd8"
+note = "Opposition again."
+[[lesson.step.move]]
+san = "e7+"
+[[lesson.step.move]]
+san = "Ke8"
+note = "In front of the pawn."
+[[lesson.step.move]]
+san = "Ke6"
+note = "Stalemate. Black has no legal move and isn't in check."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White just pushed e5. Where does your king go?"
+fen = "8/4k3/8/3K4/4P3/8/8/8 w - - 0 1"
+lead_in = ["e5"]
+hint = "Face White's king with one square between."
+[[lesson.step.answer]]
+move = "Kd7"
+feedback = "That's the opposition. White's king can't come forward to d6 or c6, and if the pawn goes to e6+, you step back in front of it."
+[[lesson.step.wrong]]
+move = "Ke8"
+feedback = "Kd6 puts White's king in front of the pawn on the sixth rank, and that wins. Keep the opposition with Kd7."
+[[lesson.step.wrong]]
+move = "Kf7"
+feedback = "Kd6 again: White's king takes the key square and walks the pawn home."
+[[lesson.step.wrong]]
+move = "Kd8"
+feedback = "After Kd6 White has the opposition and wins. Kd7 keeps it for you."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's king just came to d4. Where should your king go?"
+fen = "8/8/3k4/8/4P3/3K4/8/8 w - - 0 1"
+lead_in = ["Kd4"]
+hint = "The square in front of the pawn's path matters most."
+[[lesson.step.answer]]
+move = "Ke6"
+feedback = "Right. Your king stands in front of the pawn. If e5, Ke7, and you keep answering White's king with the opposition."
+[[lesson.step.wrong]]
+move = "Kc6"
+feedback = "Ke5 gets White's king in front of the pawn, and then it wins. Stay in front with Ke6."
+[[lesson.step.wrong]]
+move = "Ke7"
+feedback = "Too passive. Ke5 takes the opposition, and White's king leads the pawn in."
+[[lesson.step.wrong]]
+move = "Kd7"
+feedback = "Kd5 takes the opposition in front of the pawn, and White wins. Ke6 blocks the way."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's king just came to e5. Your king is on f8. Which square?"
+fen = "5k2/8/8/8/3KP3/8/8/8 w - - 0 1"
+lead_in = ["Ke5"]
+hint = "Opposition works from the back rank too: face the king with one square between."
+[[lesson.step.answer]]
+move = "Ke7"
+feedback = "Yes. You face White's king with one square between and stay in front of the pawn. If Kd5, Kd7; if Kf5, Kf7."
+[[lesson.step.wrong]]
+move = "Kf7"
+feedback = "Kd6 gets White's king to the sixth rank in front of the pawn. That's winning for White."
+[[lesson.step.wrong]]
+move = "Ke8"
+feedback = "Ke6 takes the opposition on the sixth rank, and White wins. Step up to e7."
+[[lesson.step.wrong]]
+move = "Kg7"
+feedback = "Your king leaves the pawn's path. White's king steps up to the sixth rank and the pawn walks through."
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "Hold the draw. Keep your king in front of the pawn and take the opposition when White's king comes forward."
+fen = "8/3k4/8/8/4K3/4P3/8/8 b - - 0 1"
+moves = 5
+goal = "draw"
+bot = 1200
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "known-draws"
+title = "Known drawn endings"
+key_idea = "Some endings are draws even with an extra piece or pawns: a rook pawn with the wrong bishop, bishops of opposite colors, and a queen against a rook or bishop pawn on the seventh."
+topics = ["drawn_endings", "fortress"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A few endings are draws even though one side has more. The wrong bishop: a bishop and a rook pawn (a or h) can't win if the bishop doesn't cover the corner where the pawn queens and your king gets into that corner. Opposite-colored bishops: when one bishop runs on light squares and the other on dark, the defender's bishop can block pawns on its own color, and even two pawns more is sometimes not enough. A defense like this, that the other side can't break, is called a fortress."
+fen = "7k/8/5K1P/8/8/3B4/8/8 w - - 0 1"
+highlight = ["h8"]
+
+[[lesson.step]]
+kind = "example"
+text = "White's bishop runs on light squares, but h8 is dark. Black's king sits in the corner and White can't drive it out."
+fen = "7k/8/5K1P/8/8/3B4/8/8 w - - 0 1"
+[[lesson.step.move]]
+san = "Be4"
+[[lesson.step.move]]
+san = "Kg8"
+note = "Black just steps between g8 and h8."
+[[lesson.step.move]]
+san = "Kg6"
+[[lesson.step.move]]
+san = "Kh8"
+note = "Back to the corner. The bishop can never attack h8."
+[[lesson.step.move]]
+san = "h7"
+note = "Stalemate. Black's king has no move. Anything else and Black keeps shuffling."
+
+[[lesson.step]]
+kind = "explain"
+text = "A queen beats a lone pawn on the seventh rank, except in one case: a rook pawn or a bishop pawn (a, c, f or h) with the defending king beside it and the attacking king too far away to help. Against other pawns, the queen checks until the king has to stand in front of its own pawn, and each time that happens the attacking king gets a free move to come closer. With a c-pawn, you go to the corner instead: if the queen takes the pawn, you're stalemated."
+fen = "8/8/8/4K3/1Q6/8/1kp5/8 b - - 1 70"
+highlight = ["a1", "a2"]
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White just pushed h5. White's bishop runs on light squares. Where does your king go?"
+fen = "8/5k2/8/4K3/7P/5B2/8/8 w - - 0 60"
+lead_in = ["h5"]
+hint = "Which corner does the pawn queen on, and what color is it?"
+[[lesson.step.answer]]
+move = "Kg7"
+feedback = "Right. Head for h8. The pawn queens on a dark square and White's bishop is light, so once your king reaches the corner, White can't get it out."
+[[lesson.step.answer]]
+move = "Kf8"
+feedback = "Good. You're heading for g8 and h8, and White's bishop can't cover the dark corner."
+[[lesson.step.wrong]]
+move = "Ke7"
+feedback = "Your king walks away from the corner. White's king gets to f6 first, shuts you out, and the pawn queens."
+[[lesson.step.wrong]]
+move = "Ke8"
+feedback = "Kf6 shuts you out of the corner, and then the pawn walks in. Go toward h8."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White has a bishop and two pawns. Black to move. How do you reach a known draw?"
+fen = "8/8/8/6Pk/8/4K2P/8/5B2 b - - 0 60"
+hint = "What would be left if the g-pawn disappeared?"
+[[lesson.step.answer]]
+move = "Kxg5"
+feedback = "Right. Now White has only the h-pawn, which queens on h8, a dark square, and the bishop runs on light squares. Your king heads for h8 and White can't drive it out."
+[[lesson.step.wrong]]
+move = "Kg6"
+feedback = "Kf4 protects the g-pawn, and bishop and two pawns win. Take the g-pawn while it's loose."
+[[lesson.step.wrong]]
+move = "Kh4"
+feedback = "g6 and the pawn runs. Your king is too far away to stop it."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's queen just checked from b4. Your pawn is one step from queening. Where does your king go?"
+fen = "5Q2/8/8/4K3/8/8/1kp5/8 w - - 0 70"
+lead_in = ["Qb4+"]
+hint = "If White takes the pawn while your king is in the corner, is that check?"
+[[lesson.step.answer]]
+move = "Ka2"
+feedback = "Right. If Qc3, Kb1, and after Qb3+ you go to a1. Then Qxc2 is stalemate, so White never gets a free move to bring the king closer."
+[[lesson.step.answer]]
+move = "Ka1"
+feedback = "Good. The corner trick: if Qxc2, it's stalemate. White can only check, and you keep stepping back."
+[[lesson.step.wrong]]
+move = "Kc1"
+feedback = "Your king blocks your own pawn, so White gets a free move. White's king comes closer, and the queen and king win the pawn and the game."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "rook-defense"
+title = "Basic rook endgame defense"
+key_idea = "Keep your rook active: hold the third rank in front of their king, and once the pawn advances, check from behind."
+topics = ["rook_endgames"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Rook endings with one pawn more are often drawn if the defender's rook stays active. A rook sitting passively on the back rank loses: the other king comes forward and the threats begin. The classic defense, named after the player Philidor, has two steps. While their pawn is on the fifth rank, keep your king in front of it and your rook on your third rank (the sixth rank for Black), so their king can't come forward. Once the pawn steps to that rank, their king has no shelter in front of it any more, so swing your rook to the far end of the board and check from behind."
+fen = "4k3/R7/7r/3KP3/8/8/8/8 w - - 0 61"
+highlight = ["d6", "e6", "f6"]
+
+[[lesson.step]]
+kind = "example"
+text = "The same defense with a d-pawn. Black's rook holds the sixth rank until the pawn moves."
+fen = "3k4/1R6/7r/2KP4/8/8/8/8 w - - 0 61"
+[[lesson.step.move]]
+san = "d6"
+note = "The pawn steps to the sixth. Now the white king has no cover."
+[[lesson.step.move]]
+san = "Rh1"
+note = "The rook goes as far away as it can."
+[[lesson.step.move]]
+san = "Kc6"
+[[lesson.step.move]]
+san = "Rc1+"
+note = "Check from behind."
+[[lesson.step.move]]
+san = "Kb6"
+[[lesson.step.move]]
+san = "Rb1+"
+note = "And again. The king can't hide from the checks, so it's a draw."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's king just came to d5. Your rook is stuck in the corner. What do you do?"
+fen = "4k2r/R7/8/4P3/4K3/8/8/8 w - - 0 60"
+lead_in = ["Kd5"]
+hint = "Keep White's king off the sixth rank."
+[[lesson.step.answer]]
+move = "Rh6"
+feedback = "That's the Philidor defense. Your rook on the sixth keeps White's king from coming forward. If the pawn goes to e6, your rook drops to h1 and checks from behind."
+[[lesson.step.answer]]
+move = "Rh1"
+feedback = "Good. Your rook gets active and is ready to check from behind. Rh6 is the cleanest way to hold, but this works too."
+[[lesson.step.answer]]
+move = "Rh2"
+feedback = "Good. The rook leaves the back rank and can check White's king from behind."
+[[lesson.step.answer]]
+move = "Rh3"
+feedback = "Fine. An active rook on the h-file, ready to check."
+[[lesson.step.answer]]
+move = "Rh4"
+feedback = "Fine. The rook gets out of the corner and is ready to check."
+[[lesson.step.wrong]]
+move = "Kf8"
+feedback = "Ra8+ Kg7 Rxh8 Kxh8 trades the rooks, and with your king stuck in the corner, White's king walks the pawn in."
+[[lesson.step.wrong]]
+move = "Rg8"
+feedback = "A passive rook on the back rank. After Ra8+ Kf7 Rxg8 Kxg8 the rooks are gone, and the king and pawn ending is lost."
+[[lesson.step.wrong]]
+move = "Kd8"
+feedback = "Ra8+ skewers your king and rook along the back rank, and Rxh8 is next."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White just pushed e6. Your rook held the sixth rank. What now?"
+fen = "4k3/R7/7r/3KP3/8/8/8/8 w - - 0 61"
+lead_in = ["e6"]
+hint = "White's king has no shelter in front of the pawn any more."
+[[lesson.step.answer]]
+move = "Rh1"
+feedback = "Right. The rook goes as far away as it can and checks from behind. White's king has nowhere to hide from the checks."
+[[lesson.step.answer]]
+move = "Rh2"
+feedback = "Good. Your rook drops down the board to check from behind."
+[[lesson.step.answer]]
+move = "Rh3"
+feedback = "Good. You're ready to check from behind."
+[[lesson.step.answer]]
+move = "Rh4"
+feedback = "Fine. The rook gets ready to check from behind, though farther away is safer."
+[[lesson.step.wrong]]
+move = "Rg6"
+feedback = "Staying on the sixth rank no longer works: Kd6 brings White's king next to the pawn, and the threats on your back rank win. Check from behind."
+[[lesson.step.wrong]]
+move = "Kf8"
+feedback = "Kd6 brings White's king forward, and with Ra8+ coming, you're in trouble. Your rook should start checking from behind."
+[[lesson.step.wrong]]
+move = "Rxe6"
+feedback = "Kxe6 takes your rook, and king and rook against a lone king is an easy win."
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "Hold the Philidor defense for five moves. Rook on the sixth while the pawn is on the fifth; check from behind once it moves."
+fen = "3k4/1R6/7r/2KP4/8/8/8/8 b - - 0 61"
+moves = 5
+goal = "draw"
+bot = 1200
