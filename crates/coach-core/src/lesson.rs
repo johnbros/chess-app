@@ -978,6 +978,10 @@ miss = "missed_tactic"
                 "03-tactics",
                 include_str!("../../../lessons/03-tactics.toml"),
             ),
+            (
+                "04-middlegame-plans",
+                include_str!("../../../lessons/04-middlegame-plans.toml"),
+            ),
         ];
         for (name, text) in SHIPPED {
             let unit = Unit::from_toml(text).unwrap_or_else(|e| panic!("{name}: {e}"));

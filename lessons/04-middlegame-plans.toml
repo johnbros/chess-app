@@ -1,0 +1,476 @@
+# Unit 4: Middlegame plans.
+# Format reference: docs/LESSONS.md. Check with: coach lessons check lessons/
+#
+# What to do when there is no tactic. Each lesson teaches one plan and the
+# positions are chosen so the plan shows up on the board: a piece that finds a
+# better square, a trade that wins or loses the endgame, a rook that reaches
+# the seventh rank, a weak pawn that falls, an attack that works or doesn't.
+
+format = 1
+id = "middlegame-plans"
+number = 4
+title = "Middlegame plans"
+summary = "When there's no tactic, you still need a plan. This unit teaches the five plans that decide most middlegames: improve your worst piece, trade the right pieces, use open files, attack weak pawns, and attack the king only when you have the pieces for it."
+level = [800, 1600]
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "active-pieces"
+title = "Active and passive pieces"
+key_idea = "When you can't find a tactic, find your worst piece and give it a better square."
+topics = ["piece_activity"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A piece is active when it controls a lot of squares, especially in the center and in the opponent's half. It's passive when it sits on the edge, behind its own pawns, or on a square where it only defends. A knight in the center reaches eight squares; a knight in the corner reaches two. That's why a well placed piece is worth more than its points, and a buried one less. When there is no tactic, ask one question: which of my pieces is doing the least? Then find it a better square."
+fen = "4k3/8/8/3N4/8/8/8/N3K3 w - - 0 1"
+highlight = ["d5", "a1"]
+
+[[lesson.step]]
+kind = "example"
+text = "Black's light-squared bishop is stuck behind its own pawns on d5 and e6, so it's Black's worst piece. Black finds it a job: trade it for White's good bishop."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+[[lesson.step.move]]
+san = "e4"
+note = "White takes the center."
+[[lesson.step.move]]
+san = "e6"
+note = "The French Defense."
+[[lesson.step.move]]
+san = "d4"
+note = "White takes more of the center."
+[[lesson.step.move]]
+san = "d5"
+note = "Black's pawns on d5 and e6 now sit on light squares, in the way of the bishop on c8."
+[[lesson.step.move]]
+san = "e5"
+note = "White locks the center. The c8 bishop has no good diagonal."
+[[lesson.step.move]]
+san = "b6"
+note = "Black opens a new path for the bishop, toward a6."
+[[lesson.step.move]]
+san = "Nf3"
+note = "White develops."
+[[lesson.step.move]]
+san = "Qd7"
+note = "Black guards a6 ahead of time, so the bishop can go there."
+[[lesson.step.move]]
+san = "c3"
+note = "White supports d4."
+[[lesson.step.move]]
+san = "Ba6"
+note = "The bad bishop offers itself for White's good one."
+[[lesson.step.move]]
+san = "Bxa6"
+note = "White takes."
+[[lesson.step.move]]
+san = "Nxa6"
+note = "Black's worst piece is gone and White's best minor piece went with it. The knight on a6 can come back to the game through c7 or b8."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "White's knight just went to the edge of the board to attack your bishop. Before you move the bishop, look for your best square. Which piece can jump to the center?"
+fen = "r4rk1/1b2qppp/p3pn2/2b5/1p6/2N1P1Q1/PP1BBPPP/R2R2K1 w - - 0 17"
+lead_in = ["Na4"]
+hint = "Your knight on f6 does very little. Which central square can it reach that no pawn can attack?"
+[[lesson.step.answer]]
+move = "Ne4"
+feedback = "Excellent. The knight lands on a central square where no pawn can chase it, and it attacks the queen on g3, the bishop on d2 and the pawn on f2. Your bishop on c5 is safe for now: if White takes it, Nxg3 wins the queen."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's rook on h8 and bishop on f8 haven't moved, and Black's king is still in the middle. Your knight is already active. Which piece joins it?"
+fen = "4kb1r/pp3p1p/4p3/1N2P1p1/8/4P3/PP4PP/3R2K1 w - - 2 21"
+hint = "Count the files with no pawns on them. Where can your rook get into Black's position?"
+[[lesson.step.answer]]
+move = "Rc1"
+feedback = "Right. Your rook takes the open c-file and threatens Rc7 or Rc8 with check, while your knight eyes a7, c7 and d6. Black's rook on h8 is still out of play, so in the fight that matters you have a whole extra piece."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "trades"
+title = "When a trade helps you"
+key_idea = "Trade when you're ahead, trade their best attacker, and trade down to an endgame only when that endgame is good for you."
+topics = ["trades"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Every trade changes the game, so ask what it changes before you make it. Trades help you when you're ahead in material (fewer pieces means fewer ways for them to fight back), when they remove the opponent's best attacking piece, and when the endgame you get is a good one for you. Trades hurt you when you're behind, when you're the one attacking, or when the endgame they lead to is bad for you. Trading queens is not a plan by itself: check the endgame first."
+
+[[lesson.step]]
+kind = "example"
+text = "Why the endgame matters. White's pawn on a4 is passed and far from the other pawns. Black has no rooks or queens left to stop it, so the king has to."
+fen = "3k4/5ppp/4p3/8/P7/3K2P1/5P1P/8 w - - 0 31"
+[[lesson.step.move]]
+san = "Kd4"
+note = "White's king heads for the queenside first, next to its passed pawn."
+[[lesson.step.move]]
+san = "Kc7"
+note = "Black's king has to stay close to the a-pawn."
+[[lesson.step.move]]
+san = "Kc5"
+note = "White's king keeps Black's king out of b6 and d6."
+[[lesson.step.move]]
+san = "f6"
+note = "Black waits."
+[[lesson.step.move]]
+san = "a5"
+note = "The pawn runs. Black's king must keep watching it, so it can't defend the kingside. Soon White's king walks over and takes those pawns. With the rooks on the board, Black's rook alone could stop the a-pawn."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's knight just jumped to f4. Together with the queen on g5 it threatens Qxg2 checkmate. How do you deal with it?"
+fen = "r1b2rk1/pp3ppp/2ppn3/4p1q1/3PP3/2P1B3/PP1N1PPP/R2Q1RK1 b - - 0 14"
+lead_in = ["Nf4"]
+hint = "Black's attack is a queen and one knight. You can defend g2 again, or get rid of the knight."
+[[lesson.step.answer]]
+move = "Qf3"
+feedback = "Good. The queen defends g2, and next you can take the knight with Bxf4. Black's attack runs out of pieces."
+[[lesson.step.answer]]
+move = "Bxf4"
+feedback = "Good. You trade off Black's best attacker. After exf4 the queen is alone near your king and there's no mate on g2."
+[[lesson.step.wrong]]
+move = "Nf3"
+feedback = "Attacking the queen looks natural, but it doesn't stop the threat. Qxg2 is checkmate, because the knight on f4 defends the queen."
+miss = "allowed_mate"
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's queen just came to d5 to offer a trade. Should you take it? Look at the pawns first."
+fen = "8/3k3p/p3p1p1/1q3p2/3P3P/4PQP1/5P2/6K1 b - - 0 34"
+lead_in = ["Qd5"]
+hint = "Imagine the board after Qxd5+ exd5. Whose king gets to the passed pawn first?"
+[[lesson.step.answer]]
+move = "Qf4"
+feedback = "Good. You keep the queens and make yours active, eyeing b8 and c7. With queens on, Black's a-pawn is much easier to stop."
+[[lesson.step.answer]]
+move = "Qd1"
+feedback = "Good. You keep the queens and stay ready to meet the a-pawn from a4 or a1."
+[[lesson.step.answer]]
+move = "Qe2"
+feedback = "Fine. You step out of the trade and keep the queens. If Black offers it again, step away again."
+[[lesson.step.wrong]]
+move = "Qxd5+"
+feedback = "This trade loses. The king and pawn endgame after exd5 is lost for you: Black's a-pawn is passed and far from the other pawns, and Black's king is much closer to it than yours. With the queens on, the game is about equal."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's rook just came to d8 to offer a trade. This time, look at the endgame it leads to."
+fen = "2r5/4kppp/4p3/8/P3K3/6P1/5P1P/3R4 b - - 0 29"
+lead_in = ["Rd8"]
+hint = "After the rooks come off, which side has a passed pawn far away from the kings?"
+[[lesson.step.answer]]
+move = "Rxd8"
+feedback = "Right. After Kxd8 the king and pawn endgame is winning for you: your a-pawn is passed and far from the other pawns. Black's king has to go after it, and your king walks in to eat Black's kingside pawns."
+[[lesson.step.wrong]]
+move = "Rd3"
+feedback = "Keeping the rooks throws away the win. Black answers Ra8 and Ra5, the rook stops your a-pawn, and the rook endgame is about equal."
+[[lesson.step.wrong]]
+move = "Rc1"
+feedback = "Keeping the rooks lets Black off the hook. Black's rook gets active with Rd5 and Ra5, goes after your a-pawn, and the rook endgame is about equal. The king and pawn endgame was winning."
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "You traded into the king and pawn endgame. Play it out for six moves: bring your king forward and use the a-pawn to pull Black's king away."
+fen = "3k4/5ppp/4p3/8/P3K3/6P1/5P1P/8 w - - 0 31"
+moves = 6
+goal = "keep_advantage"
+bot = 1000
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "open-files"
+title = "Rooks on open files"
+key_idea = "Put your rooks on files with no pawns, then use the file to reach the seventh rank."
+topics = ["open_files"]
+
+[[lesson.step]]
+kind = "explain"
+text = "A rook behind its own pawns does nothing. A file with no pawns on it is an open file, and a rook there reaches all the way into the opponent's position. The usual goal is the seventh rank (the second rank if you're Black), where the opponent's pawns stand and can't defend each other. Two rooks on the same open file (doubled rooks) are even stronger. One warning: when your rook leaves your back rank, check that your king won't be mated there."
+fen = "2r3k1/pp3pp1/4p2p/8/8/4P2P/PP3PP1/3R2K1 w - - 0 25"
+highlight = ["d7", "c2"]
+arrows = ["d1d7"]
+
+[[lesson.step]]
+kind = "example"
+text = "Each side owns one open file. Both pawns in front of the kings have already moved to h3 and h6, so neither back rank can be mated. Watch both rooks head for the seventh rank."
+fen = "2r3k1/pp3pp1/4p2p/8/8/4P2P/PP3PP1/3R2K1 w - - 0 25"
+[[lesson.step.move]]
+san = "Rd7"
+note = "White's rook reaches the seventh and attacks b7."
+[[lesson.step.move]]
+san = "b6"
+note = "Black saves the b-pawn, but a7 is still loose."
+[[lesson.step.move]]
+san = "Rxa7"
+note = "The rook on the seventh wins a pawn."
+[[lesson.step.move]]
+san = "Rc1+"
+note = "Black's rook uses its own open file. Thanks to h3, this check isn't mate."
+[[lesson.step.move]]
+san = "Kh2"
+note = "The king steps into the square h3 made for it."
+[[lesson.step.move]]
+san = "Rc2"
+note = "Now Black's rook is on White's second rank and wins b2 back. Open files and the seventh rank work for both sides, so get there first."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's knight just left c6. What does that give your rook?"
+fen = "r4rk1/pp1b1ppp/2n1p3/8/8/1B2PN2/PP3PPP/2R2RK1 b - - 0 15"
+lead_in = ["Ne7"]
+hint = "The c-file is open all the way to c7. What stands on Black's seventh rank?"
+[[lesson.step.answer]]
+move = "Rc7"
+feedback = "Excellent. The rook on the seventh attacks the bishop on d7, the knight on e7 and the pawn on b7 at once. Black can't save everything."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's rook just took the c-file. Your rook has the d-file and wants to go to d7. What do you do first?"
+fen = "5rk1/pp3ppp/4p3/8/8/4P3/PP3PPP/3R2K1 b - - 0 24"
+lead_in = ["Rc8"]
+hint = "If your rook leaves the first rank, what does Rc1+ do?"
+[[lesson.step.answer]]
+move = "g3"
+feedback = "Right. Your king gets a square on g2, so your back rank is safe, and Rd7 comes next."
+[[lesson.step.answer]]
+move = "h3"
+feedback = "Right. Your king gets a square on h2, so the rook is free to go to d7 next."
+[[lesson.step.answer]]
+move = "Kf1"
+feedback = "Good. The king steps toward the center and guards the first rank itself."
+[[lesson.step.wrong]]
+move = "Rd7"
+feedback = "The right idea one move too early. Rc1+ forces Rd1, and Rxd1 is checkmate on your back rank."
+miss = "allowed_mate"
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "Your rook reached the seventh rank, and Black's bishop just hit your other rook. Play five moves and keep your advantage."
+fen = "r4rk1/ppRbnppp/4p3/8/8/1B2PN2/PP3PPP/5RK1 b - - 1 16"
+lead_in = ["Bb5"]
+moves = 5
+goal = "keep_advantage"
+bot = 1000
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "weak-pawns"
+title = "Weak pawns"
+key_idea = "A pawn that no other pawn can defend is a target. Attack it with more pieces than can defend it, and use the square in front of it."
+topics = ["pawn_structure"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Some pawns can't be defended by other pawns. An isolated pawn has no friendly pawns on the files next to it. Doubled pawns stand one in front of the other on the same file. A backward pawn has fallen behind its neighbors and can't safely move up. These pawns have to be defended by pieces, and pieces that defend are passive. The square right in front of a weak pawn is a great square for your knight, because no pawn can chase it away. To win a weak pawn, count: attack it more times than it can be defended."
+fen = "r1bq1rk1/pp2bppp/2n1p3/3n4/3P4/2NB1N2/PP3PPP/R1BQ1RK1 w - - 5 10"
+highlight = ["d4", "d5"]
+
+[[lesson.step]]
+kind = "example"
+text = "The Panov Attack against the Caro-Kann gives White an isolated pawn on d4. Watch the square in front of it."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+[[lesson.step.move]]
+san = "e4"
+note = "White takes the center."
+[[lesson.step.move]]
+san = "c6"
+note = "The Caro-Kann."
+[[lesson.step.move]]
+san = "d4"
+note = "White takes more of the center."
+[[lesson.step.move]]
+san = "d5"
+note = "Black challenges e4."
+[[lesson.step.move]]
+san = "exd5"
+note = "White trades."
+[[lesson.step.move]]
+san = "cxd5"
+note = "Black takes back with the c-pawn."
+[[lesson.step.move]]
+san = "c4"
+note = "White hits d5 again and gets active play."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Black defends d5."
+[[lesson.step.move]]
+san = "Nc3"
+note = "More pressure on d5."
+[[lesson.step.move]]
+san = "e6"
+note = "Black supports d5 and opens the bishop."
+[[lesson.step.move]]
+san = "Nf3"
+note = "White develops."
+[[lesson.step.move]]
+san = "Be7"
+note = "Black gets ready to castle."
+[[lesson.step.move]]
+san = "cxd5"
+note = "White trades the c-pawn."
+[[lesson.step.move]]
+san = "Nxd5"
+note = "White's d4 pawn is now isolated: no white pawns on the c or e files. Black's knight sits on d5, right in front of it, where no pawn can attack it. White has more space and active pieces for now; in the endgame the d4 pawn is a target."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's d5 pawn is isolated. Count who attacks it and who defends it, then make your plan."
+fen = "3r1bk1/pp3ppp/5n2/3p4/8/2N1P3/PP2BPPP/3R2K1 w - - 0 22"
+hint = "Right now two of your pieces hit d5 and two of Black's defend it. Can you add a third attacker?"
+[[lesson.step.answer]]
+move = "Bf3"
+feedback = "Exactly. Now three pieces attack d5 and only two defend it. Black can't add a defender, so the pawn falls next move."
+[[lesson.step.answer]]
+move = "Bc4"
+feedback = "Good. The bishop adds a third attacker on d5 from the other side. If the pawn runs forward with d4, it gets even weaker."
+[[lesson.step.wrong]]
+move = "Nxd5"
+feedback = "Too early. With two attackers against two defenders, the side that takes first comes out behind: after Rxd5 Rxd5 Nxd5 you've given a knight and a rook for a pawn and a rook, so you're a knight down for a pawn. Add a third attacker before you take."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's pawn on d6 is backward: the e-pawn has gone ahead and no pawn can defend it. Only the rook on d8 holds it. Make a plan against it."
+fen = "3r2k1/pp3ppp/3p1n2/4p3/4P3/2N2P2/PPP3PP/2KR4 w - - 0 22"
+hint = "Your rook already hits d6. Which piece can attack it a second time?"
+[[lesson.step.answer]]
+move = "Nb5"
+feedback = "Good. The knight attacks d6 a second time and the a7 pawn too. Black has to defend with a piece, for example Ne8, and gets even more passive."
+[[lesson.step.answer]]
+move = "Rd3"
+feedback = "Good. The rook keeps d6 under fire and can swing to b3 or a3 later. Nb5 comes next."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black's c-pawns are doubled and isolated. Make a plan to win one."
+fen = "2r3k1/p3bppp/2p5/2p5/8/4PN2/PP3PPP/2R3K1 w - - 0 25"
+hint = "The pawn on c5 is the easier target. Which pieces can reach it?"
+[[lesson.step.answer]]
+move = "Rc4"
+feedback = "Good. The rook blocks the pawns and gets ready to go after them, and it can swing to a4 against the a-pawn too."
+[[lesson.step.answer]]
+move = "Ne5"
+feedback = "Good. The knight heads for c4 or d3, where it hits c5, and it attacks c6 right away."
+[[lesson.step.answer]]
+move = "Kf1"
+feedback = "Fine. In an endgame the king attacks weak pawns too; it heads for d3 and c4. The pawns can't run away."
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "king-attack"
+title = "Attacking a castled king"
+key_idea = "Before you attack the king, count your attackers against its defenders. Attack only when you have more."
+topics = ["king_attack"]
+
+[[lesson.step]]
+kind = "explain"
+text = "An attack on the king works when more of your pieces can reach it than the opponent can bring to defend. So count. Your attackers: pieces that can get to the squares next to the king in one or two moves. Their defenders: pieces that guard those squares, including the knight on f6, which is the best defender of h7. When the kings are castled on opposite sides, push the pawns in front of their king to open lines. When both kings are on the same side, be careful: pawns you push toward their king also leave your own king open."
+
+[[lesson.step]]
+kind = "example"
+text = "Opposite-side castling in the Sicilian Dragon. White's king goes to the queenside, so White's kingside pawns are free to attack."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+[[lesson.step.move]]
+san = "e4"
+note = "White takes the center."
+[[lesson.step.move]]
+san = "c5"
+note = "The Sicilian."
+[[lesson.step.move]]
+san = "Nf3"
+note = "White develops."
+[[lesson.step.move]]
+san = "d6"
+note = "Black prepares Nf6."
+[[lesson.step.move]]
+san = "d4"
+note = "White opens the center."
+[[lesson.step.move]]
+san = "cxd4"
+note = "Black trades."
+[[lesson.step.move]]
+san = "Nxd4"
+note = "White takes back with the knight."
+[[lesson.step.move]]
+san = "Nf6"
+note = "Black attacks e4."
+[[lesson.step.move]]
+san = "Nc3"
+note = "White defends."
+[[lesson.step.move]]
+san = "g6"
+note = "The Dragon: the bishop goes to g7."
+[[lesson.step.move]]
+san = "Be3"
+note = "White develops."
+[[lesson.step.move]]
+san = "Bg7"
+note = "The bishop aims down the long diagonal."
+[[lesson.step.move]]
+san = "f3"
+note = "White guards e4 and g4 and gets ready to push g4."
+[[lesson.step.move]]
+san = "O-O"
+note = "Black castles kingside."
+[[lesson.step.move]]
+san = "Qd2"
+note = "The queen and bishop line up on h6, aiming to trade off Black's bishop on g7, the best defender of Black's king."
+[[lesson.step.move]]
+san = "Nc6"
+note = "Black develops."
+[[lesson.step.move]]
+san = "O-O-O"
+note = "Kings on opposite sides. White's plan is h4 and h5 to open the h-file, and Bh6 to trade the defender. Black's plan is the same on the other side, so speed matters."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Black just castled. Count your attackers near Black's king and its defenders. Is there an attack?"
+fen = "rnbqk2r/pp1n1ppp/4p3/2ppP3/1b1P4/2NB1N2/PPP2PPP/R1BQ1RK1 b kq - 1 7"
+lead_in = ["O-O"]
+hint = "Your bishop hits h7, your knight can reach g5 and your queen can reach h5. Which Black piece could stop the knight on g5?"
+[[lesson.step.answer]]
+move = "Bxh7+"
+feedback = "Yes. This is the Greek gift. After Kxh7 Ng5+ your knight can't be taken, because Black's bishop is on b4 instead of e7, and Qh5 comes next with the threat of mate on h7. Bishop, knight and queen join the attack, and Black has no knight on f6 to defend."
+[[lesson.step.wrong]]
+move = "Ng5"
+feedback = "The right pieces, the wrong order. Black answers h6 and the knight has to go back, and your chance on h7 is gone. Bxh7+ first, then Ng5+ with check."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "Almost the same position, but Black's bishop is on e7. Count again. Does Bxh7+ still work?"
+fen = "rnbqk2r/pp1nbppp/4p3/2ppP3/3P4/2NB1N2/PPP2PPP/R1BQ1RK1 b kq - 1 7"
+lead_in = ["O-O"]
+hint = "After Bxh7+ Kxh7 Ng5+, what can take the knight on g5?"
+[[lesson.step.answer]]
+move = "Re1"
+feedback = "Good. You don't have enough attackers yet, so you improve: the rook supports e5, the pawn that keeps Black's knight off f6."
+[[lesson.step.answer]]
+move = "Bf4"
+feedback = "Good. The bishop develops and defends e5. Build up first; the attack can come later."
+[[lesson.step.answer]]
+move = "dxc5"
+feedback = "Fine. You take a pawn and give your pieces the d4 square. The attack can wait."
+[[lesson.step.wrong]]
+move = "Bxh7+"
+feedback = "Count first. After Kxh7 Ng5+, the bishop on e7 takes the knight. Your queen alone can't mate, and you've given a bishop for a pawn."
+
+[[lesson.step]]
+kind = "your_move"
+prompt = "You castled queenside and Black castled kingside. What's your plan here? Choose a move."
+fen = "rn1q1rk1/1p2bppp/p2pbn2/4p3/4P3/1NN1BP2/PPPQ2PP/2KR1B1R b - - 4 10"
+lead_in = ["Nbd7"]
+hint = "With the kings on opposite sides, your kingside pawns can attack without exposing your own king."
+[[lesson.step.answer]]
+move = "g4"
+feedback = "Right. The pawn storm starts: g5 next kicks the knight on f6, the main defender of Black's king. Your own king is on the other side, so these pawn moves cost you nothing."
+[[lesson.step.answer]]
+move = "Rg1"
+feedback = "Fine. The rook gets behind the g-pawn before it moves, so the file is ready when it opens."
+
+[[lesson.step]]
+kind = "play_out"
+prompt = "You played the Greek gift and Black's king went back to g8. Keep the attack going for four moves. Your queen is the piece that's missing."
+fen = "rnbq1rk1/pp1n1pp1/4p3/2ppP1N1/1b1P4/2N5/PPP2PPP/R1BQ1RK1 w - - 2 10"
+moves = 4
+goal = "keep_advantage"
+bot = 1000
