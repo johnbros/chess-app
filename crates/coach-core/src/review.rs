@@ -11,6 +11,7 @@ use shakmaty::{Chess, Color, Move, Position};
 use crate::engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
 use crate::facts::{self, Concept, Fact, MoveContext, Phase};
 use crate::game::{self, Game, GameHeaders, Ply, Side};
+use crate::openings::Opening;
 
 /// How many plies of the opponent's reply line we keep for display.
 const REFUTATION_PLIES: usize = 6;
@@ -348,6 +349,9 @@ pub struct GameReview {
     /// Evaluation of every position from White's point of view (moves + 1).
     /// A final checkmate shows as `Mate(1)` when White won, `Mate(-1)` when Black won.
     pub evals_white: Vec<Score>,
+    /// The named opening the game reached, from the bundled opening list.
+    #[serde(default)]
+    pub opening: Option<Opening>,
 }
 
 impl GameReview {
@@ -559,6 +563,7 @@ impl LiveReview {
             key_moments,
             great_moves,
             evals_white,
+            opening: crate::openings::name_game(&self.positions),
         })
     }
 }

@@ -38,9 +38,9 @@ goals and the kinds of opening they lead to instead of lines to memorise.
 Named openings appear only as examples and labels: the Italian, the Queen's
 Gambit or the Sicilian show up in the explanations, and game review is meant
 to tell you afterwards which opening your game was close to ("this was close
-to the Italian"), so names come up naturally without studying them. (Review
-doesn't name openings yet; that needs an opening name table, such as the
-Lichess openings list, added to the core.) The one place
+to the Italian"), so names come up naturally without studying them. Review
+names the opening from the Lichess openings list bundled in the core
+(`crates/coach-core/data/openings`). The one place
 some memory pays off is the handful of early traps that win many games below
 1200, which get a lesson of their own.
 

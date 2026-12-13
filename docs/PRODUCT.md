@@ -75,8 +75,8 @@ These show what personalization means in practice.
 - **Openings are taught by their ideas:** fight for the center, develop,
   castle, don't hand out pawns, then the three opening families (open games,
   closed games, counterattacking defenses) and the plan each pawn structure
-  leads to. Named openings are labels, not lines to memorise; review is meant to
-  name the opening a game was close to. One lesson covers the common early traps. An
+  leads to. Named openings are labels, not lines to memorise; review names the
+  opening a game was close to. One lesson covers the common early traps. An
   opening report over the last N games shows pieces developed by move 10, the
   castling move, and free pawns lost.
 - **Endgames as converting a winning position faster:** queen vs king, rook vs
@@ -91,7 +91,7 @@ what's covered.
 
 | Goal | Where it lives |
 | --- | --- |
-| Review that teaches | `coach-core` review: key moments, verdicts, miss types |
+| Review that teaches | `coach-core` review: key moments, verdicts, miss types, the opening's name |
 | Trustworthy explanations | `coach-core` facts layer, then `ExplainRequest` into any explainer |
 | Offline on a phone | Stockfish linked in (`coach-stockfish`), Apple on-device model for words |
 | Review during play | `LiveReview`: feed moves as they happen, deepen key moments at the end |
