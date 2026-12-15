@@ -869,6 +869,8 @@ pub struct ExplainRequest {
     pub concept: Concept,
     pub phase: Phase,
     pub player_level: Option<u16>,
+    /// Write moves in chess notation. Off by default: plain words.
+    pub notation: bool,
 }
 
 impl From<cx::ExplainRequest> for ExplainRequest {
@@ -893,6 +895,7 @@ impl From<cx::ExplainRequest> for ExplainRequest {
             concept: r.concept.into(),
             phase: r.phase.into(),
             player_level: r.player_level,
+            notation: r.notation,
         }
     }
 }
@@ -919,6 +922,7 @@ impl From<ExplainRequest> for cx::ExplainRequest {
             concept: r.concept.into(),
             phase: r.phase.into(),
             player_level: r.player_level,
+            notation: r.notation,
         }
     }
 }
@@ -946,6 +950,8 @@ impl From<cx::Explanation> for Explanation {
 pub struct LineStep {
     pub uci: String,
     pub san: String,
+    /// The move in plain words: "They take your bishop with their knight."
+    pub words: String,
     /// The position after this move.
     pub fen_after: String,
 }

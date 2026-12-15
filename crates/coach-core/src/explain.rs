@@ -11,11 +11,14 @@
 //! computed; the explainer chooses words.
 
 use serde::{Deserialize, Serialize};
+use shakmaty::fen::Fen;
+use shakmaty::{CastlingMode, Chess, Color, Move, Position};
 
 use crate::engine::Score;
 use crate::facts::{Concept, Fact, PieceKind, PieceOn, Phase};
 use crate::game::Side;
 use crate::review::{MissKind, MoveJudgement, MoveRef, Verdict};
+use crate::words::{self, Form};
 
 /// Bumped whenever the request shape changes in a way explainers must know.
 pub const EXPLAIN_SCHEMA_VERSION: u32 = 1;
@@ -54,6 +57,10 @@ pub struct ExplainRequest {
     pub phase: Phase,
     /// The player's rating, so explainers can pitch the words right.
     pub player_level: Option<u16>,
+    /// Write moves in chess notation ("Nxb6"). Off by default: the words
+    /// describe moves plainly and the board shows them.
+    #[serde(default)]
+    pub notation: bool,
 }
 
 impl ExplainRequest {
@@ -78,6 +85,7 @@ impl ExplainRequest {
             concept: j.concept,
             phase: j.phase,
             player_level,
+            notation: false,
         }
     }
 }
@@ -114,13 +122,209 @@ impl Explainer for TemplateExplainer {
     }
 
     fn explain(&self, r: &ExplainRequest) -> Result<Explanation, ExplainError> {
-        let text = match r.focus {
-            ExplainFocus::Miss => explain_miss(r),
-            ExplainFocus::GoodMove => explain_good(r),
+        let text = match (r.focus, r.notation) {
+            (ExplainFocus::Miss, false) => plain_miss(r),
+            (ExplainFocus::GoodMove, false) => plain_good(r),
+            (ExplainFocus::Miss, true) => explain_miss(r),
+            (ExplainFocus::GoodMove, true) => explain_good(r),
         };
         Ok(Explanation { text, explainer: self.id().to_owned() })
     }
 }
+
+// ---------- plain words (the default) ----------
+//
+// For players who don't read notation: no move names, no symbols, no
+// numbers from the engine. Moves are described in words ("take their bishop
+// with your knight") and the app shows them on the board.
+
+/// The position before the move, the mover's colour and the move itself.
+fn plain_context(r: &ExplainRequest) -> Option<(Chess, Color, Option<Move>)> {
+    let pos: Chess = r.fen.parse::<Fen>().ok()?.into_position(CastlingMode::Standard).ok()?;
+    let you = pos.turn();
+    let played = words::parse_any(&pos, &r.played.uci).or_else(|| words::parse_any(&pos, &r.played.san));
+    Some((pos, you, played))
+}
+
+/// "take their bishop with your knight", or None if the move can't be read.
+fn move_words(pos: &Chess, you: Color, mv: &str, form: Form) -> Option<String> {
+    let m = words::parse_any(pos, mv)?;
+    Some(words::describe_move(pos, m, you, None, form))
+}
+
+fn plain_miss(r: &ExplainRequest) -> String {
+    let ctx = plain_context(r);
+    let mut out: Vec<String> = Vec::new();
+    let mut best_mentioned = false;
+
+    let mate = || {
+        r.facts.iter().find_map(|f| match f {
+            Fact::AllowsMate { mate_in, .. } => Some(match mate_in {
+                0 | 1 => "This lets them checkmate you.".to_owned(),
+                n => format!("This lets them force checkmate in {n} moves."),
+            }),
+            _ => None,
+        })
+    };
+    let hanging = || {
+        r.facts.iter().find_map(|f| match f {
+            Fact::HangingPiece { piece, just_moved, already_attacked, defended, captured_by, .. } => {
+                let p = piece.piece.name();
+                let first = if *already_attacked {
+                    format!("They were already attacking your {p}, and this move doesn't save it.")
+                } else if *just_moved {
+                    format!("Your {p} goes to a square where they can take it.")
+                } else {
+                    format!("This leaves your {p} where they can take it.")
+                };
+                let second = if *defended {
+                    format!(
+                        " You can take back, but your {p} is worth more than their {}, so you lose out.",
+                        captured_by.name()
+                    )
+                } else {
+                    " Nothing protects it.".to_owned()
+                };
+                Some(first + &second)
+            }
+            _ => None,
+        })
+    };
+    let fork = || {
+        r.facts.iter().find_map(|f| match f {
+            Fact::AllowsFork { attacker, targets, .. } => Some(format!(
+                "This lets their {} attack your {} at the same time, and you can't save {}.",
+                attacker.piece.name(),
+                list(targets.iter().map(|t| t.piece.name().to_owned()).collect()),
+                if targets.len() == 2 { "both" } else { "them all" }
+            )),
+            _ => None,
+        })
+    };
+    let loses = || {
+        r.facts.iter().find_map(|f| match f {
+            Fact::LosesMaterial { pawns, .. } => {
+                Some(format!("Play the moves on the board: a few moves later you've lost {}.", material(*pawns)))
+            }
+            _ => None,
+        })
+    };
+    let positional = || {
+        let (b, a) = (band(r.win_chance_before), band(r.win_chance_after));
+        if b == a {
+            format!("Nothing is lost, and your position is still {a}, but this wasn't the strongest move.")
+        } else {
+            format!("Nothing is lost right away, but your position goes from {b} to {a}.")
+        }
+    };
+
+    let lead = match r.miss {
+        Some(MissKind::AllowedMate) => mate(),
+        Some(MissKind::HungPiece) | Some(MissKind::IgnoredThreat) => hanging().or_else(loses),
+        Some(MissKind::AllowedTactic) => fork().or_else(loses),
+        Some(MissKind::MissedMate) => r.facts.iter().find_map(|f| match f {
+            Fact::MissedMate { mate_in, .. } => Some(match mate_in {
+                0 | 1 => "You had checkmate in one move here.".to_owned(),
+                n => format!("You had a way to force checkmate in {n} moves."),
+            }),
+            _ => None,
+        }),
+        Some(MissKind::MissedTactic) => {
+            let fork = r.facts.iter().find_map(|f| match f {
+                Fact::MissedFork { attacker, targets, .. } => Some(format!(
+                    "Your {} could have attacked their {} at the same time.",
+                    attacker.piece.name(),
+                    list(targets.iter().map(|t| t.piece.name().to_owned()).collect())
+                )),
+                _ => None,
+            });
+            let won = r.facts.iter().find_map(|f| match f {
+                Fact::MissedMaterial { recapture: true, won, .. } => Some(format!(
+                    "They had just taken something, and you could have taken back their {}.",
+                    won.first().map_or("piece", |p| p.name())
+                )),
+                Fact::MissedMaterial { pawns, .. } => Some(format!("You could have won {}.", material(*pawns))),
+                _ => None,
+            });
+            let only = r.facts.iter().find_map(|f| match f {
+                Fact::OnlyMove { found: false, .. } => {
+                    Some("Only one move held your position together here, and it was a hard one to see.".to_owned())
+                }
+                _ => None,
+            });
+            match (fork, won) {
+                (Some(f), Some(w)) => Some(format!("{f} {w}")),
+                (f, w) => f.or(w).or(only),
+            }
+        }
+        Some(MissKind::Positional) | None => None,
+    };
+    out.push(lead.or_else(loses).unwrap_or_else(positional));
+
+    if let (Some(best), Some((pos, you, _))) = (&r.best, &ctx)
+        && let Some(words) = move_words(pos, *you, &best.uci, Form::Infinitive)
+    {
+        let missed_mate = matches!(r.miss, Some(MissKind::MissedMate));
+        out.push(if missed_mate {
+            format!("It starts with this: {words}.")
+        } else {
+            format!("A better move was to {words}.")
+        });
+        best_mentioned = true;
+    }
+    if !best_mentioned && r.best.is_some() {
+        out.push("There was a better move here.".to_owned());
+    }
+    out.join(" ")
+}
+
+fn plain_good(r: &ExplainRequest) -> String {
+    let ctx = plain_context(r);
+    let mut out: Vec<String> = Vec::new();
+    let mates_now = r.facts.iter().any(|f| matches!(f, Fact::ForcesMate { mate_in: 0 | 1, .. }));
+
+    for f in &r.facts {
+        match f {
+            Fact::ForcesMate { mate_in: 0 | 1, .. } => out.push("Checkmate!".to_owned()),
+            Fact::ForcesMate { mate_in, .. } => out.push(format!("This forces checkmate in {mate_in} moves.")),
+            Fact::WinsMaterial { pawns, .. } if out.is_empty() => out.push(format!("This wins {}.", material(*pawns))),
+            Fact::OnlyMove { found: true, .. } if !mates_now => {
+                out.push("Great find: this was the only move that held your position together.".to_owned());
+            }
+            _ => {}
+        }
+    }
+    if out.is_empty() {
+        let quality = match r.verdict {
+            Verdict::Best => "The best move here.",
+            Verdict::Excellent => "Excellent move.",
+            _ => "Good move.",
+        };
+        out.push(format!("{quality} Your position stays {}.", band(r.win_chance_after)));
+    }
+
+    // Why the most tempting other move falls short.
+    if let Some(Fact::AlternativeFails { alternative, loses_pawns, allows_mate_in, .. }) = r
+        .facts
+        .iter()
+        .filter(|f| matches!(f, Fact::AlternativeFails { .. }))
+        .max_by(|a, b| alt_drop(a).total_cmp(&alt_drop(b)))
+        && let Some((pos, you, _)) = &ctx
+        && let Some(alt) = move_words(pos, *you, alternative, Form::Gerund)
+    {
+        let consequence = if allows_mate_in.is_some() {
+            "let them checkmate you".to_owned()
+        } else if *loses_pawns > 0 {
+            format!("lose {}", material(*loses_pawns))
+        } else {
+            "leave you worse off".to_owned()
+        };
+        out.push(format!("{} instead would {consequence}.", words::capitalize(&alt)));
+    }
+    out.join(" ")
+}
+
+// ---------- with notation ----------
 
 fn explain_miss(r: &ExplainRequest) -> String {
     let played = &r.played.san;
@@ -368,8 +572,11 @@ mod tests {
             analysis(vec![(Score::Cp(-20), vec!["g7g6", "h5f3"])]),
             analysis(vec![(Score::Mate(1), vec!["h5f7"])]),
         );
-        let req = ExplainRequest::from_judgement(&j, Some(800));
+        let mut req = ExplainRequest::from_judgement(&j, Some(800));
         assert_eq!(req.focus, ExplainFocus::Miss);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert_eq!(text, "This lets them checkmate you. A better move was to push your pawn.");
+        req.notation = true;
         let text = TemplateExplainer.explain(&req).unwrap().text;
         assert_eq!(text, "Nf6 lets your opponent force checkmate, starting with Qxf7#. g6 was better, for example g6 Qf3.");
     }
@@ -382,11 +589,51 @@ mod tests {
             analysis(vec![(Score::Cp(-20), vec!["g7g6", "h5f3"]), (Score::Mate(-1), vec!["g8f6", "h5f7"])]),
             analysis(vec![(Score::Cp(20), vec!["h5f3", "g8f6"])]),
         );
-        let text = TemplateExplainer.explain(&ExplainRequest::from_judgement(&j, None)).unwrap().text;
+        let mut req = ExplainRequest::from_judgement(&j, None);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert_eq!(
+            text,
+            "Great find: this was the only move that held your position together. Moving your knight instead would let them checkmate you."
+        );
+        req.notation = true;
+        let text = TemplateExplainer.explain(&req).unwrap().text;
         assert_eq!(
             text,
             "Good find: g6 was the only move that kept your position. Nf6 would be a mistake: after Nf6 Qxf7#, your opponent mates."
         );
+    }
+
+    #[test]
+    fn plain_words_have_no_notation_or_numbers() {
+        // Any judged move: the plain words never show notation, engine
+        // symbols or percentages.
+        let j = judged(
+            "1. e4 e5 2. Nf3 d6 3. Nh4 g5 *",
+            5,
+            analysis(vec![(Score::Cp(-30), vec!["g8f6", "b1c3"])]),
+            analysis(vec![(Score::Cp(300), vec!["g5h4", "d2d4"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, None);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        for bad in ["%", "?", "Nf6", "g5", "Nh4", "+", "#"] {
+            assert!(!text.contains(bad), "{bad:?} in {text:?}");
+        }
+        assert!(text.contains("A better move was to"), "{text}");
+    }
+
+    #[test]
+    fn old_requests_without_the_notation_field_still_parse() {
+        let j = judged(
+            "1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 *",
+            5,
+            analysis(vec![(Score::Cp(-20), vec!["g7g6", "h5f3"])]),
+            analysis(vec![(Score::Mate(1), vec!["h5f7"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, None);
+        let mut json: serde_json::Value = serde_json::to_value(&req).unwrap();
+        json.as_object_mut().unwrap().remove("notation");
+        let back: ExplainRequest = serde_json::from_value(json).unwrap();
+        assert!(!back.notation);
     }
 
     #[test]

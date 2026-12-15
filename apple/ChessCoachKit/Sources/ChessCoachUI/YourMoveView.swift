@@ -1,11 +1,13 @@
 import SwiftUI
 import ChessCoachKit
 
-/// "Your move": pick a move on the board, then see what the engine makes of
-/// it and play out the line that follows.
+/// "Your move": pick a move on the board, then see what the coach makes of
+/// it and play out what follows.
 public struct YourMoveView: View {
     @Bindable var model: YourMoveModel
     var flipped: Bool
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
+    @Environment(\.chessTheme) private var theme
 
     public init(model: YourMoveModel, flipped: Bool? = nil) {
         self.model = model
@@ -13,66 +15,112 @@ public struct YourMoveView: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            prompt
-            BoardView(
-                board: model.board,
-                geometry: BoardGeometry(flipped: flipped),
-                lastMove: model.playback.lastMove,
-                selected: model.selected,
-                targets: model.targets,
-                arrow: model.judgement == nil ? nil : model.playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
-                onTap: { model.tap($0) }
-            )
-            .frame(maxWidth: 560)
-            .frame(maxWidth: .infinity)
-            if model.judgement != nil {
-                HStack(spacing: 24) {
-                    Button { model.stepBack() } label: { Image(systemName: "chevron.backward") }
-                        .disabled(model.playback.isAtStart)
-                        .accessibilityLabel("Back one move")
-                    Text(model.playback.notation)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                    Button { model.stepForward() } label: { Image(systemName: "chevron.forward") }
-                        .disabled(model.playback.isAtEnd)
-                        .accessibilityLabel("Forward one move")
+        VStack(spacing: 16) {
+            prompt.card()
+            VStack(spacing: 14) {
+                BoardView(
+                    board: model.board,
+                    geometry: BoardGeometry(flipped: flipped),
+                    lastMove: model.playback.lastMove,
+                    selected: model.selected,
+                    targets: model.targets,
+                    arrow: model.judgement == nil ? nil : model.playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
+                    arrowIsGood: isGoodLine,
+                    animatesLastMove: model.judgement != nil,
+                    onTap: { model.tap($0) }
+                )
+                if model.judgement != nil {
+                    PlaybackControls(
+                        playback: $model.playback,
+                        startHint: "This is the position before your move.",
+                        showsNotation: showsNotation
+                    )
                 }
-                .buttonStyle(.borderless)
-                .frame(maxWidth: .infinity)
-                Button("Try another move") { model.reset() }
-                    .buttonStyle(.bordered)
-                    .frame(maxWidth: .infinity)
+            }
+            .card(padding: 14)
+            if let j = model.judgement {
+                actions(j)
             }
         }
+        .frame(maxWidth: 620)
+        .frame(maxWidth: .infinity)
+    }
+
+    private var isGoodLine: Bool {
+        guard let j = model.judgement else { return true }
+        return model.showingBetterLine || !j.verdict.isError
     }
 
     @ViewBuilder
     private var prompt: some View {
         switch model.state {
         case .choosing:
-            Text("Your move as \(model.side.name). What would you play?")
-                .font(.title3.bold())
-        case .judging(let move):
-            HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Your turn as \(model.side.name)")
+                    .font(theme.titleFont(.title2))
+                Text(choosingHint)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        case .judging:
+            HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Checking \(move.san)…").font(.title3.bold())
+                Text("Thinking about your move…").font(theme.titleFont(.title3, weight: .semibold))
             }
         case .judged(let j):
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 8) {
-                    VerdictBadge(verdict: j.verdict)
-                    Text("\(j.played.san)\(j.verdict.symbol)").font(.title3.bold())
-                }
-                if let best = j.best, j.verdict.isError {
-                    Text("The engine prefers \(best.san).").foregroundStyle(.secondary)
-                }
+            VStack(alignment: .leading, spacing: 12) {
+                MoveTag(j.verdict.plainName, verdict: j.verdict)
+                Text(j.headline)
+                    .font(theme.titleFont(.title2))
                 if let explanation = model.explanation {
                     Text(explanation.text).fixedSize(horizontal: false, vertical: true)
                 }
+                if j.verdict.isError {
+                    StandingChange(before: j.standingBefore, after: j.standingAfter)
+                }
             }
         case .failed(let message):
-            Text(message).foregroundStyle(.red)
+            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+        }
+    }
+
+    private var choosingHint: String {
+        if let selected = model.selected,
+           let piece = model.board?.pieces.first(where: { $0.square == selected.name }) {
+            return "Now tap where your \(piece.piece.name) should go."
+        }
+        return "What would you play? Tap a piece, then the square it should go to."
+    }
+
+    private func actions(_ j: MoveJudgement) -> some View {
+        VStack(spacing: 10) {
+            if j.verdict.isError && !j.bestLine.isEmpty {
+                if model.showingBetterLine {
+                    Button("Back to my move") { model.showOwnLine() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .frame(maxWidth: .infinity)
+                } else {
+                    Button {
+                        model.showBetterLine()
+                    } label: {
+                        Label("Show me a better move", systemImage: "lightbulb")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.large)
+                }
+            }
+            Button {
+                model.reset()
+            } label: {
+                Label("Try another move", systemImage: "arrow.counterclockwise")
+                    .font(.headline)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.roundedRectangle(radius: theme.cornerRadius))
+            .controlSize(.large)
         }
     }
 }
@@ -81,10 +129,12 @@ public struct YourMoveView: View {
 struct YourMoveSheet: View {
     @State private var model: YourMoveModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.chessTheme) private var theme
     let flipped: Bool
 
-    init(fen: String, service: CoachService, flipped: Bool) {
-        _model = State(initialValue: YourMoveModel(fen: fen, service: service))
+    init(fen: String, service: CoachService, flipped: Bool, known: [MoveJudgement] = []) {
+        let notation = UserDefaults.standard.bool(forKey: ChessSettings.notationKey)
+        _model = State(initialValue: YourMoveModel(fen: fen, service: service, known: known, usesNotation: notation))
         self.flipped = flipped
     }
 
@@ -93,7 +143,11 @@ struct YourMoveSheet: View {
             ScrollView {
                 YourMoveView(model: model, flipped: flipped).padding()
             }
+            .themedScreen(theme)
             .navigationTitle("Your move")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
             .onDisappear { model.reset() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -102,7 +156,7 @@ struct YourMoveSheet: View {
             }
         }
         #if os(macOS)
-        .frame(minWidth: 520, minHeight: 680)
+        .frame(minWidth: 560, minHeight: 760)
         #endif
     }
 }

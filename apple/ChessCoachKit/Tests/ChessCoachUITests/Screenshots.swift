@@ -44,7 +44,7 @@ struct Screenshots {
         let pgn = try String(contentsOf: repoRoot.appending(path: "samples/club-game.pgn"), encoding: .utf8)
 
         let fresh = ReviewModel(options: options, explainer: TemplateExplainer(), service: service)
-        fresh.pgnText = pgn
+
 
         let model = ReviewModel(options: options, explainer: TemplateExplainer(), service: service)
         model.pgnText = pgn
@@ -55,62 +55,89 @@ struct Screenshots {
         )
         model.selectedMomentID = moment.id
 
-        // The your-move screen after trying the move that was played.
-        let yourMove = YourMoveModel(fen: moment.fenBefore, service: service, options: options, explainer: TemplateExplainer())
+        // The your-move screen after trying the move that was played, which
+        // the review already judged, so the verdict must match.
+        let known = model.judgements(at: moment.fenBefore)
+        let yourMove = YourMoveModel(
+            fen: moment.fenBefore, service: service, options: options, explainer: TemplateExplainer(), known: known
+        )
         if let played = yourMove.legalMoves.first(where: { $0.uci == moment.judgement.played.uci }) {
             yourMove.play(played)
         }
-        for _ in 0..<400 where yourMove.judgement == nil {
+        for _ in 0..<400 where yourMove.judgement == nil || yourMove.explanation == nil {
             try await Task.sleep(for: .milliseconds(50))
         }
+        #expect(yourMove.judgement?.verdict == moment.judgement.verdict)
+        // And while choosing, with the moved piece picked up.
+        let choosing = YourMoveModel(fen: moment.fenBefore, service: service, options: options, explainer: TemplateExplainer())
+        if let from = Square(moment.judgement.played.uci.prefix(2)) {
+            choosing.tap(from)
+        }
         let flipped = moment.judgement.mover == .black
+        let known2 = known
 
-        for dark in [false, true] {
-            let mode = dark ? "dark" : "light"
+        let detail = MomentDetailView(
+            moment: moment, explanation: model.explanation(for: moment), service: service,
+            flipped: flipped, known: known2
+        )
+
+        for theme in ChessTheme.all {
+            let t = theme.id
             #if os(macOS)
             // The real window uses NavigationSplitView, whose glass sidebar
             // a view snapshot can't draw, so lay out the same two columns.
             try await save(
                 HStack(spacing: 0) {
                     NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
-                        .frame(width: 340)
+                        .frame(width: 360)
                     Divider()
-                    NavigationStack {
-                        MomentDetailView(moment: moment, explanation: model.explanation(for: moment), service: service, flipped: flipped)
-                            .navigationTitle(moment.judgement.label)
-                    }
-                },
-                size: CGSize(width: 1280, height: 860), dark: dark, as: "mac-review-\(mode)", in: dir
-            )
-            try await save(
-                NavigationStack { ScrollView { YourMoveView(model: yourMove).padding() }.navigationTitle("Your move") },
-                size: CGSize(width: 560, height: 820), dark: dark, as: "mac-your-move-\(mode)", in: dir
+                    NavigationStack { detail.navigationTitle("Key moment") }
+                }
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: CGSize(width: 1280, height: 860), dark: false, as: "\(t)-mac-review", in: dir
             )
             #else
             let phone = CGSize(width: 393, height: 852)
             try await save(
-                NavigationStack { ReviewSidebar(model: fresh).navigationTitle("Review") },
-                size: phone, dark: dark, as: "iphone-1-paste-\(mode)", in: dir
+                NavigationStack { ReviewSidebar(model: fresh).navigationTitle("Review") }
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: phone, dark: false, as: "\(t)-1-start", in: dir
             )
             try await save(
-                NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") },
-                size: phone, dark: dark, as: "iphone-2-moments-\(mode)", in: dir
+                NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: phone, dark: false, as: "\(t)-2-moments", in: dir
             )
+            for dark in [false, true] {
+                try await save(
+                    NavigationStack {
+                        detail
+                            .navigationTitle("Key moment")
+                            .navigationBarTitleDisplayMode(.inline)
+                    }
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                    size: phone, dark: dark, as: "\(t)-3-moment\(dark ? "-dark" : "")", in: dir
+                )
+            }
             try await save(
                 NavigationStack {
-                    MomentDetailView(moment: moment, explanation: model.explanation(for: moment), service: service, flipped: flipped)
-                        .navigationTitle(moment.judgement.label)
+                    ScrollView { YourMoveView(model: choosing).padding() }
+                        .themedScreen(theme)
+                        .navigationTitle("Your move")
                         .navigationBarTitleDisplayMode(.inline)
-                },
-                size: phone, dark: dark, as: "iphone-3-moment-\(mode)", in: dir
+                }
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: phone, dark: false, as: "\(t)-4-try-choosing", in: dir
             )
             try await save(
                 NavigationStack {
                     ScrollView { YourMoveView(model: yourMove).padding() }
+                        .themedScreen(theme)
                         .navigationTitle("Your move")
                         .navigationBarTitleDisplayMode(.inline)
-                },
-                size: phone, dark: dark, as: "iphone-4-your-move-\(mode)", in: dir
+                }
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: phone, dark: false, as: "\(t)-5-try-judged", in: dir
             )
             #endif
         }
@@ -182,7 +209,7 @@ func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: 
     controller.view.setNeedsLayout()
     controller.view.layoutIfNeeded()
     let format = UIGraphicsImageRendererFormat()
-    format.scale = 3
+    format.scale = 2
     let image = UIGraphicsImageRenderer(bounds: window.bounds, format: format).image { context in
         if !window.drawHierarchy(in: window.bounds, afterScreenUpdates: true) {
             window.layer.render(in: context.cgContext)
