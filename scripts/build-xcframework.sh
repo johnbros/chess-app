@@ -23,7 +23,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 
 if [ "$(uname -s)" != "Darwin" ]; then
-    echo "This script needs macOS with Xcode (xcodebuild, lipo). On Linux use scripts/swift-linux.sh." >&2
+    echo "This script needs macOS with Xcode (xcodebuild, lipo)." >&2
     exit 1
 fi
 if [ ! -f vendor/Stockfish/src/engine.cpp ]; then
@@ -32,8 +32,8 @@ if [ ! -f vendor/Stockfish/src/engine.cpp ]; then
 fi
 
 profile=${PROFILE:-release}
-cargo_profile=()
-[ "$profile" = "release" ] && cargo_profile=(--release)
+release_flag=""
+[ "$profile" = "release" ] && release_flag="--release"
 
 # Matches the minimum OS in docs/apple-apps-plan.md (Foundation Models needs 26).
 export IPHONEOS_DEPLOYMENT_TARGET=${IPHONEOS_DEPLOYMENT_TARGET:-26.0}
@@ -48,7 +48,7 @@ rustup target add "${targets[@]}"
 
 for t in "${targets[@]}"; do
     echo "==> Building coach-ffi for $t"
-    cargo build -p coach-ffi --lib "${cargo_profile[@]}" --target "$t"
+    cargo build -p coach-ffi --lib $release_flag --target "$t"
 done
 
 lib() { echo "target/$1/$profile/libcoach_ffi.a"; }
@@ -61,9 +61,9 @@ mkdir -p "$build/headers" "$build/macos"
 echo "==> Generating Swift bindings"
 # Library mode reads the interface from the compiled library, so the bindings
 # always match the code. Use the host's own dynamic library for that.
-cargo build -p coach-ffi "${cargo_profile[@]}" --features bindgen --bin uniffi-bindgen
+cargo build -p coach-ffi $release_flag --features bindgen --bin uniffi-bindgen
 host_lib="target/$profile/libcoach_ffi.dylib"
-cargo build -p coach-ffi --lib "${cargo_profile[@]}"
+cargo build -p coach-ffi --lib $release_flag
 "target/$profile/uniffi-bindgen" generate --library "$host_lib" --language swift --out-dir "$build/bindings"
 
 cp "$build/bindings/coach_ffiFFI.h" "$build/headers/"

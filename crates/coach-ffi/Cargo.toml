@@ -13,7 +13,7 @@ name = "coach_ffi"
 
 [[bin]]
 # Generates the Swift bindings: scripts/build-xcframework.sh and
-# scripts/swift-bindings.sh run it in library mode.
+# scripts/build-xcframework.sh runs it in library mode.
 name = "uniffi-bindgen"
 path = "src/bin/uniffi-bindgen.rs"
 required-features = ["bindgen"]

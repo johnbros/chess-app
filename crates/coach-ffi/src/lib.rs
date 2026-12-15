@@ -262,7 +262,9 @@ impl LiveReview {
     }
 
     /// Analyse the earliest position still waiting. Returns the plies that
-    /// got judged as a result (none when there was nothing to do).
+    /// got judged as a result (none when there was nothing to do). This holds
+    /// the review for the whole search, so other calls on it wait: call it
+    /// off the main thread.
     pub fn analyse_next(&self, engine: Arc<CoachEngine>) -> Result<Vec<u32>, CoachError> {
         self.with(|live| {
             let judged = engine.with(|e| live.analyse_next(e))?;
@@ -276,10 +278,13 @@ impl LiveReview {
     }
 
     /// Finish the review. Afterwards every call on this object throws
-    /// `ReviewFinished`.
+    /// `ReviewFinished`. If the engine fails, the review is kept as it was,
+    /// so the analysis done so far isn't lost and `finish` can be retried.
     pub fn finish(&self, engine: Arc<CoachEngine>) -> Result<GameReview, CoachError> {
-        let live = lock(&self.inner).take().ok_or(CoachError::ReviewFinished)?;
+        let mut slot = lock(&self.inner);
+        let live = slot.as_ref().ok_or(CoachError::ReviewFinished)?.clone();
         let review = engine.with(|e| live.finish(e))?;
+        *slot = None;
         Ok(review.into())
     }
 }
