@@ -119,6 +119,8 @@ public struct ChessTheme: Identifiable, Hashable, Sendable {
 
 extension EnvironmentValues {
     @Entry public var chessTheme: ChessTheme = .standard
+    /// Slide pieces into place. Off for still pictures of the screens.
+    @Entry public var animatesMoves: Bool = true
 }
 
 /// Key for the board style the player picked.

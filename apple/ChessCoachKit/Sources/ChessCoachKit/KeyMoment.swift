@@ -47,16 +47,7 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     /// What went wrong (or right), in a few plain words, from the engine's
     /// reading of the move: "Leaves a piece to be taken".
     public var headline: String {
-        if kind == .great { return "Finds the only move that holds" }
-        switch judgement.miss {
-        case .allowedMate?: return "Lets them force checkmate"
-        case .hungPiece?: return "Leaves a piece where it can be taken"
-        case .ignoredThreat?: return "Leaves their threat unanswered"
-        case .allowedTactic?: return "Walks into a trick"
-        case .missedMate?: return "Misses a checkmate"
-        case .missedTactic?: return "Misses a chance to win something"
-        case .positional?, nil: return "A stronger move was there"
-        }
+        kind == .great ? "Finds the only move that holds" : judgement.headline
     }
 
     /// The key moments and great moves of a review, in game order.

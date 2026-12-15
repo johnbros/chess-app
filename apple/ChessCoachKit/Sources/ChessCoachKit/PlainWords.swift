@@ -67,6 +67,22 @@ extension Verdict {
 }
 
 extension MoveJudgement {
+    /// What went wrong, in a few plain words, from the engine's reading of
+    /// the move: "Leaves a piece where it can be taken". Good moves get the
+    /// verdict's reaction instead.
+    public var headline: String {
+        guard verdict.isError else { return verdict.reaction }
+        switch miss {
+        case .allowedMate?: return "Lets them force checkmate"
+        case .hungPiece?: return "Leaves a piece where it can be taken"
+        case .ignoredThreat?: return "Leaves their threat unanswered"
+        case .allowedTactic?: return "Walks into a trick"
+        case .missedMate?: return "Misses a checkmate"
+        case .missedTactic?: return "Misses a chance to win something"
+        case .positional?, nil: return "A stronger move was there"
+        }
+    }
+
     /// "Black, move 12".
     public var whoAndWhen: String { "\(mover.name), move \(moveNumber)" }
 

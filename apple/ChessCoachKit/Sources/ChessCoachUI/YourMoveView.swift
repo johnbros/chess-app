@@ -70,7 +70,7 @@ public struct YourMoveView: View {
         case .judged(let j):
             VStack(alignment: .leading, spacing: 12) {
                 MoveTag(j.verdict.plainName, verdict: j.verdict)
-                Text(j.verdict.reaction)
+                Text(j.headline)
                     .font(theme.titleFont(.title2))
                 if let explanation = model.explanation {
                     Text(explanation.text).fixedSize(horizontal: false, vertical: true)

@@ -91,31 +91,31 @@ struct Screenshots {
                     NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
                         .frame(width: 360)
                     Divider()
-                    NavigationStack { detail.navigationTitle(moment.judgement.whoAndWhen) }
+                    NavigationStack { detail.navigationTitle("Key moment") }
                 }
-                .environment(\.chessTheme, theme),
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: CGSize(width: 1280, height: 860), dark: false, as: "\(t)-mac-review", in: dir
             )
             #else
             let phone = CGSize(width: 393, height: 852)
             try await save(
                 NavigationStack { ReviewSidebar(model: fresh).navigationTitle("Review") }
-                    .environment(\.chessTheme, theme),
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: phone, dark: false, as: "\(t)-1-start", in: dir
             )
             try await save(
                 NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
-                    .environment(\.chessTheme, theme),
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: phone, dark: false, as: "\(t)-2-moments", in: dir
             )
             for dark in [false, true] {
                 try await save(
                     NavigationStack {
                         detail
-                            .navigationTitle(moment.judgement.whoAndWhen)
+                            .navigationTitle("Key moment")
                             .navigationBarTitleDisplayMode(.inline)
                     }
-                    .environment(\.chessTheme, theme),
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                     size: phone, dark: dark, as: "\(t)-3-moment\(dark ? "-dark" : "")", in: dir
                 )
             }
@@ -126,7 +126,7 @@ struct Screenshots {
                         .navigationTitle("Your move")
                         .navigationBarTitleDisplayMode(.inline)
                 }
-                .environment(\.chessTheme, theme),
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: phone, dark: false, as: "\(t)-4-try-choosing", in: dir
             )
             try await save(
@@ -136,7 +136,7 @@ struct Screenshots {
                         .navigationTitle("Your move")
                         .navigationBarTitleDisplayMode(.inline)
                 }
-                .environment(\.chessTheme, theme),
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: phone, dark: false, as: "\(t)-5-try-judged", in: dir
             )
             #endif

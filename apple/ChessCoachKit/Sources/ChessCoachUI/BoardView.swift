@@ -230,10 +230,11 @@ struct SlidingPiece: View {
     let size: CGFloat
     let from: CGSize
     @State private var arrived = false
+    @Environment(\.animatesMoves) private var animates
 
     var body: some View {
         PieceImage(piece: piece.piece, side: piece.side, size: size)
-            .offset(arrived ? .zero : from)
+            .offset(arrived || !animates ? .zero : from)
             .onAppear {
                 withAnimation(.easeOut(duration: 0.22)) { arrived = true }
             }

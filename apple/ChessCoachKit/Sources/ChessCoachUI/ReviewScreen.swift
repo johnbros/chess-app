@@ -1,6 +1,11 @@
 import SwiftUI
 import UniformTypeIdentifiers
 import ChessCoachKit
+#if os(macOS)
+import AppKit
+#else
+import UIKit
+#endif
 
 /// The review screen: a game goes in, key moments come out. On a Mac the
 /// moments sit beside the board; on iPhone the list opens each moment.
@@ -37,7 +42,7 @@ public struct ReviewScreen: View {
                     flipped: moment.judgement.mover == .black,
                     known: model.judgements(at: moment.fenBefore)
                 )
-                .navigationTitle(moment.judgement.whoAndWhen)
+                .navigationTitle("Key moment")
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
@@ -225,15 +230,18 @@ struct GameInput: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                PasteButton(payloadType: String.self) { strings in
-                    let text = strings.first ?? ""
-                    Task { @MainActor in
+                Button {
+                    if let text = Clipboard.text, !text.isEmpty {
                         model.pgnText = text
                         model.startReview()
+                    } else {
+                        editing = true
                     }
+                } label: {
+                    Label("Paste game", systemImage: "doc.on.clipboard")
                 }
+                .buttonStyle(.borderedProminent)
                 .buttonBorderShape(.capsule)
-                .labelStyle(.titleAndIcon)
                 Button {
                     importing = true
                 } label: {
@@ -263,6 +271,17 @@ struct GameInput: View {
             .disabled(model.isBusy)
             .keyboardShortcut(.return, modifiers: .command)
         }
+    }
+}
+
+/// The text on the clipboard, if any.
+enum Clipboard {
+    @MainActor static var text: String? {
+        #if os(macOS)
+        NSPasteboard.general.string(forType: .string)
+        #else
+        UIPasteboard.general.string
+        #endif
     }
 }
 
