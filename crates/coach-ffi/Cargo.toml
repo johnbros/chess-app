@@ -1,0 +1,31 @@
+[package]
+name = "coach-ffi"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "The chess coach core as a Swift-callable library (UniFFI), for the iOS and Mac apps"
+
+[lib]
+crate-type = ["lib", "staticlib", "cdylib"]
+name = "coach_ffi"
+
+[[bin]]
+# Generates the Swift bindings: scripts/build-xcframework.sh and
+# scripts/build-xcframework.sh runs it in library mode.
+name = "uniffi-bindgen"
+path = "src/bin/uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+coach-core.workspace = true
+coach-stockfish.workspace = true
+coach-uci.workspace = true
+shakmaty.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+uniffi = "0.33"

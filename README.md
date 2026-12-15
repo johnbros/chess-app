@@ -16,6 +16,7 @@ See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals,
 | `coach-stockfish` | Stockfish 19 compiled into the process behind the core's `Engine` trait |
 | `coach-uci` | Any UCI engine binary behind the same trait (handy for tests and desktop tools) |
 | `coach-cli` | The `coach` command: review a PGN, report on many games, score practice positions, judge one move, or check lessons |
+| `coach-ffi` | The core as a Swift-callable library (UniFFI) for the iOS and Mac apps: engine, live and batch review, the "your move" judge, PGN import, explanations, and board helpers (legal moves, playing out a line) |
 
 ## Build
 

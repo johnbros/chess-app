@@ -372,6 +372,7 @@ impl GameReview {
 ///
 /// Nothing here shows the player a judgement early; when to reveal is the
 /// app's choice.
+#[derive(Clone)]
 pub struct LiveReview {
     headers: GameHeaders,
     options: ReviewOptions,

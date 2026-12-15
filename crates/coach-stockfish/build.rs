@@ -7,6 +7,8 @@
 // build time (nets/<name>, or the path in COACH_STOCKFISH_NET) it is embedded
 // into the library, so the engine works with no files next to it. Without it
 // the library still builds, and the network must be loaded at runtime.
+// COACH_SF_NO_EMBED=1 skips embedding even when the file is there: the apps
+// ship the network as a resource instead (see docs/apple-apps-plan.md).
 // `scripts/fetch-net.sh` downloads the right file.
 //
 // Speed: Stockfish is always compiled with optimisations, even in debug
@@ -33,7 +35,7 @@ fn main() {
     for path in [&shim, &sf_src, &manifest.join("build.rs")] {
         println!("cargo:rerun-if-changed={}", path.display());
     }
-    for var in ["COACH_STOCKFISH_NET", "COACH_PORTABLE", "COACH_SF_PEXT"] {
+    for var in ["COACH_STOCKFISH_NET", "COACH_PORTABLE", "COACH_SF_PEXT", "COACH_SF_NO_EMBED"] {
         println!("cargo:rerun-if-env-changed={var}");
     }
 
@@ -97,12 +99,16 @@ fn main() {
         }
     }
 
-    match find_network(&workspace, &net_name) {
+    let network = if env::var_os("COACH_SF_NO_EMBED").is_some() { None } else { find_network(&workspace, &net_name) };
+    match network {
         Some(dir) => {
             // incbin looks the file up by name on the include path.
             build.include(&dir);
             println!("cargo:rerun-if-changed={}", dir.join(&net_name).display());
             println!("cargo:rustc-cfg=coach_sf_embedded");
+        }
+        None if env::var_os("COACH_SF_NO_EMBED").is_some() => {
+            build.define("NNUE_EMBEDDING_OFF", None);
         }
         None => {
             build.define("NNUE_EMBEDDING_OFF", None);
