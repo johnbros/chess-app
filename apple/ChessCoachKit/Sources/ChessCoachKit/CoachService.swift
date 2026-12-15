@@ -78,7 +78,7 @@ public final class CoachService: Sendable {
     /// The "how would you move here?" loop: judges `move` (SAN or UCI) in
     /// the position `fen`.
     public func judge(fen: String, move: String, options: ReviewOptions = .standard) async throws -> MoveJudgement {
-        try await perform { try judgeMove(engine: $0, fen: fen, mv: move, options: options) }
+        try await perform { try judgeMove(engine: $0, fen: fen, played: move, options: options) }
     }
 
     /// The engine's top lines in a position.
