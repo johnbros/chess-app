@@ -1,0 +1,40 @@
+name: Apple
+
+# Builds the core for iOS and macOS and (once the Swift package exists) the
+# Swift code on a GitHub-hosted Mac. Runs only when the bridge, the Apple code
+# or this file change; everything else is covered by the Linux CI.
+on:
+  push:
+    branches: [main]
+    paths:
+      - "crates/coach-ffi/**"
+      - "crates/coach-stockfish/**"
+      - "apple/**"
+      - "scripts/build-xcframework.sh"
+      - ".github/workflows/apple.yml"
+  pull_request:
+    paths:
+      - "crates/coach-ffi/**"
+      - "crates/coach-stockfish/**"
+      - "apple/**"
+      - "scripts/build-xcframework.sh"
+      - ".github/workflows/apple.yml"
+
+concurrency:
+  group: apple-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apple:
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Xcode and SDKs
+        run: xcodebuild -version && xcodebuild -showsdks
+      - name: Build the XCFramework and Swift bindings
+        run: scripts/build-xcframework.sh

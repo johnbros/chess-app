@@ -1,1 +1,6 @@
 /target
+# Built by scripts/build-xcframework.sh and scripts/swift-linux.sh
+/apple/ChessCoachKit/Frameworks/
+/apple/ChessCoachKit/Sources/CoachCore/Generated/
+/apple/ChessCoachKit/.build/
+/apple/ChessCoachKit/.swiftpm/
