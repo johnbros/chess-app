@@ -1,0 +1,117 @@
+import Foundation
+import Observation
+
+/// "It's your move here": the player picks a move on the board, the engine
+/// judges it, and the board plays out why it works or what it allows.
+@MainActor
+@Observable
+public final class YourMoveModel {
+    public enum State: Equatable, Sendable {
+        case choosing
+        case judging(BoardMove)
+        case judged(MoveJudgement)
+        case failed(String)
+    }
+
+    public let fen: String
+    public private(set) var state: State = .choosing
+    public private(set) var selected: Square?
+    /// What the board shows: the position, then after judging the move and
+    /// the line that follows it.
+    public private(set) var playback: BoardPlayback
+    public private(set) var explanation: Explanation?
+    public let legalMoves: [BoardMove]
+
+    private let service: CoachService
+    private let options: ReviewOptions
+    private let explainer: any Explainer
+
+    public init(
+        fen: String,
+        service: CoachService,
+        options: ReviewOptions = .standard,
+        explainer: any Explainer = Explainers.best()
+    ) {
+        self.fen = fen
+        self.service = service
+        self.options = options
+        self.explainer = explainer
+        self.playback = BoardPlayback(startFen: fen, steps: [])
+        self.legalMoves = (try? CoachCore.legalMoves(fen: fen)) ?? []
+    }
+
+    /// The side to move, which is the player here.
+    public var side: Side {
+        fen.split(separator: " ").dropFirst().first == "b" ? .black : .white
+    }
+
+    public var board: BoardState? { try? boardState(fen: playback.fen) }
+
+    /// Squares the selected piece can move to.
+    public var targets: Set<Square> {
+        guard let selected else { return [] }
+        return Set(legalMoves.filter { Square($0.from) == selected }.compactMap { Square($0.to) })
+    }
+
+    /// Squares holding a piece that can move.
+    public var movable: Set<Square> {
+        Set(legalMoves.compactMap { Square($0.from) })
+    }
+
+    public var judgement: MoveJudgement? {
+        if case .judged(let j) = state { return j }
+        return nil
+    }
+
+    /// Tap to pick a piece, tap a target to play. Promotions become queens.
+    public func tap(_ square: Square) {
+        guard state == .choosing else { return }
+        if let from = selected, let move = move(from: from, to: square) {
+            selected = nil
+            play(move)
+        } else if movable.contains(square) {
+            selected = square == selected ? nil : square
+        } else {
+            selected = nil
+        }
+    }
+
+    func move(from: Square, to: Square) -> BoardMove? {
+        let matches = legalMoves.filter { Square($0.from) == from && Square($0.to) == to }
+        return matches.first { $0.promotion == .queen } ?? matches.first
+    }
+
+    /// Plays `move` and asks the engine about it.
+    public func play(_ move: BoardMove) {
+        guard state == .choosing else { return }
+        state = .judging(move)
+        playback = (try? BoardPlayback.line(from: fen, moves: [move.uci])) ?? playback
+        playback.goToEnd()
+        Task { await judge(move) }
+    }
+
+    func judge(_ move: BoardMove) async {
+        do {
+            let judgement = try await service.judge(fen: fen, move: move.uci, options: options)
+            let line = (try? BoardPlayback.line(from: fen, moves: [judgement.played.uci] + judgement.refutation))
+            playback = BoardPlayback(startFen: fen, steps: line?.steps ?? playback.steps, index: 1)
+            state = .judged(judgement)
+            explanation = try? await explainer.explain(judgement.explainRequest())
+        } catch is CancellationError {
+            reset()
+        } catch {
+            state = .failed(userMessage(for: error))
+        }
+    }
+
+    /// Back to the position, to try another move.
+    public func reset() {
+        state = .choosing
+        selected = nil
+        explanation = nil
+        playback = BoardPlayback(startFen: fen, steps: [])
+    }
+
+    public func stepForward() { playback.stepForward() }
+    public func stepBack() { playback.stepBack() }
+}

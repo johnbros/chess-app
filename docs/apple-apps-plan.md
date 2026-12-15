@@ -88,6 +88,12 @@ Swift sees.
   on a Mac. It builds with `COACH_SF_NO_EMBED=1`, so the network ships as a
   resource and is passed to `CoachEngine(networkPath:)`.
 - Swift links Stockfish's C++, so the app target links `libc++`.
+- `apple/ChessCoachKit` is the Swift package: `CoachService` runs engine calls
+  one at a time on a background queue (cancelling stops the search),
+  `ReviewModel` and `YourMoveModel` hold the screens' state, and the
+  explainers are `TemplateExplainer` and `AppleExplainer` (Foundation Models,
+  falling back to templates). Its tests review the sample PGNs with the real
+  engine. CI runs them on a GitHub-hosted Mac and builds for the iOS simulator.
 
 ## First app milestone
 

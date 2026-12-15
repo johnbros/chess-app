@@ -1,0 +1,120 @@
+import Foundation
+
+/// How far a review has got.
+public struct ReviewProgress: Hashable, Sendable {
+    public let analysed: Int
+    public let total: Int
+
+    public init(analysed: Int, total: Int) {
+        self.analysed = analysed
+        self.total = total
+    }
+
+    public var fraction: Double { total == 0 ? 1 : Double(analysed) / Double(total) }
+}
+
+/// Owns the engine. Engine calls block, so they run one at a time on a
+/// background queue, and cancelling the calling task stops the search.
+public final class CoachService: Sendable {
+    public let engine: CoachEngine
+    private let queue: DispatchQueue
+
+    private init(engine: CoachEngine, queue: DispatchQueue) {
+        self.engine = engine
+        self.queue = queue
+    }
+
+    /// Starts the built-in Stockfish. `networkPath` is the network file (or
+    /// a folder holding it); nil searches $CHESS_COACH_NET and nets/ folders.
+    /// Loading the network takes a moment, so this is async.
+    public static func start(
+        networkPath: String? = nil,
+        threads: Int? = nil,
+        hashMegabytes: Int? = nil
+    ) async throws -> CoachService {
+        let queue = DispatchQueue(label: "chess-coach.engine", qos: .userInitiated)
+        let engine = try await run(on: queue) { () throws -> CoachEngine in
+            let engine = try CoachEngine(networkPath: networkPath)
+            if let threads { try engine.setOption(name: "Threads", value: String(threads)) }
+            if let hashMegabytes { try engine.setOption(name: "Hash", value: String(hashMegabytes)) }
+            return engine
+        }
+        return CoachService(engine: engine, queue: queue)
+    }
+
+    /// Uses an external UCI engine instead, e.g. a Stockfish binary.
+    public static func uci(path: String) async throws -> CoachService {
+        let queue = DispatchQueue(label: "chess-coach.engine", qos: .userInitiated)
+        let engine = try await run(on: queue) { try CoachEngine.uci(path: path) }
+        return CoachService(engine: engine, queue: queue)
+    }
+
+    /// A sensible engine setup for this device: a few threads, more on Macs.
+    public static func startForThisDevice(networkPath: String? = nil) async throws -> CoachService {
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        #if os(macOS)
+        return try await start(networkPath: networkPath, threads: max(1, min(cores - 1, 8)), hashMegabytes: 128)
+        #else
+        return try await start(networkPath: networkPath, threads: max(1, min(cores / 2, 2)), hashMegabytes: 32)
+        #endif
+    }
+
+    public var engineName: String { engine.name() }
+
+    /// Runs `work` with the engine on the engine queue.
+    public func perform<T: Sendable>(_ work: @escaping @Sendable (CoachEngine) throws -> T) async throws -> T {
+        let engine = self.engine
+        let queue = self.queue
+        return try await withTaskCancellationHandler {
+            try Task.checkCancellation()
+            let value = try await Self.run(on: queue) { try work(engine) }
+            try Task.checkCancellation()
+            return value
+        } onCancel: {
+            engine.stop()
+        }
+    }
+
+    /// The "how would you move here?" loop: judges `move` (SAN or UCI) in
+    /// the position `fen`.
+    public func judge(fen: String, move: String, options: ReviewOptions = .standard) async throws -> MoveJudgement {
+        try await perform { try judgeMove(engine: $0, fen: fen, mv: move, options: options) }
+    }
+
+    /// The engine's top lines in a position.
+    public func analyse(fen: String, limits: SearchLimits, lines: UInt32 = 3) async throws -> [EngineLine] {
+        try await perform { try analysePosition(engine: $0, fen: fen, limits: limits, multipv: lines) }
+    }
+
+    /// Reviews a whole game, one position at a time so `progress` can move
+    /// and cancelling stops between positions.
+    public func review(
+        pgn: String,
+        options: ReviewOptions = .standard,
+        progress: @escaping @Sendable (ReviewProgress) -> Void = { _ in }
+    ) async throws -> GameReview {
+        let live = try LiveReview.fromPgn(pgn: pgn, options: options)
+        try await perform { try $0.newGame() }
+        let total = Int(try live.moveCount()) + 1
+        var left = Int(try live.pending())
+        progress(ReviewProgress(analysed: total - left, total: total))
+        while left > 0 {
+            _ = try await perform { try live.analyseNext(engine: $0) }
+            let now = Int(try live.pending())
+            progress(ReviewProgress(analysed: total - now, total: total))
+            // finish() analyses anything left, so never spin here.
+            if now >= left { break }
+            left = now
+        }
+        return try await perform { try live.finish(engine: $0) }
+    }
+
+    /// Runs blocking work on `queue` without holding up a Swift thread.
+    static func run<T: Sendable>(on queue: DispatchQueue, _ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            queue.async {
+                continuation.resume(with: Result { try work() })
+            }
+        }
+    }
+}
