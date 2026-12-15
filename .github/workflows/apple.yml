@@ -12,6 +12,9 @@ on:
       - "Cargo.lock"
       - "apple/**"
       - "scripts/build-xcframework.sh"
+      - "scripts/fetch-net.sh"
+      - "samples/**"
+      - "vendor/**"
       - ".github/workflows/apple.yml"
   pull_request:
     paths:
@@ -20,6 +23,9 @@ on:
       - "Cargo.lock"
       - "apple/**"
       - "scripts/build-xcframework.sh"
+      - "scripts/fetch-net.sh"
+      - "samples/**"
+      - "vendor/**"
       - ".github/workflows/apple.yml"
 
 permissions:

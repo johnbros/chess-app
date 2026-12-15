@@ -28,6 +28,9 @@ public final class ReviewModel {
     private let makeService: @Sendable () async throws -> CoachService
     private let explainer: any Explainer
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var engineStart: Task<CoachService, any Error>?
+    /// Bumped by each review, so a replaced one can tell it is stale.
+    @ObservationIgnored private var generation = 0
 
     public init(
         options: ReviewOptions = .standard,
@@ -74,15 +77,22 @@ public final class ReviewModel {
     public func cancel() {
         task?.cancel()
         task = nil
+        generation += 1
         if isBusy { phase = .idle }
     }
 
-    /// Reviews `pgnText` and returns when done (or failed).
+    /// Reviews `pgnText` and returns when done (or failed). Starting another
+    /// review makes this one's results go nowhere.
     public func reviewNow() async {
+        generation += 1
+        let mine = generation
+        func current() -> Bool { mine == generation }
+
         let pgn = pgnText
         explanations = [:]
         moments = []
         review = nil
+        game = nil
         selectedMomentID = nil
         do {
             let game = try importPgn(pgn: pgn)
@@ -92,19 +102,24 @@ public final class ReviewModel {
                 return
             }
             let service = try await engine()
+            guard current() else { return }
             phase = .reviewing(ReviewProgress(analysed: 0, total: game.moves.count + 1))
             let review = try await service.review(pgn: pgn, options: options) { progress in
                 Task { @MainActor [weak self] in
-                    guard let self, case .reviewing = self.phase else { return }
+                    guard let self, mine == self.generation,
+                          case .reviewing(let shown) = self.phase,
+                          progress.analysed > shown.analysed
+                    else { return }
                     self.phase = .reviewing(progress)
                 }
             }
+            guard current() else { return }
             show(review)
-            await explainMoments()
+            await explainMoments(while: current)
         } catch is CancellationError {
-            if isBusy { phase = .idle }
+            if current(), isBusy { phase = .idle }
         } catch {
-            phase = .failed(userMessage(for: error))
+            if current() { phase = .failed(userMessage(for: error)) }
         }
     }
 
@@ -116,22 +131,36 @@ public final class ReviewModel {
         phase = .done
     }
 
+    /// The engine, started once even if two reviews ask at the same time.
     func engine() async throws -> CoachService {
         if let service { return service }
+        let starting: Task<CoachService, any Error>
+        if let engineStart {
+            starting = engineStart
+        } else {
+            let make = makeService
+            starting = Task { try await make() }
+            engineStart = starting
+        }
         phase = .startingEngine
-        let started = try await makeService()
-        service = started
-        return started
+        do {
+            let started = try await starting.value
+            service = started
+            return started
+        } catch {
+            engineStart = nil
+            throw error
+        }
     }
 
-    func explainMoments() async {
+    func explainMoments(while current: () -> Bool) async {
         let explainer = self.explainer
         for moment in moments {
-            if Task.isCancelled { return }
+            if Task.isCancelled || !current() { return }
             let request = moment.judgement.explainRequest()
-            if let text = try? await explainer.explain(request) {
-                explanations[moment.ply] = text
-            }
+            let text = try? await explainer.explain(request)
+            guard current() else { return }
+            if let text { explanations[moment.ply] = text }
         }
     }
 }

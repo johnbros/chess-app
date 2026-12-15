@@ -25,6 +25,7 @@ public final class YourMoveModel {
     private let service: CoachService
     private let options: ReviewOptions
     private let explainer: any Explainer
+    @ObservationIgnored private var task: Task<Void, Never>?
 
     public init(
         fen: String,
@@ -87,25 +88,31 @@ public final class YourMoveModel {
         state = .judging(move)
         playback = (try? BoardPlayback.line(from: fen, moves: [move.uci])) ?? playback
         playback.goToEnd()
-        Task { await judge(move) }
+        task = Task { await judge(move) }
     }
 
     func judge(_ move: BoardMove) async {
         do {
             let judgement = try await service.judge(fen: fen, move: move.uci, options: options)
+            // Reset (or another move) since then: this result is stale.
+            guard state == .judging(move) else { return }
             let line = (try? BoardPlayback.line(from: fen, moves: [judgement.played.uci] + judgement.refutation))
             playback = BoardPlayback(startFen: fen, steps: line?.steps ?? playback.steps, index: 1)
             state = .judged(judgement)
-            explanation = try? await explainer.explain(judgement.explainRequest())
+            let text = try? await explainer.explain(judgement.explainRequest())
+            guard state == .judged(judgement) else { return }
+            explanation = text
         } catch is CancellationError {
-            reset()
+            return
         } catch {
-            state = .failed(userMessage(for: error))
+            if state == .judging(move) { state = .failed(userMessage(for: error)) }
         }
     }
 
     /// Back to the position, to try another move.
     public func reset() {
+        task?.cancel()
+        task = nil
         state = .choosing
         selected = nil
         explanation = nil

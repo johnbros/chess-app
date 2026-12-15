@@ -65,13 +65,20 @@ public final class CoachService: Sendable {
     public func perform<T: Sendable>(_ work: @escaping @Sendable (CoachEngine) throws -> T) async throws -> T {
         let engine = self.engine
         let queue = self.queue
+        let running = RunningFlag()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            let value = try await Self.run(on: queue) { try work(engine) }
+            let value: T = try await Self.run(on: queue) {
+                running.set(true)
+                defer { running.set(false) }
+                return try work(engine)
+            }
             try Task.checkCancellation()
             return value
         } onCancel: {
-            engine.stop()
+            // Only stop the search if it is this task's: while the work is
+            // still queued, another caller may be the one searching.
+            if running.get() { engine.stop() }
         }
     }
 
@@ -117,4 +124,12 @@ public final class CoachService: Sendable {
             }
         }
     }
+}
+
+/// Whether a piece of queued work has started.
+private final class RunningFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    func set(_ new: Bool) { lock.withLock { value = new } }
+    func get() -> Bool { lock.withLock { value } }
 }
