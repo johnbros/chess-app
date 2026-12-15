@@ -76,6 +76,19 @@ Swift sees.
 - Later, a fine-tuned small open model via llama.cpp plugs into the same
   protocol for other platforms.
 
+## Status
+
+- `crates/coach-ffi` is the bridge (UniFFI 0.33, proc macros). Its types
+  mirror the core's field for field, converted by hand both ways so a core
+  change can't silently drop data. Besides the table above it exports
+  `analysePosition`, `importPgnGames`, `explainRequestJson` (the JSON an
+  on-device model gets), and the board helpers `boardState`, `legalMoves` and
+  `playLine`, so the apps never re-implement chess rules.
+- `scripts/build-xcframework.sh` builds the XCFramework and the Swift bindings
+  on a Mac. It builds with `COACH_SF_NO_EMBED=1`, so the network ships as a
+  resource and is passed to `CoachEngine(networkPath:)`.
+- Swift links Stockfish's C++, so the app target links `libc++`.
+
 ## First app milestone
 
 1. `coach-ffi` crate and the XCFramework script, with a Swift test that reviews
