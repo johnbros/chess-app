@@ -78,6 +78,25 @@ struct EngineTests {
         }
     }
 
+    @MainActor @Test func replacingAReviewKeepsTheNewOne() async throws {
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        let model = ReviewModel(options: quickOptions, explainer: TemplateExplainer(), service: service)
+        model.pgnText = try sample("club-game.pgn")
+        model.startReview()
+        try await Task.sleep(for: .milliseconds(150))
+        model.pgnText = try sample("scholars-trap.pgn")
+        model.startReview()
+        for _ in 0..<600 where model.phase != .done {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.phase == .done)
+        #expect(model.review?.moves.count == 7)
+        // The first review's late updates must not undo the second.
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.phase == .done)
+        #expect(model.review?.moves.count == 7)
+    }
+
     @MainActor @Test func yourMoveFlow() async throws {
         let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
         let fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"

@@ -1,6 +1,6 @@
 // swift-tools-version: 6.2
 // The chess coach's Swift side: the Rust core (as an XCFramework), the review
-// logic the apps share, and the SwiftUI screens.
+// logic the apps share, the SwiftUI screens and the Mac app.
 //
 // Build the core first: scripts/build-xcframework.sh (on a Mac). It writes
 // Frameworks/coach_ffiFFI.xcframework and Sources/CoachCore/Generated/.
@@ -11,6 +11,8 @@ let package = Package(
     platforms: [.iOS("26.0"), .macOS("26.0")],
     products: [
         .library(name: "ChessCoachKit", targets: ["ChessCoachKit"]),
+        .library(name: "ChessCoachUI", targets: ["ChessCoachUI"]),
+        .executable(name: "ChessCoachMac", targets: ["ChessCoachMac"]),
     ],
     targets: [
         .binaryTarget(name: "coach_ffiFFI", path: "Frameworks/coach_ffiFFI.xcframework"),
@@ -25,7 +27,13 @@ let package = Package(
         // Review flow, board playback and explainers. No SwiftUI, so it is
         // easy to test.
         .target(name: "ChessCoachKit", dependencies: ["CoachCore"]),
+        // The SwiftUI screens, shared by the Mac and iPhone apps.
+        .target(name: "ChessCoachUI", dependencies: ["ChessCoachKit"]),
+        // The Mac app: swift run ChessCoachMac.
+        .executableTarget(name: "ChessCoachMac", dependencies: ["ChessCoachKit", "ChessCoachUI"]),
         // Reads the PGNs in samples/ at the repository root.
         .testTarget(name: "ChessCoachKitTests", dependencies: ["ChessCoachKit"]),
+        // Renders the screens to PNGs when SCREENSHOT_DIR is set.
+        .testTarget(name: "ChessCoachUITests", dependencies: ["ChessCoachUI"]),
     ]
 )
