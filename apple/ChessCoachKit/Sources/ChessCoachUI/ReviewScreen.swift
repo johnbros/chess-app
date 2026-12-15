@@ -44,6 +44,7 @@ public struct ReviewScreen: View {
 public struct ReviewSidebar: View {
     @Bindable var model: ReviewModel
     @State private var importing = false
+    @State private var loadError: String?
 
     public init(model: ReviewModel) {
         self.model = model
@@ -53,6 +54,9 @@ public struct ReviewSidebar: View {
         List(selection: $model.selectedMomentID) {
             Section("Game") {
                 PGNInput(model: model, importing: $importing)
+                if let loadError {
+                    Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                }
             }
             status
             if let review = model.review {
@@ -71,8 +75,16 @@ public struct ReviewSidebar: View {
             }
         }
         .fileImporter(isPresented: $importing, allowedContentTypes: PGNInput.contentTypes) { result in
-            if case .success(let url) = result {
-                try? model.load(contentsOf: url)
+            switch result {
+            case .success(let url):
+                do {
+                    try model.load(contentsOf: url)
+                    loadError = nil
+                } catch {
+                    loadError = "Couldn't read \(url.lastPathComponent): \(error.localizedDescription)"
+                }
+            case .failure(let error):
+                loadError = error.localizedDescription
             }
         }
     }
@@ -83,7 +95,10 @@ public struct ReviewSidebar: View {
         case .idle, .done:
             EmptyView()
         case .startingEngine:
-            Section { Label("Starting the engine…", systemImage: "gearshape") }
+            Section {
+                Label("Starting the engine…", systemImage: "gearshape")
+                Button("Cancel", role: .cancel) { model.cancel() }
+            }
         case .reviewing(let progress):
             Section {
                 ProgressView(value: progress.fraction) {
@@ -167,7 +182,7 @@ public struct GameSummaryView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text("\(side) \(Int(s.accuracy.rounded()))%")
                 .font(.subheadline.bold().monospacedDigit())
-            Text("\(s.blunders) blunders, \(s.mistakes) mistakes")
+            Text("^[\(s.blunders) blunder](inflect: true), ^[\(s.mistakes) mistake](inflect: true)")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }

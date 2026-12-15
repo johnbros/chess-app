@@ -107,7 +107,7 @@ public struct VerdictBadge: View {
             .font(.caption.bold())
             .padding(.horizontal, 8)
             .padding(.vertical, 3)
-            .foregroundStyle(.white)
+            .foregroundStyle(verdict == .inaccuracy ? Color.black : Color.white)
             .background(color, in: Capsule())
     }
 

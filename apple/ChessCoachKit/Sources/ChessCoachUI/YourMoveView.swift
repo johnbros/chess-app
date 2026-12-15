@@ -94,6 +94,7 @@ struct YourMoveSheet: View {
                 YourMoveView(model: model, flipped: flipped).padding()
             }
             .navigationTitle("Your move")
+            .onDisappear { model.reset() }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

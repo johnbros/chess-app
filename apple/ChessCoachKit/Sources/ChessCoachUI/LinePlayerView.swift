@@ -25,7 +25,6 @@ public struct LinePlayerView: View {
                     .accessibilityLabel("Start of line")
                 Button { playback.stepBack() } label: { Image(systemName: "chevron.backward") }
                     .disabled(playback.isAtStart)
-                    .keyboardShortcut(.leftArrow, modifiers: [])
                     .accessibilityLabel("Back one move")
                 Text(position)
                     .font(.callout.monospacedDigit())
@@ -33,7 +32,6 @@ public struct LinePlayerView: View {
                     .frame(minWidth: 60)
                 Button { playback.stepForward() } label: { Image(systemName: "chevron.forward") }
                     .disabled(playback.isAtEnd)
-                    .keyboardShortcut(.rightArrow, modifiers: [])
                     .accessibilityLabel("Forward one move")
                 Button { playback.goToEnd() } label: { Image(systemName: "forward.end.fill") }
                     .disabled(playback.isAtEnd)

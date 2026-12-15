@@ -51,6 +51,7 @@ jobs:
           filters: |
             ui:
               - "apple/ChessCoachKit/Sources/ChessCoachUI/**"
+              - "apple/ChessCoachKit/Sources/ChessCoachKit/**"
               - "apple/ChessCoachKit/Tests/ChessCoachUITests/**"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -85,9 +86,10 @@ jobs:
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
-          devices = [d for runtime, ds in json.load(sys.stdin)["devices"].items() if "iOS" in runtime for d in ds]
+          # The package needs iOS 26, so only iOS 26 simulators will do.
+          devices = [d for runtime, ds in json.load(sys.stdin)["devices"].items() if "iOS-26" in runtime for d in ds]
           phones = [d for d in devices if d["name"].startswith("iPhone")]
-          for name in ("iPhone 17", "iPhone 16", "iPhone 17 Pro"):
+          for name in ("iPhone 17", "iPhone 17 Pro", "iPhone Air"):
               match = [d for d in phones if d["name"] == name]
               if match:
                   print(match[-1]["udid"]); break
@@ -107,3 +109,14 @@ jobs:
           path: ${{ runner.temp }}/screens
           retention-days: 5
           if-no-files-found: warn
+      # The same PNGs as text in the log, for tools that can read logs but not
+      # artifacts. Unpack with: base64 -d.
+      - name: Print screenshots
+        if: steps.changes.outputs.ui == 'true'
+        run: |
+          for f in "$RUNNER_TEMP"/screens/*.png; do
+            [ -f "$f" ] || continue
+            echo "SCREENSHOT-BEGIN $(basename "$f")"
+            base64 -b 120 -i "$f"
+            echo "SCREENSHOT-END"
+          done

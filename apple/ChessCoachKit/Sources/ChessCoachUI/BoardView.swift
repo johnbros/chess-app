@@ -108,7 +108,10 @@ public struct BoardView: View {
         .onTapGesture { onTap?(square) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(square, piece))
+        .accessibilityValue(accessibilityState(square))
         .accessibilityAddTraits(onTap == nil ? [] : .isButton)
+        .accessibilityAddTraits(selected == square ? .isSelected : [])
+        .accessibilityAction { onTap?(square) }
     }
 
     @ViewBuilder
@@ -128,6 +131,14 @@ public struct BoardView: View {
             }
         }
         .allowsHitTesting(false)
+    }
+
+    private func accessibilityState(_ square: Square) -> String {
+        var parts: [String] = []
+        if targets.contains(square) { parts.append("possible move") }
+        if lastMove?.from == square { parts.append("last move from here") }
+        if lastMove?.to == square { parts.append("last move to here") }
+        return parts.joined(separator: ", ")
     }
 
     private func accessibilityText(_ square: Square, _ piece: PlacedPiece?) -> String {
