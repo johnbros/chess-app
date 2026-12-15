@@ -68,7 +68,20 @@ struct Screenshots {
         for dark in [false, true] {
             let mode = dark ? "dark" : "light"
             #if os(macOS)
-            try await save(ReviewScreen(model: model), size: CGSize(width: 1280, height: 860), dark: dark, as: "mac-review-\(mode)", in: dir)
+            // The real window uses NavigationSplitView, whose glass sidebar
+            // a view snapshot can't draw, so lay out the same two columns.
+            try await save(
+                HStack(spacing: 0) {
+                    NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
+                        .frame(width: 340)
+                    Divider()
+                    NavigationStack {
+                        MomentDetailView(moment: moment, explanation: model.explanation(for: moment), service: service, flipped: flipped)
+                            .navigationTitle(moment.judgement.label)
+                    }
+                },
+                size: CGSize(width: 1280, height: 860), dark: dark, as: "mac-review-\(mode)", in: dir
+            )
             try await save(
                 NavigationStack { ScrollView { YourMoveView(model: yourMove).padding() }.navigationTitle("Your move") },
                 size: CGSize(width: 560, height: 820), dark: dark, as: "mac-your-move-\(mode)", in: dir
@@ -109,11 +122,16 @@ enum ScreenshotError: Error {
 }
 
 #if os(macOS)
+/// A window that may be larger than the runner's small screen.
+final class UnconstrainedWindow: NSWindow {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
 @MainActor
 func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: URL) async throws {
     _ = NSApplication.shared
     let hosting = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
-    let window = NSWindow(
+    let window = UnconstrainedWindow(
         contentRect: CGRect(origin: .zero, size: size),
         styleMask: [.titled, .closable, .resizable, .fullSizeContentView],
         backing: .buffered,
@@ -129,7 +147,24 @@ func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: 
     let bounds = hosting.bounds
     guard let rep = hosting.bitmapImageRepForCachingDisplay(in: bounds) else { throw ScreenshotError.noImage(name) }
     hosting.cacheDisplay(in: bounds, to: rep)
-    guard let png = rep.representation(using: .png, properties: [:]) else { throw ScreenshotError.noImage(name) }
+    // The snapshot leaves the window background transparent, so lay it on
+    // the window's own background colour.
+    let flat = NSBitmapImageRep(
+        bitmapDataPlanes: nil, pixelsWide: rep.pixelsWide, pixelsHigh: rep.pixelsHigh,
+        bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+        colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0
+    )
+    guard let flat, let context = NSGraphicsContext(bitmapImageRep: flat) else { throw ScreenshotError.noImage(name) }
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = context
+    let pixels = NSRect(x: 0, y: 0, width: rep.pixelsWide, height: rep.pixelsHigh)
+    (window.appearance ?? NSAppearance.currentDrawing()).performAsCurrentDrawingAppearance {
+        NSColor.windowBackgroundColor.setFill()
+        pixels.fill()
+    }
+    rep.draw(in: pixels, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+    NSGraphicsContext.restoreGraphicsState()
+    guard let png = flat.representation(using: .png, properties: [:]) else { throw ScreenshotError.noImage(name) }
     try png.write(to: dir.appending(path: "\(name).png"))
     window.orderOut(nil)
 }
