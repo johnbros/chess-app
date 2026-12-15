@@ -80,6 +80,9 @@ public final class ReviewModel {
         usesNotation = on
         guard phase == .done else { return }
         task?.cancel()
+        // A new generation, so explanations still being written in the old
+        // setting go nowhere.
+        generation += 1
         let mine = generation
         task = Task {
             self.explanations = [:]

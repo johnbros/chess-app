@@ -437,8 +437,16 @@ fn material_swing(start: &Chess, line: &[String], side: Color) -> Swing {
     let mut moves = Vec::new();
     for uci in line.iter().take(MAX_SWING_PLIES) {
         let Some(m) = parse_uci(&pos, uci) else { break };
-        if moves.len() >= SWING_PLIES && !m.is_capture() && !pos.is_check() {
-            break;
+        // Past the horizon, only finish an exchange already under way: a
+        // recapture on the square just taken on, or a reply to check. A
+        // fresh capture there is the engine guessing, not this exchange.
+        if moves.len() >= SWING_PLIES {
+            let recapture = moves.last().is_some_and(|(_, prev): &(Chess, Move)| {
+                prev.is_capture() && m.is_capture() && m.to() == prev.to()
+            });
+            if !recapture && !pos.is_check() {
+                break;
+            }
         }
         moves.push((pos.clone(), m));
         pos.play_unchecked(m);
@@ -655,6 +663,17 @@ mod tests {
         // Cut off at six plies, the same line used to read as a lost bishop.
         let s = material_swing(&start, &line[..6], Color::Black);
         assert_eq!(s.net, -3);
+    }
+
+    #[test]
+    fn swing_ignores_a_fresh_capture_past_the_horizon() {
+        // Six quiet plies, then a capture that starts nothing earlier in the
+        // line set up: the engine's later guess, so it isn't counted.
+        let start = pos("4k3/8/8/3p4/8/8/8/R3K3 w - - 0 1");
+        let line: Vec<String> =
+            ["a1a2", "e8e7", "a2a3", "e7e6", "a3a4", "e6e5", "a4d4", "e5d4"].iter().map(|s| s.to_string()).collect();
+        let s = material_swing(&start, &line, Color::White);
+        assert_eq!(s.net, 0, "{s:?}");
     }
 
     #[test]

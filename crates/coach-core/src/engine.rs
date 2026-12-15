@@ -219,26 +219,31 @@ impl<E: Engine> Engine for CachedEngine<E> {
         limits: &SearchLimits,
         multipv: u32,
     ) -> Result<Analysis, EngineError> {
+        // Only depth-limited searches give the same answer every time; node
+        // and time budgets go straight to the engine.
+        if limits.nodes.is_some() || limits.movetime.is_some() || limits.depth.is_none() {
+            return self.inner.analyse(fen, limits, multipv);
+        }
+        let depth = limits.depth.unwrap_or(0);
         let key = Self::key(fen);
         let multipv = multipv.max(1);
-        if let Some((lines, cached)) = self.entries.get(&key) {
-            let deep_enough = limits
-                .depth
-                .is_none_or(|d| Self::searched_depth(cached) >= d);
-            if *lines >= multipv && deep_enough {
-                let mut a = cached.clone();
-                a.lines.truncate(multipv as usize);
-                return Ok(a);
-            }
+        if let Some((lines, cached)) = self.entries.get(&key)
+            && *lines >= multipv
+            && Self::searched_depth(cached) >= depth
+        {
+            let mut a = cached.clone();
+            a.lines.truncate(multipv as usize);
+            return Ok(a);
         }
         let a = self.inner.analyse(fen, limits, multipv)?;
         // A search that was stopped early is not worth remembering.
-        let complete = limits.depth.is_none_or(|d| Self::searched_depth(&a) >= d);
+        let complete = Self::searched_depth(&a) >= depth;
         if complete && !a.lines.is_empty() {
-            let better = self
-                .entries
-                .get(&key)
-                .is_none_or(|(_, old)| Self::searched_depth(&a) >= Self::searched_depth(old));
+            // Keep the deeper search, or the one with more lines when the
+            // old one is too narrow to answer this kind of request.
+            let better = self.entries.get(&key).is_none_or(|(old_lines, old)| {
+                Self::searched_depth(&a) >= Self::searched_depth(old) || multipv > *old_lines
+            });
             if better {
                 if self.entries.len() >= self.capacity && !self.entries.contains_key(&key) {
                     self.entries.clear();

@@ -165,7 +165,7 @@ struct StandingChange: View {
     private func pill(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-            Text(value.prefix(1).uppercased() + value.dropFirst()).font(.subheadline.weight(.semibold))
+            Text(String(value.prefix(1)).uppercased() + String(value.dropFirst())).font(.subheadline.weight(.semibold))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
@@ -186,7 +186,7 @@ struct AdvantageChart: View {
 
     var body: some View {
         let chances = review.evalsWhite.map { $0.winChance }
-        let marks = Set(review.keyMoments.map { Int($0) + 1 })
+        let marks = Set((review.keyMoments + review.greatMoves).map { Int($0) + 1 })
         GeometryReader { proxy in
             let w = proxy.size.width, h = proxy.size.height
             let step = chances.count > 1 ? w / CGFloat(chances.count - 1) : w
