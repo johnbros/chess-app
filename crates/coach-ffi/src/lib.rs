@@ -13,11 +13,11 @@
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use coach_core::engine::{Analysis, Engine, EngineError, SearchLimits as CoreLimits};
+use coach_core::engine::{Analysis, CachedEngine, Engine, EngineError, SearchLimits as CoreLimits};
 use coach_core::explain::{Explainer, TemplateExplainer};
 use coach_core::game::{self as cg, Game};
 use coach_core::review as cr;
-use coach_core::{ExplainRequest as CoreRequest, facts};
+use coach_core::{ExplainRequest as CoreRequest, facts, words};
 use coach_stockfish::{Stockfish, StopHandle};
 use coach_uci::UciEngine;
 use shakmaty::fen::Fen;
@@ -75,9 +75,11 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 // ---------- engine ----------
 
+// Both kinds remember their analyses, so a position judged once (in a
+// review, say) gets the same verdict when the player tries it again.
 enum Inner {
-    Stockfish(Stockfish),
-    Uci(UciEngine),
+    Stockfish(CachedEngine<Stockfish>),
+    Uci(CachedEngine<UciEngine>),
 }
 
 impl Inner {
@@ -110,7 +112,7 @@ impl CoachEngine {
         let stop = Some(sf.stop_handle());
         let name = sf.name();
         Ok(Arc::new(CoachEngine {
-            inner: Mutex::new(Inner::Stockfish(sf)),
+            inner: Mutex::new(Inner::Stockfish(CachedEngine::new(sf))),
             stop,
             name,
         }))
@@ -123,7 +125,7 @@ impl CoachEngine {
         let e = UciEngine::start(std::path::Path::new(&path))?;
         let name = e.name();
         Ok(Arc::new(CoachEngine {
-            inner: Mutex::new(Inner::Uci(e)),
+            inner: Mutex::new(Inner::Uci(CachedEngine::new(e))),
             stop: None,
             name,
         }))
@@ -138,8 +140,8 @@ impl CoachEngine {
     pub fn set_option(&self, name: String, value: String) -> Result<(), CoachError> {
         let mut inner = lock(&self.inner);
         match &mut *inner {
-            Inner::Stockfish(e) => e.set_option(&name, &value)?,
-            Inner::Uci(e) => e.set_option(&name, &value)?,
+            Inner::Stockfish(e) => e.inner_mut().set_option(&name, &value)?,
+            Inner::Uci(e) => e.inner_mut().set_option(&name, &value)?,
         }
         Ok(())
     }
@@ -345,15 +347,19 @@ pub struct EngineLine {
 fn record(game: &Game) -> GameRecord {
     let mut pos = game.start.clone();
     let start_fen = cg::fen(&pos);
+    let mut previous = None;
     let moves = game
         .moves
         .iter()
         .map(|&m| {
             let uci = UciMove::from_standard(m).to_string();
+            let words = words::describe_move_neutral(&pos, m, previous);
             let san = SanPlus::from_move_and_play_unchecked(&mut pos, m).to_string();
+            previous = Some(m);
             LineStep {
                 uci,
                 san,
+                words,
                 fen_after: cg::fen(&pos),
             }
         })
@@ -541,21 +547,43 @@ pub fn legal_moves(fen: String) -> Result<Vec<BoardMove>, CoachError> {
 /// Play a line (UCI or SAN moves, mixed is fine) from a position, for
 /// stepping through the best line or the refutation on a board. Stops at the
 /// first move that isn't legal, so the result can be shorter than `moves`.
+/// Each step's words are from the point of view of the side to move in
+/// `fen` ("You take ...", "They push ...").
 #[uniffi::export]
 pub fn play_line(fen: String, moves: Vec<String>) -> Result<Vec<LineStep>, CoachError> {
     let mut pos = position(&fen)?;
+    let you = pos.turn();
+    let mut previous = None;
     let mut out = Vec::new();
     for mv in &moves {
         let Ok(m) = parse_move(&pos, mv) else { break };
         let uci = UciMove::from_standard(m).to_string();
+        let words = words::describe_move(&pos, m, you, previous, words::Form::Narrate);
         let san = SanPlus::from_move_and_play_unchecked(&mut pos, m).to_string();
+        previous = Some(m);
         out.push(LineStep {
             uci,
             san,
+            words,
             fen_after: cg::fen(&pos),
         });
     }
     Ok(out)
+}
+
+/// A move in plain words for the player who has the move in `fen`: "take
+/// their bishop with your knight". For "A better move was to ...".
+#[uniffi::export]
+pub fn move_in_words(fen: String, played: String) -> Result<String, CoachError> {
+    let pos = position(&fen)?;
+    let m = parse_move(&pos, &played)?;
+    Ok(words::describe_move(
+        &pos,
+        m,
+        pos.turn(),
+        None,
+        words::Form::Infinitive,
+    ))
 }
 
 #[cfg(test)]

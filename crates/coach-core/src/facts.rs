@@ -18,6 +18,10 @@ const MATERIAL_HORIZON: usize = 10;
 /// Long enough to see a quiet threat land (move, threat, defence, capture,
 /// recapture), short enough that the engine's later guesses don't count.
 const SWING_PLIES: usize = 6;
+/// A line is followed past `SWING_PLIES` while an exchange is still going
+/// (the next move captures or answers check), up to this many plies, so a
+/// trade is never counted half done.
+const MAX_SWING_PLIES: usize = 12;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -431,14 +435,13 @@ fn material_swing(start: &Chess, line: &[String], side: Color) -> Swing {
     let base = balance(start);
     let mut pos = start.clone();
     let mut moves = Vec::new();
-    for uci in line.iter().take(SWING_PLIES) {
-        match parse_uci(&pos, uci) {
-            Some(m) => {
-                moves.push((pos.clone(), m));
-                pos.play_unchecked(m);
-            }
-            None => break,
+    for uci in line.iter().take(MAX_SWING_PLIES) {
+        let Some(m) = parse_uci(&pos, uci) else { break };
+        if moves.len() >= SWING_PLIES && !m.is_capture() && !pos.is_check() {
+            break;
         }
+        moves.push((pos.clone(), m));
+        pos.play_unchecked(m);
     }
 
     // Quiet points: after ply i (from the second on), the next move is not a
@@ -636,6 +639,22 @@ mod tests {
         assert_eq!(s.net, -8);
         assert_eq!(s.plies, 2);
         assert_eq!(s.lost, vec![PieceKind::Queen]);
+    }
+
+    #[test]
+    fn swing_finishes_an_exchange_past_the_horizon() {
+        // Black's bishop gets chased and traded for a knight on the sixth
+        // and seventh plies: a fair trade, not a lost piece.
+        let start = pos("4k3/2p5/1b6/8/P7/2N5/1P6/4K3 b - - 0 1");
+        let line: Vec<String> =
+            ["e8d7", "a4a5", "d7e6", "c3d5", "e6f7", "d5b6", "c7b6", "e1e2"].iter().map(|s| s.to_string()).collect();
+        let s = material_swing(&start, &line, Color::Black);
+        assert_eq!(s.net, 0, "{s:?}");
+        // An even result is reported at the first quiet point.
+        assert_eq!(s.plies, 2);
+        // Cut off at six plies, the same line used to read as a lost bishop.
+        let s = material_swing(&start, &line[..6], Color::Black);
+        assert_eq!(s.net, -3);
     }
 
     #[test]

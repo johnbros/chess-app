@@ -8,6 +8,7 @@
 pub mod engine;
 pub mod explain;
 pub mod facts;
+pub mod words;
 pub mod game;
 pub mod lesson;
 pub mod openings;

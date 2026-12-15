@@ -1,0 +1,236 @@
+//! Plain words for moves, for players who don't read chess notation.
+//!
+//! "You take their bishop with your knight", "They push a pawn and give
+//! check". Every phrase is built from the move itself, so it is always true;
+//! the board shows where the pieces go.
+
+use shakmaty::san::San;
+use shakmaty::{Chess, Color, Move, Position, Role};
+
+use crate::facts::{PieceKind, parse_uci};
+
+/// How a move is put into words.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum Form {
+    /// "You take their bishop with your knight."
+    Narrate,
+    /// "take their bishop with your knight", for "A better move was to ...".
+    Infinitive,
+    /// "taking their bishop with your knight", for "... instead would ...".
+    Gerund,
+}
+
+/// Describe `m`, played in `pos`, for the player who has `you`. `previous` is
+/// the move just before it, so a recapture reads "take back".
+pub fn describe_move(pos: &Chess, m: Move, you: Color, previous: Option<Move>, form: Form) -> String {
+    let mine = pos.turn() == you;
+    let own = if mine { "your" } else { "their" };
+    let other = if mine { "their" } else { "your" };
+    let mover_name = piece(m.role());
+
+    let (verb, rest): (&str, String) = if m.is_castle() {
+        ("castle", String::new())
+    } else if let Some(victim) = m.capture() {
+        let recapture = previous.is_some_and(|p| p.is_capture() && p.to() == m.to());
+        if recapture {
+            ("take", format!("back with {own} {mover_name}"))
+        } else if m.is_en_passant() {
+            ("take", format!("{other} pawn in passing"))
+        } else {
+            ("take", format!("{other} {} with {own} {mover_name}", piece(victim)))
+        }
+    } else if m.role() == Role::Pawn {
+        ("push", format!("{own} pawn"))
+    } else if m.role() == Role::King {
+        ("move", format!("{own} king"))
+    } else {
+        ("move", format!("{own} {mover_name}"))
+    };
+
+    let mut phrase = match form {
+        Form::Gerund => gerund(verb).to_owned(),
+        _ => verb.to_owned(),
+    };
+    if !rest.is_empty() {
+        phrase.push(' ');
+        phrase.push_str(&rest);
+    }
+    if let Some(promoted) = m.promotion() {
+        if m.capture().is_none() {
+            phrase.push_str(" to the last row");
+        }
+        let make = if form == Form::Gerund { "making" } else { "make" };
+        phrase.push_str(&format!(" and {make} {}", with_article(piece(promoted))));
+    }
+
+    let mut after = pos.clone();
+    after.play_unchecked(m);
+    if form == Form::Narrate {
+        let who = if mine { "You" } else { "They" };
+        let mut s = format!("{who} {phrase}");
+        if after.is_checkmate() {
+            s.push_str(". Checkmate!");
+        } else if after.is_check() {
+            s.push_str(". Check!");
+        } else {
+            s.push('.');
+        }
+        s
+    } else {
+        if after.is_checkmate() {
+            phrase.push_str(", which is checkmate");
+        } else if after.is_check() {
+            phrase.push_str(", with check");
+        }
+        phrase
+    }
+}
+
+/// Describe `m` without a "you": "White takes a bishop with a knight.", for
+/// whole games where neither side is the player.
+pub fn describe_move_neutral(pos: &Chess, m: Move, previous: Option<Move>) -> String {
+    let who = if pos.turn() == Color::White { "White" } else { "Black" };
+    let mover_name = piece(m.role());
+    let mut s = if m.is_castle() {
+        format!("{who} castles")
+    } else if let Some(victim) = m.capture() {
+        if previous.is_some_and(|p| p.is_capture() && p.to() == m.to()) {
+            format!("{who} takes back with {}", with_article(mover_name))
+        } else if m.is_en_passant() {
+            format!("{who} takes a pawn in passing")
+        } else {
+            format!("{who} takes {} with {}", with_article(piece(victim)), with_article(mover_name))
+        }
+    } else if m.role() == Role::Pawn {
+        format!("{who} pushes a pawn")
+    } else if m.role() == Role::King {
+        format!("{who} moves the king")
+    } else {
+        format!("{who} moves {}", with_article(mover_name))
+    };
+    if let Some(promoted) = m.promotion() {
+        if m.capture().is_none() {
+            s.push_str(" to the last row");
+        }
+        s.push_str(&format!(" and makes {}", with_article(piece(promoted))));
+    }
+    let mut after = pos.clone();
+    after.play_unchecked(m);
+    s.push_str(if after.is_checkmate() {
+        ". Checkmate!"
+    } else if after.is_check() {
+        ". Check!"
+    } else {
+        "."
+    });
+    s
+}
+
+/// Describe each move of a line of UCI or SAN moves from `start`, for the
+/// player who has `you`. Stops at the first move that isn't legal.
+pub fn describe_line(start: &Chess, moves: &[String], you: Color) -> Vec<String> {
+    let mut pos = start.clone();
+    let mut previous = None;
+    let mut out = Vec::new();
+    for mv in moves {
+        let Some(m) = parse_any(&pos, mv) else { break };
+        out.push(describe_move(&pos, m, you, previous, Form::Narrate));
+        pos.play_unchecked(m);
+        previous = Some(m);
+    }
+    out
+}
+
+/// A move given as UCI or SAN, if legal in `pos`.
+pub fn parse_any(pos: &Chess, mv: &str) -> Option<Move> {
+    let mv = mv.trim();
+    parse_uci(pos, mv).or_else(|| {
+        let san = mv.trim_end_matches(['+', '#', '!', '?']);
+        san.parse::<San>().ok()?.to_move(pos).ok()
+    })
+}
+
+fn gerund(verb: &str) -> &'static str {
+    match verb {
+        "take" => "taking",
+        "push" => "pushing",
+        "castle" => "castling",
+        _ => "moving",
+    }
+}
+
+fn piece(role: Role) -> &'static str {
+    PieceKind::from(role).name()
+}
+
+/// "a knight", "an ..." (no piece starts with a vowel, but be safe).
+pub fn with_article(word: &str) -> String {
+    let an = word.chars().next().is_some_and(|c| "aeiou".contains(c));
+    format!("{} {word}", if an { "an" } else { "a" })
+}
+
+/// Capitalize the first letter.
+pub fn capitalize(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use shakmaty::CastlingMode;
+    use shakmaty::fen::Fen;
+
+    fn pos(fen: &str) -> Chess {
+        fen.parse::<Fen>().unwrap().into_position(CastlingMode::Standard).unwrap()
+    }
+
+    fn line(fen: &str, moves: &[&str], you: Color) -> Vec<String> {
+        describe_line(&pos(fen), &moves.iter().map(|s| s.to_string()).collect::<Vec<_>>(), you)
+    }
+
+    #[test]
+    fn narrates_a_trade_with_take_back() {
+        let words = line("4k3/8/1b6/2N5/8/8/1PP5/4K3 w - - 0 1", &["c5b7", "e8d7"], Color::Black);
+        assert_eq!(words, vec!["They move their knight.", "You move your king."]);
+        let words = line("4k3/2p5/1b6/2N5/8/8/8/4K3 w - - 0 1", &["c5a6", "e8d7"], Color::White);
+        assert_eq!(words[0], "You move your knight.");
+        // A trade, seen by the side that takes back.
+        let words = line("4k3/2p5/1b6/3N4/8/8/8/4K3 w - - 0 1", &["d5b6", "c7b6"], Color::Black);
+        assert_eq!(words, vec!["They take your bishop with their knight.", "You take back with your pawn."]);
+    }
+
+    #[test]
+    fn checks_castling_and_promotion() {
+        let words = line("4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1", &["e1g1", "e8d7", "a1a7"], Color::White);
+        assert_eq!(words, vec!["You castle.", "They move their king.", "You move your rook. Check!"]);
+        let words = line("7k/1P6/8/8/8/8/8/K7 w - - 0 1", &["b8=Q+"], Color::Black);
+        assert_eq!(words, vec!["They push their pawn to the last row and make a queen. Check!"]);
+        let words = line("6k1/5ppp/8/8/8/8/8/K3R3 w - - 0 1", &["Re8#"], Color::White);
+        assert_eq!(words, vec!["You move your rook. Checkmate!"]);
+    }
+
+    #[test]
+    fn neutral_words_for_whole_games() {
+        let p = pos("4k3/2p5/1b6/3N4/8/8/8/4K3 w - - 0 1");
+        let m = parse_any(&p, "Nxb6").unwrap();
+        assert_eq!(describe_move_neutral(&p, m, None), "White takes a bishop with a knight.");
+        let mut after = p.clone();
+        after.play_unchecked(m);
+        let r = parse_any(&after, "cxb6").unwrap();
+        assert_eq!(describe_move_neutral(&after, r, Some(m)), "Black takes back with a pawn.");
+    }
+
+    #[test]
+    fn infinitive_and_gerund() {
+        let p = pos("4k3/8/1b6/2N5/8/8/8/4K3 w - - 0 1");
+        let m = parse_any(&p, "Nd7").unwrap();
+        assert_eq!(describe_move(&p, m, Color::White, None, Form::Infinitive), "move your knight");
+        let p = pos("4k3/2p5/1b6/3N4/8/8/8/4K3 w - - 0 1");
+        let m = parse_any(&p, "Nxb6").unwrap();
+        assert_eq!(describe_move(&p, m, Color::White, None, Form::Gerund), "taking their bishop with your knight");
+    }
+}
