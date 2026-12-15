@@ -1,0 +1,109 @@
+import Foundation
+import Testing
+@testable import ChessCoachKit
+
+/// The engine tests need Stockfish's network: set CHESS_COACH_NET, or run
+/// scripts/fetch-net.sh so it is in nets/ at the repository root.
+let networkPath: String? = {
+    if let path = NetworkLocator.find() { return path }
+    let nets = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent().deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .appending(path: "nets/\(NetworkLocator.fileName)")
+    return FileManager.default.fileExists(atPath: nets.path) ? nets.path : nil
+}()
+
+let quickOptions: ReviewOptions = {
+    var o = ReviewOptions.standard
+    o.limits = SearchLimits(depth: 8, nodes: nil, movetimeMs: nil)
+    return o
+}()
+
+@Suite(.enabled(if: networkPath != nil, "needs Stockfish's network file"), .serialized)
+struct EngineTests {
+    @Test func reviewsTheScholarsTrap() async throws {
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        let progress = ProgressLog()
+        let review = try await service.review(pgn: try sample("scholars-trap.pgn"), options: quickOptions) {
+            progress.add($0)
+        }
+        #expect(review.moves.count == 7)
+        #expect(review.keyMoments.contains(5))
+        #expect(progress.last?.analysed == progress.last?.total)
+
+        let moments = KeyMoment.moments(in: review)
+        let nf6 = try #require(moments.first { $0.ply == 5 })
+        #expect(nf6.kind == .miss)
+        #expect(nf6.judgement.played.san == "Nf6")
+        #expect(nf6.judgement.miss == .allowedMate)
+        #expect(nf6.refutation.steps.map(\.san).prefix(2) == ["Nf6", "Qxf7#"])
+        #expect(nf6.title.hasPrefix("3... Nf6"))
+        #expect(!nf6.bestLine.steps.isEmpty)
+
+        let text = try await TemplateExplainer().explain(nf6.judgement.explainRequest())
+        #expect(!text.text.isEmpty)
+        #expect(text.explainer == "template")
+    }
+
+    @Test func judgesAMoveInAPosition() async throws {
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        // After 1. e4 e5 2. Qh5 Nc6 3. Bc4: Nf6 allows mate, g6 holds.
+        let fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+        let bad = try await service.judge(fen: fen, move: "Nf6", options: quickOptions)
+        #expect(bad.verdict == .blunder)
+        let good = try await service.judge(fen: fen, move: "g6", options: quickOptions)
+        #expect(!good.verdict.isError)
+        await #expect(throws: CoachError.self) {
+            try await service.judge(fen: fen, move: "Ke3", options: quickOptions)
+        }
+        let lines = try await service.analyse(fen: fen, limits: quickOptions.limits, lines: 2)
+        #expect(lines.count == 2)
+    }
+
+    @MainActor @Test func reviewModelFlow() async throws {
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        let model = ReviewModel(options: quickOptions, explainer: TemplateExplainer(), service: service)
+        model.pgnText = try sample("scholars-trap.pgn")
+        await model.reviewNow()
+        #expect(model.phase == .done)
+        #expect(model.selectedMoment != nil)
+        #expect(model.moments.allSatisfy { model.explanation(for: $0) != nil })
+
+        model.pgnText = "this is not a game"
+        await model.reviewNow()
+        guard case .failed = model.phase else {
+            Issue.record("expected a failure, got \(model.phase)")
+            return
+        }
+    }
+
+    @MainActor @Test func yourMoveFlow() async throws {
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        let fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
+        let model = YourMoveModel(fen: fen, service: service, options: quickOptions, explainer: TemplateExplainer())
+        #expect(model.side == .black)
+        model.tap(Square("g8")!)
+        #expect(model.targets == [Square("f6")!, Square("e7")!, Square("h6")!])
+        model.tap(Square("f6")!)
+        for _ in 0..<200 where model.judgement == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let j = try #require(model.judgement)
+        #expect(j.played.san == "Nf6")
+        #expect(j.verdict == .blunder)
+        #expect(model.playback.index == 1)
+        model.stepForward()
+        #expect(model.playback.currentStep?.san == "Qxf7#")
+        model.reset()
+        #expect(model.state == .choosing)
+    }
+}
+
+/// Collects progress callbacks from another thread.
+final class ProgressLog: @unchecked Sendable {
+    private let lock = NSLock()
+    private var items: [ReviewProgress] = []
+    func add(_ p: ReviewProgress) { lock.withLock { items.append(p) } }
+    var last: ReviewProgress? { lock.withLock { items.last } }
+}

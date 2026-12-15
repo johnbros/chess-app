@@ -1,0 +1,166 @@
+import Foundation
+import Observation
+
+/// Drives the review screen: paste or open a PGN, review it, step through
+/// the key moments.
+@MainActor
+@Observable
+public final class ReviewModel {
+    public enum Phase: Equatable, Sendable {
+        case idle
+        case startingEngine
+        case reviewing(ReviewProgress)
+        case done
+        case failed(String)
+    }
+
+    public var pgnText: String = ""
+    public var options: ReviewOptions
+    public private(set) var phase: Phase = .idle
+    public private(set) var game: GameRecord?
+    public private(set) var review: GameReview?
+    public private(set) var moments: [KeyMoment] = []
+    public var selectedMomentID: KeyMoment.ID?
+    /// Explanations by ply, filled in after the review.
+    public private(set) var explanations: [UInt32: Explanation] = [:]
+    public private(set) var service: CoachService?
+
+    private let makeService: @Sendable () async throws -> CoachService
+    private let explainer: any Explainer
+    @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var engineStart: Task<CoachService, any Error>?
+    /// Bumped by each review, so a replaced one can tell it is stale.
+    @ObservationIgnored private var generation = 0
+
+    public init(
+        options: ReviewOptions = .standard,
+        explainer: any Explainer = Explainers.best(),
+        service: CoachService? = nil,
+        makeService: @escaping @Sendable () async throws -> CoachService = {
+            try await CoachService.startForThisDevice(networkPath: NetworkLocator.find())
+        }
+    ) {
+        self.options = options
+        self.explainer = explainer
+        self.service = service
+        self.makeService = makeService
+    }
+
+    public var isBusy: Bool {
+        switch phase {
+        case .startingEngine, .reviewing: true
+        default: false
+        }
+    }
+
+    public var selectedMoment: KeyMoment? {
+        moments.first { $0.id == selectedMomentID }
+    }
+
+    public func explanation(for moment: KeyMoment) -> Explanation? {
+        explanations[moment.ply]
+    }
+
+    /// Loads a PGN file's text into the editor.
+    public func load(contentsOf url: URL) throws {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        pgnText = try String(contentsOf: url, encoding: .utf8)
+    }
+
+    /// Starts reviewing `pgnText`, replacing any review under way.
+    public func startReview() {
+        task?.cancel()
+        task = Task { await self.reviewNow() }
+    }
+
+    public func cancel() {
+        task?.cancel()
+        task = nil
+        generation += 1
+        if isBusy { phase = .idle }
+    }
+
+    /// Reviews `pgnText` and returns when done (or failed). Starting another
+    /// review makes this one's results go nowhere.
+    public func reviewNow() async {
+        generation += 1
+        let mine = generation
+        func current() -> Bool { mine == generation }
+
+        let pgn = pgnText
+        explanations = [:]
+        moments = []
+        review = nil
+        game = nil
+        selectedMomentID = nil
+        do {
+            let game = try importPgn(pgn: pgn)
+            self.game = game
+            guard !game.moves.isEmpty else {
+                phase = .failed("No moves found. Paste a game in PGN, like the ones chess.com and Lichess export.")
+                return
+            }
+            let service = try await engine()
+            guard current() else { return }
+            phase = .reviewing(ReviewProgress(analysed: 0, total: game.moves.count + 1))
+            let review = try await service.review(pgn: pgn, options: options) { progress in
+                Task { @MainActor [weak self] in
+                    guard let self, mine == self.generation,
+                          case .reviewing(let shown) = self.phase,
+                          progress.analysed > shown.analysed
+                    else { return }
+                    self.phase = .reviewing(progress)
+                }
+            }
+            guard current() else { return }
+            show(review)
+            await explainMoments(while: current)
+        } catch is CancellationError {
+            if current(), isBusy { phase = .idle }
+        } catch {
+            if current() { phase = .failed(userMessage(for: error)) }
+        }
+    }
+
+    /// Shows a finished review, e.g. one made elsewhere.
+    public func show(_ review: GameReview) {
+        self.review = review
+        moments = KeyMoment.moments(in: review)
+        selectedMomentID = moments.first?.id
+        phase = .done
+    }
+
+    /// The engine, started once even if two reviews ask at the same time.
+    func engine() async throws -> CoachService {
+        if let service { return service }
+        let starting: Task<CoachService, any Error>
+        if let engineStart {
+            starting = engineStart
+        } else {
+            let make = makeService
+            starting = Task { try await make() }
+            engineStart = starting
+        }
+        phase = .startingEngine
+        do {
+            let started = try await starting.value
+            service = started
+            return started
+        } catch {
+            engineStart = nil
+            throw error
+        }
+    }
+
+    func explainMoments(while current: () -> Bool) async {
+        let explainer = self.explainer
+        for moment in moments {
+            if Task.isCancelled || !current() { return }
+            let request = moment.judgement.explainRequest()
+            let text = try? await explainer.explain(request)
+            guard current() else { return }
+            if let text { explanations[moment.ply] = text }
+        }
+    }
+}
