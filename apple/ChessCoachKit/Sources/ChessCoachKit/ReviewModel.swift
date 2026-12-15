@@ -87,6 +87,10 @@ public final class ReviewModel {
         do {
             let game = try importPgn(pgn: pgn)
             self.game = game
+            guard !game.moves.isEmpty else {
+                phase = .failed("No moves found. Paste a game in PGN, like the ones chess.com and Lichess export.")
+                return
+            }
             let service = try await engine()
             phase = .reviewing(ReviewProgress(analysed: 0, total: game.moves.count + 1))
             let review = try await service.review(pgn: pgn, options: options) { progress in
