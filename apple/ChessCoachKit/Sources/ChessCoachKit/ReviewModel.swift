@@ -27,6 +27,9 @@ public final class ReviewModel {
     public var selectsFirstMoment: Bool
     /// Explanations by ply, filled in after the review.
     public private(set) var explanations: [UInt32: Explanation] = [:]
+    /// Explanations name moves in chess notation ("Nf6") instead of words
+    /// ("your knight"). Off by default: most players learning don't read it.
+    public private(set) var usesNotation = false
     public private(set) var service: CoachService?
 
     private let makeService: @Sendable () async throws -> CoachService
@@ -70,6 +73,26 @@ public final class ReviewModel {
         explanations[moment.ply]
     }
 
+    /// Switches explanations between plain words and notation, and redoes
+    /// the ones already written.
+    public func setUsesNotation(_ on: Bool) {
+        guard on != usesNotation else { return }
+        usesNotation = on
+        guard phase == .done else { return }
+        task?.cancel()
+        let mine = generation
+        task = Task {
+            self.explanations = [:]
+            await self.explainMoments { mine == self.generation }
+        }
+    }
+
+    /// The moves this review judged, for the your-move screen to reuse, so a
+    /// move gets the same verdict there as in the review.
+    public func judgements(at fen: String) -> [MoveJudgement] {
+        review?.moves.filter { $0.fenBefore == fen } ?? []
+    }
+
     /// Loads a PGN file's text into the editor.
     public func load(contentsOf url: URL) throws {
         let scoped = url.startAccessingSecurityScopedResource()
@@ -86,6 +109,18 @@ public final class ReviewModel {
     public func startReview() {
         task?.cancel()
         task = Task { await self.reviewNow() }
+    }
+
+    /// Back to an empty screen, ready for another game.
+    public func clear() {
+        cancel()
+        pgnText = ""
+        explanations = [:]
+        moments = []
+        review = nil
+        game = nil
+        selectedMomentID = nil
+        phase = .idle
     }
 
     public func cancel() {
@@ -171,7 +206,8 @@ public final class ReviewModel {
         let explainer = self.explainer
         for moment in moments {
             if Task.isCancelled || !current() { return }
-            let request = moment.judgement.explainRequest()
+            var request = moment.judgement.explainRequest()
+            request.notation = usesNotation
             let text = try? await explainer.explain(request)
             guard current() else { return }
             if let text { explanations[moment.ply] = text }

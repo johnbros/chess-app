@@ -11,7 +11,14 @@ public struct BoardView: View {
     public var targets: Set<Square>
     /// An arrow for the next move of a line, or a hint.
     public var arrow: MoveSquares?
+    /// True draws the arrow in the "good line" colour, false in the "this
+    /// goes wrong" colour.
+    public var arrowIsGood: Bool
+    /// Slides the last move's piece in when the position changes.
+    public var animatesLastMove: Bool
+    public var showsCoordinates: Bool
     public var onTap: ((Square) -> Void)?
+    @Environment(\.chessTheme) private var theme
 
     public init(
         board: BoardState?,
@@ -20,6 +27,9 @@ public struct BoardView: View {
         selected: Square? = nil,
         targets: Set<Square> = [],
         arrow: MoveSquares? = nil,
+        arrowIsGood: Bool = true,
+        animatesLastMove: Bool = false,
+        showsCoordinates: Bool = true,
         onTap: ((Square) -> Void)? = nil
     ) {
         self.board = board
@@ -28,6 +38,9 @@ public struct BoardView: View {
         self.selected = selected
         self.targets = targets
         self.arrow = arrow
+        self.arrowIsGood = arrowIsGood
+        self.animatesLastMove = animatesLastMove
+        self.showsCoordinates = showsCoordinates
         self.onTap = onTap
     }
 
@@ -37,6 +50,7 @@ public struct BoardView: View {
             let cell = side / 8
             let pieces = piecesBySquare
             ZStack(alignment: .topLeading) {
+                // Squares, highlights and coordinates; also where taps land.
                 VStack(spacing: 0) {
                     ForEach(0..<8, id: \.self) { row in
                         HStack(spacing: 0) {
@@ -48,14 +62,33 @@ public struct BoardView: View {
                         }
                     }
                 }
+                // Pieces on top, so a moving piece passes over the squares.
+                ForEach(Array(pieces.keys).sorted(), id: \.self) { square in
+                    if let piece = pieces[square] {
+                        pieceView(piece, on: square, cell: cell)
+                            .position(center(of: square, cell: cell))
+                            .zIndex(lastMove?.to == square ? 1 : 0)
+                    }
+                }
+                .allowsHitTesting(false)
+                // Rings round pieces that can be taken.
+                ForEach(Array(targets).sorted(), id: \.self) { square in
+                    if pieces[square] != nil {
+                        Circle().strokeBorder(theme.target, lineWidth: cell * 0.08)
+                            .frame(width: cell, height: cell)
+                            .position(center(of: square, cell: cell))
+                    }
+                }
+                .allowsHitTesting(false)
                 if let arrow {
                     ArrowShape(from: center(of: arrow.from, cell: cell), to: center(of: arrow.to, cell: cell), width: cell * 0.16)
-                        .fill(BoardColors.arrow)
+                        .fill(arrowIsGood ? theme.goodArrow : theme.badArrow)
                         .allowsHitTesting(false)
                 }
             }
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: cell * 0.12))
+            .clipShape(RoundedRectangle(cornerRadius: min(theme.cornerRadius * 0.6, cell * 0.2)))
+            .shadow(color: .black.opacity(0.18), radius: cell * 0.12, y: cell * 0.04)
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement(children: .contain)
@@ -78,30 +111,42 @@ public struct BoardView: View {
     }
 
     @ViewBuilder
+    private func pieceView(_ piece: PlacedPiece, on square: Square, cell: CGFloat) -> some View {
+        if animatesLastMove, let move = lastMove, move.to == square {
+            SlidingPiece(
+                piece: piece,
+                size: cell,
+                from: CGSize(
+                    width: CGFloat(geometry.column(of: move.from) - geometry.column(of: move.to)) * cell,
+                    height: CGFloat(geometry.row(of: move.from) - geometry.row(of: move.to)) * cell
+                )
+            )
+            .id(board?.fen ?? "")
+        } else {
+            PieceImage(piece: piece.piece, side: piece.side, size: cell)
+        }
+    }
+
+    @ViewBuilder
     private func squareView(_ square: Square, row: Int, column: Int, cell: CGFloat, piece: PlacedPiece?) -> some View {
         let light = square.isLight
         ZStack {
-            Rectangle().fill(light ? BoardColors.light : BoardColors.dark)
+            Rectangle().fill(light ? theme.lightSquare : theme.darkSquare)
             if lastMove?.from == square || lastMove?.to == square {
-                Rectangle().fill(BoardColors.lastMove)
+                Rectangle().fill(theme.lastMove)
             }
             if selected == square {
-                Rectangle().fill(BoardColors.selected)
+                Rectangle().fill(theme.selected)
             }
             if let piece, board?.inCheck == true, piece.piece == .king, piece.side == board?.sideToMove {
-                RadialGradient(colors: [BoardColors.check, .clear], center: .center, startRadius: 0, endRadius: cell * 0.6)
+                RadialGradient(colors: [Color.red.opacity(0.8), .clear], center: .center, startRadius: 0, endRadius: cell * 0.6)
             }
-            if let piece {
-                PieceGlyph(piece: piece.piece, side: piece.side, size: cell)
+            if targets.contains(square), piece == nil {
+                Circle().fill(theme.target).frame(width: cell * 0.3, height: cell * 0.3)
             }
-            if targets.contains(square) {
-                if piece == nil {
-                    Circle().fill(BoardColors.target).frame(width: cell * 0.3, height: cell * 0.3)
-                } else {
-                    Circle().strokeBorder(BoardColors.target, lineWidth: cell * 0.08)
-                }
+            if showsCoordinates {
+                coordinates(square, row: row, column: column, cell: cell, light: light)
             }
-            coordinates(square, row: row, column: column, cell: cell, light: light)
         }
         .frame(width: cell, height: cell)
         .contentShape(Rectangle())
@@ -116,7 +161,7 @@ public struct BoardView: View {
 
     @ViewBuilder
     private func coordinates(_ square: Square, row: Int, column: Int, cell: CGFloat, light: Bool) -> some View {
-        let color = light ? BoardColors.dark : BoardColors.light
+        let color = light ? theme.darkSquare : theme.lightSquare
         let font = Font.system(size: cell * 0.17, weight: .semibold)
         ZStack {
             if column == 0 {
@@ -147,13 +192,12 @@ public struct BoardView: View {
     }
 }
 
-/// One piece, drawn with the chess symbols in the system font: the solid
-/// shapes for both sides, filled white or black, so they read the same in
-/// light and dark mode.
-public struct PieceGlyph: View {
+/// One piece, drawn from the board style's piece set.
+public struct PieceImage: View {
     public let piece: PieceKind
     public let side: Side
     public let size: CGFloat
+    @Environment(\.chessTheme) private var theme
 
     public init(piece: PieceKind, side: Side, size: CGFloat) {
         self.piece = piece
@@ -162,21 +206,43 @@ public struct PieceGlyph: View {
     }
 
     public var body: some View {
-        let glyph = Text(piece.solidSymbol).font(.system(size: size * 0.78))
-        ZStack {
-            // An outline so white pieces stand out on light squares.
-            glyph.foregroundStyle(side == .white ? Color.black.opacity(0.85) : Color.white.opacity(0.35))
-                .offset(x: 0, y: size * 0.012)
-                .blur(radius: size * 0.012)
-            glyph.foregroundStyle(side == .white ? Color.white : Color(white: 0.08))
+        Group {
+            if let image = PieceImages.image(set: theme.pieceSet, side: side, piece: piece) {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .interpolation(.high)
+                    .antialiased(true)
+                    .padding(size * 0.04)
+            } else {
+                Text(piece.solidSymbol)
+                    .font(.system(size: size * 0.78))
+                    .foregroundStyle(side == .white ? Color.white : Color(white: 0.08))
+            }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 }
 
+/// The piece that just moved, sliding from where it came from.
+struct SlidingPiece: View {
+    let piece: PlacedPiece
+    let size: CGFloat
+    let from: CGSize
+    @State private var arrived = false
+
+    var body: some View {
+        PieceImage(piece: piece.piece, side: piece.side, size: size)
+            .offset(arrived ? .zero : from)
+            .onAppear {
+                withAnimation(.easeOut(duration: 0.22)) { arrived = true }
+            }
+    }
+}
+
 extension PieceKind {
-    /// The solid chess symbol, forced to text style (not emoji).
+    /// The solid chess symbol, forced to text style (not emoji). Only used
+    /// if a piece picture is missing.
     var solidSymbol: String {
         let base: String = switch self {
         case .king: "\u{265A}"
@@ -199,16 +265,6 @@ extension PieceKind {
         case .pawn: "pawn"
         }
     }
-}
-
-enum BoardColors {
-    static let light = Color(red: 0.93, green: 0.86, blue: 0.73)
-    static let dark = Color(red: 0.69, green: 0.52, blue: 0.38)
-    static let lastMove = Color(red: 0.95, green: 0.85, blue: 0.2).opacity(0.45)
-    static let selected = Color(red: 0.35, green: 0.65, blue: 0.3).opacity(0.55)
-    static let target = Color.black.opacity(0.22)
-    static let check = Color.red.opacity(0.75)
-    static let arrow = Color(red: 0.15, green: 0.45, blue: 0.85).opacity(0.75)
 }
 
 /// A straight arrow with a head, for showing a move.

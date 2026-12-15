@@ -1,55 +1,41 @@
 import SwiftUI
 import ChessCoachKit
 
-/// A board that steps through a line, with buttons and the moves written out.
+/// A board that steps through a line, with an arrow for the next move, the
+/// move just played in words, and playback buttons.
 public struct LinePlayerView: View {
     @Binding var playback: BoardPlayback
     var flipped: Bool
+    /// Colours the arrow as a good line (true) or one that goes wrong.
+    var isGoodLine: Bool
+    var startHint: String
+    var showsNotation: Bool
 
-    public init(playback: Binding<BoardPlayback>, flipped: Bool = false) {
+    public init(
+        playback: Binding<BoardPlayback>,
+        flipped: Bool = false,
+        isGoodLine: Bool = true,
+        startHint: String = "Press play to see the moves.",
+        showsNotation: Bool = false
+    ) {
         self._playback = playback
         self.flipped = flipped
+        self.isGoodLine = isGoodLine
+        self.startHint = startHint
+        self.showsNotation = showsNotation
     }
 
     public var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             BoardView(
                 board: try? boardState(fen: playback.fen),
                 geometry: BoardGeometry(flipped: flipped),
                 lastMove: playback.lastMove,
-                arrow: playback.nextStep.flatMap { MoveSquares(uci: $0.uci) }
+                arrow: playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
+                arrowIsGood: isGoodLine,
+                animatesLastMove: true
             )
-            HStack(spacing: 20) {
-                Button { playback.goToStart() } label: { Image(systemName: "backward.end.fill") }
-                    .disabled(playback.isAtStart)
-                    .accessibilityLabel("Start of line")
-                Button { playback.stepBack() } label: { Image(systemName: "chevron.backward") }
-                    .disabled(playback.isAtStart)
-                    .accessibilityLabel("Back one move")
-                Text(position)
-                    .font(.callout.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .frame(minWidth: 60)
-                Button { playback.stepForward() } label: { Image(systemName: "chevron.forward") }
-                    .disabled(playback.isAtEnd)
-                    .accessibilityLabel("Forward one move")
-                Button { playback.goToEnd() } label: { Image(systemName: "forward.end.fill") }
-                    .disabled(playback.isAtEnd)
-                    .accessibilityLabel("End of line")
-            }
-            .buttonStyle(.borderless)
-            .font(.title3)
-            if !playback.steps.isEmpty {
-                Text(playback.notation)
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            PlaybackControls(playback: $playback, startHint: startHint, showsNotation: showsNotation)
         }
-    }
-
-    private var position: String {
-        "\(playback.index) / \(playback.steps.count)"
     }
 }

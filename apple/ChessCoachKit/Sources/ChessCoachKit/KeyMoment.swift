@@ -30,27 +30,32 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
         self.bestLine = best ?? BoardPlayback(startFen: fen, steps: [])
     }
 
-    /// "12... Nf6, a blunder" or "20. Rxe6, the only good move".
+    /// "12... Nf6, a blunder" or "20. Rxe6, the only good move", for
+    /// players who read notation.
     public var title: String {
         switch kind {
-        case .miss: "\(judgement.label)\(judgement.verdict.symbol), \(article(judgement.verdict.name)) \(judgement.verdict.name)"
-        case .great: "\(judgement.label)!, the only good move"
+        case .miss: "\(judgement.label), \(article(judgement.verdict.name)) \(judgement.verdict.name)"
+        case .great: "\(judgement.label), the only good move"
         }
     }
 
-    /// One plain sentence on what happened, built from the engine's facts.
-    public var summary: String {
-        let j = judgement
-        switch kind {
-        case .great:
-            return "\(j.mover.name) found \(j.played.san), the one move that holds."
-        case .miss:
-            var s = "\(j.played.san) dropped \(j.mover.name)'s winning chances from "
-                + "\(percent(j.winChanceBefore)) to \(percent(j.winChanceAfter))."
-            if let best = j.best {
-                s += " Better was \(best.san)."
-            }
-            return s
+    /// The label on the moment's tag: "Big mistake", "Great find", ...
+    public var tag: String {
+        kind == .great ? "Great find" : judgement.verdict.plainName
+    }
+
+    /// What went wrong (or right), in a few plain words, from the engine's
+    /// reading of the move: "Leaves a piece to be taken".
+    public var headline: String {
+        if kind == .great { return "Finds the only move that holds" }
+        switch judgement.miss {
+        case .allowedMate?: return "Lets them force checkmate"
+        case .hungPiece?: return "Leaves a piece where it can be taken"
+        case .ignoredThreat?: return "Leaves their threat unanswered"
+        case .allowedTactic?: return "Walks into a trick"
+        case .missedMate?: return "Misses a checkmate"
+        case .missedTactic?: return "Misses a chance to win something"
+        case .positional?, nil: return "A stronger move was there"
         }
     }
 
@@ -65,10 +70,6 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
         let great = review.greatMoves.compactMap { judgement($0) }.map { KeyMoment(kind: .great, judgement: $0) }
         return (misses + great).sorted { $0.ply < $1.ply }
     }
-}
-
-private func percent(_ chance: Float) -> String {
-    "\(Int((chance * 100).rounded()))%"
 }
 
 private func article(_ word: String) -> String {

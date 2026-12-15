@@ -15,19 +15,32 @@ public struct AppleExplainer: Explainer {
     }
 
     static let instructions = """
-        You are a friendly chess coach talking to a club player. You get one move \
-        as JSON: the position, the move played, the engine's verdict, and a list of \
-        facts the engine checked. Explain the move in two to four short sentences of \
-        plain English. Use only the facts given; never add moves, threats or ideas \
-        that are not in them. Name moves in the SAN given. If player_level is set, \
-        pitch the words at a player of that rating.
+        You are a friendly chess coach talking to a player who is still learning. \
+        You get one move as JSON (the position, the move, the engine's verdict and \
+        the facts the engine checked) and a draft explanation that is correct. \
+        Rewrite the draft in two to four short, warm sentences. Keep every fact in \
+        it and add nothing: no moves, threats or ideas that are not in the draft or \
+        the facts. Talk to the player who made the move as "you". If player_level \
+        is set, pitch the words at a player of that rating.
+        """
+
+    static let plainRules = """
+        Write in plain words only: no chess notation (like Nf6 or exd5), no move \
+        symbols (like ?! or !!), no square names, and no numbers for scores, \
+        percentages or pawns. Say "your knight takes their bishop", not "Nxb5".
+        """
+
+    static let notationRules = """
+        The player reads chess notation, so you may name moves in the SAN given.
         """
 
     public func explain(_ request: ExplainRequest) async throws -> Explanation {
         let json = try explainRequestJson(request: request)
-        let session = LanguageModelSession(instructions: Self.instructions)
+        let draft = try templateExplanation(request: request).text
+        let rules = request.notation ? Self.notationRules : Self.plainRules
+        let session = LanguageModelSession(instructions: Self.instructions + "\n\n" + rules)
         let response = try await session.respond(
-            to: "Explain this move to the player.\n\n\(json)",
+            to: "Explain this move to the player.\n\nDraft: \(draft)\n\nFacts:\n\(json)",
             generating: CoachNote.self
         )
         return Explanation(text: response.content.text, explainer: name)
@@ -36,7 +49,7 @@ public struct AppleExplainer: Explainer {
 
 @Generable
 struct CoachNote {
-    @Guide(description: "Two to four short sentences for the player, using only the given facts.")
+    @Guide(description: "Two to four short sentences for the player, using only the given facts and the rules on wording.")
     var text: String
 }
 #endif

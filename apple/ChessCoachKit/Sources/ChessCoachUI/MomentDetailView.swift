@@ -1,129 +1,172 @@
 import SwiftUI
 import ChessCoachKit
 
-/// One key moment: what happened, the engine's line, and a way to try the
-/// position yourself.
+/// One key moment: what went wrong (or right) in plain words, the moves
+/// played out on the board, the better move, and a way to try the position
+/// yourself.
 public struct MomentDetailView: View {
     public let moment: KeyMoment
     public let explanation: Explanation?
     public let service: CoachService?
     public var flipped: Bool
+    /// Moves the review already judged in this position, so trying one of
+    /// them gives the same answer as the review.
+    public var known: [MoveJudgement]
 
     @State private var showing: Line = .whatHappened
     @State private var refutation: BoardPlayback
     @State private var bestLine: BoardPlayback
     @State private var tryingIt = false
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
+    @Environment(\.chessTheme) private var theme
 
-    enum Line: Hashable { case whatHappened, bestLine }
+    enum Line: Hashable { case whatHappened, betterMove }
 
-    public init(moment: KeyMoment, explanation: Explanation?, service: CoachService?, flipped: Bool = false) {
+    public init(
+        moment: KeyMoment,
+        explanation: Explanation?,
+        service: CoachService?,
+        flipped: Bool = false,
+        known: [MoveJudgement] = []
+    ) {
         self.moment = moment
         self.explanation = explanation
         self.service = service
         self.flipped = flipped
-        var played = moment.refutation
-        played.go(to: 1)
-        _refutation = State(initialValue: played)
+        self.known = known
+        _refutation = State(initialValue: Self.startOfRefutation(moment))
         _bestLine = State(initialValue: moment.bestLine)
     }
 
+    static func startOfRefutation(_ moment: KeyMoment) -> BoardPlayback {
+        var played = moment.refutation
+        played.go(to: 1)
+        return played
+    }
+
+    private var hasBetterMove: Bool { moment.kind == .miss && !moment.bestLine.steps.isEmpty }
+
     public var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                if moment.kind == .miss && !moment.bestLine.steps.isEmpty {
-                    Picker("Line", selection: $showing) {
-                        Text("What happened").tag(Line.whatHappened)
-                        Text("Best line").tag(Line.bestLine)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                }
-                Group {
-                    if showing == .whatHappened {
-                        LinePlayerView(playback: $refutation, flipped: flipped)
-                    } else {
-                        LinePlayerView(playback: $bestLine, flipped: flipped)
-                    }
-                }
-                .frame(maxWidth: 560)
+            content
+                .padding()
+                .frame(maxWidth: 1100)
                 .frame(maxWidth: .infinity)
-                if service != nil {
-                    Button {
-                        tryingIt = true
-                    } label: {
-                        Label("Find a better move", systemImage: "hand.point.up.left")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-                }
-            }
-            .padding()
         }
+        .themedScreen(theme)
         .sheet(isPresented: $tryingIt) {
             if let service {
-                YourMoveSheet(fen: moment.fenBefore, service: service, flipped: flipped)
+                YourMoveSheet(fen: moment.fenBefore, service: service, flipped: flipped, known: known)
+                    .environment(\.chessTheme, theme)
             }
         }
         .onChange(of: moment.id) {
-            var played = moment.refutation
-            played.go(to: 1)
-            refutation = played
+            refutation = Self.startOfRefutation(moment)
             bestLine = moment.bestLine
             showing = .whatHappened
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                VerdictBadge(verdict: moment.kind == .great ? nil : moment.judgement.verdict)
-                Text(moment.title).font(.title2.bold())
+    @ViewBuilder
+    private var content: some View {
+        #if os(macOS)
+        HStack(alignment: .top, spacing: 20) {
+            boardCard.frame(minWidth: 420, idealWidth: 560, maxWidth: 600)
+            VStack(spacing: 16) {
+                header
+                tryButton
             }
-            Text(moment.summary)
-                .foregroundStyle(.secondary)
-            if let explanation {
-                Text(explanation.text)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+            .frame(minWidth: 280, maxWidth: 420)
+        }
+        #else
+        VStack(spacing: 16) {
+            header
+            boardCard
+            tryButton
+        }
+        .frame(maxWidth: 620)
+        #endif
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                MoveTag(moment.tag, verdict: moment.kind == .great ? nil : moment.judgement.verdict)
+                Spacer()
+                Text(moment.judgement.whoAndWhen)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            Text(moment.headline)
+                .font(theme.titleFont(.title2))
+                .fixedSize(horizontal: false, vertical: true)
+            if showsNotation {
+                Text(moment.title).font(.footnote.monospaced()).foregroundStyle(.secondary)
+            }
+            Group {
+                if let explanation {
+                    Text(explanation.text)
+                } else {
+                    Text("Writing this up…").foregroundStyle(.secondary)
+                }
+            }
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            if moment.kind == .miss {
+                StandingChange(before: moment.judgement.standingBefore, after: moment.judgement.standingAfter)
             }
         }
-    }
-}
-
-/// A small colored tag for a verdict; nil shows a great move.
-public struct VerdictBadge: View {
-    public let verdict: Verdict?
-
-    public init(verdict: Verdict?) {
-        self.verdict = verdict
+        .card()
     }
 
-    public var body: some View {
-        Text(label)
-            .font(.caption.bold())
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .foregroundStyle(verdict == .inaccuracy ? Color.black : Color.white)
-            .background(color, in: Capsule())
+    private var boardCard: some View {
+        VStack(spacing: 14) {
+            if hasBetterMove {
+                Picker("Line", selection: $showing) {
+                    Text("What happened").tag(Line.whatHappened)
+                    Text("Better move").tag(Line.betterMove)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+            }
+            if showing == .whatHappened || !hasBetterMove {
+                LinePlayerView(
+                    playback: $refutation,
+                    flipped: flipped,
+                    isGoodLine: moment.kind == .great,
+                    startHint: "This is the position before the move.",
+                    showsNotation: showsNotation
+                )
+            } else {
+                LinePlayerView(
+                    playback: $bestLine,
+                    flipped: flipped,
+                    isGoodLine: true,
+                    startHint: "The arrow shows the better move. Press play to see what follows.",
+                    showsNotation: showsNotation
+                )
+            }
+        }
+        .card(padding: 14)
     }
 
-    private var label: String {
-        guard let verdict else { return "Great" }
-        return verdict.name.capitalized
-    }
-
-    private var color: Color {
-        switch verdict {
-        case nil: .teal
-        case .best?, .excellent?: .green
-        case .good?: .gray
-        case .inaccuracy?: .yellow.mix(with: .orange, by: 0.4)
-        case .mistake?: .orange
-        case .blunder?: .red
+    @ViewBuilder
+    private var tryButton: some View {
+        if service != nil {
+            Button {
+                tryingIt = true
+            } label: {
+                Label(
+                    moment.kind == .miss ? "Try to find a better move" : "Try this position yourself",
+                    systemImage: "hand.tap"
+                )
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .buttonBorderShape(.roundedRectangle(radius: theme.cornerRadius))
+            .controlSize(.large)
         }
     }
 }
