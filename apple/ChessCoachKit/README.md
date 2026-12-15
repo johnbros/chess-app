@@ -6,6 +6,8 @@ The Swift side of the chess coach, on top of the Rust core.
 | --- | --- |
 | `CoachCore` | The generated bindings to `crates/coach-ffi`, plus display helpers |
 | `ChessCoachKit` | `CoachService` (owns the engine), `ReviewModel` (the review screen's state), `YourMoveModel` (the "your move" loop), `KeyMoment`, `BoardPlayback`, and the explainers (templates, Apple's on-device model) |
+| `ChessCoachUI` | The SwiftUI screens: `BoardView` (drawn in SwiftUI), `ReviewScreen`, `MomentDetailView`, `YourMoveView` |
+| `ChessCoachMac` | The Mac app, a window with `ReviewScreen` |
 
 ## Building
 
@@ -13,18 +15,29 @@ On a Mac with Xcode 26:
 
 ```sh
 scripts/build-xcframework.sh   # from the repository root
-scripts/fetch-net.sh           # Stockfish's network, for the engine tests
+scripts/fetch-net.sh           # Stockfish's network
 cd apple/ChessCoachKit
 swift test
+swift run ChessCoachMac        # the Mac app
 ```
 
 The script writes `Frameworks/coach_ffiFFI.xcframework` and
 `Sources/CoachCore/Generated/coach_ffi.swift`; both are generated, so they
 aren't committed. Run it again after changing the Rust side.
 
-Open `Package.swift` in Xcode to work on it. The apps need Stockfish's network
-file (`NetworkLocator.fileName`) as a bundle resource; `NetworkLocator` also
-looks at `$CHESS_COACH_NET` and Application Support.
+Open `Package.swift` in Xcode to work on it, and pick the `ChessCoachMac`
+scheme to run the app. For the iPhone app, make an iOS app project in Xcode,
+add this package as a local dependency, and show `ReviewScreen(model:
+ReviewModel())` in its window. Either app needs Stockfish's network file
+(`NetworkLocator.fileName`): as a bundle resource, in Application Support, at
+`$CHESS_COACH_NET`, or (for `swift run`) in `nets/` at the repository root.
 
-CI (`.github/workflows/apple.yml`) runs the same steps on a GitHub-hosted Mac
-and builds the package for the iOS simulator.
+## Screenshots
+
+`Tests/ChessCoachUITests` renders the main screens from a real review of
+`samples/club-game.pgn` when `SCREENSHOT_DIR` is set: the Mac window under
+`swift test`, and iPhone-size screens on the iOS simulator under `xcodebuild
+test`. CI does this when the UI code changes and keeps the PNGs as a build
+artifact for a few days.
+
+CI (`.github/workflows/apple.yml`) runs these steps on a GitHub-hosted Mac.

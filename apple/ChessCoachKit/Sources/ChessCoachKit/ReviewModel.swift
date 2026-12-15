@@ -21,6 +21,10 @@ public final class ReviewModel {
     public private(set) var review: GameReview?
     public private(set) var moments: [KeyMoment] = []
     public var selectedMomentID: KeyMoment.ID?
+    /// Select the first key moment when a review finishes. On by default on
+    /// the Mac, where it sits beside the list; off on iPhone, where selecting
+    /// opens the moment and would skip the summary.
+    public var selectsFirstMoment: Bool
     /// Explanations by ply, filled in after the review.
     public private(set) var explanations: [UInt32: Explanation] = [:]
     public private(set) var service: CoachService?
@@ -42,6 +46,11 @@ public final class ReviewModel {
     ) {
         self.options = options
         self.explainer = explainer
+        #if os(macOS)
+        self.selectsFirstMoment = true
+        #else
+        self.selectsFirstMoment = false
+        #endif
         self.service = service
         self.makeService = makeService
     }
@@ -65,7 +74,12 @@ public final class ReviewModel {
     public func load(contentsOf url: URL) throws {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        pgnText = try String(contentsOf: url, encoding: .utf8)
+        let data = try Data(contentsOf: url)
+        // Some PGN tools still write Latin-1.
+        pgnText = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        if pgnText.contains("\u{FFFD}"), let latin = String(data: data, encoding: .isoLatin1) {
+            pgnText = latin
+        }
     }
 
     /// Starts reviewing `pgnText`, replacing any review under way.
@@ -127,7 +141,7 @@ public final class ReviewModel {
     public func show(_ review: GameReview) {
         self.review = review
         moments = KeyMoment.moments(in: review)
-        selectedMomentID = moments.first?.id
+        selectedMomentID = selectsFirstMoment ? moments.first?.id : nil
         phase = .done
     }
 

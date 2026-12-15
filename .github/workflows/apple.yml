@@ -30,6 +30,7 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: apple-${{ github.ref }}
@@ -43,6 +44,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: true
+      # Screenshots are only taken when the screens' code changed.
+      - uses: dorny/paths-filter@v3
+        id: changes
+        with:
+          filters: |
+            ui:
+              - "apple/ChessCoachKit/Sources/ChessCoachUI/**"
+              - "apple/ChessCoachKit/Sources/ChessCoachKit/**"
+              - "apple/ChessCoachKit/Tests/ChessCoachUITests/**"
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Xcode and SDKs
@@ -56,12 +66,57 @@ jobs:
           key: nnue-${{ hashFiles('vendor/Stockfish/src/evaluate.h') }}
       - name: Fetch the Stockfish network
         run: scripts/fetch-net.sh
-      - name: Swift tests (macOS)
+      - name: Swift tests (macOS), with Mac screenshots when the UI changed
         working-directory: apple/ChessCoachKit
+        env:
+          SCREENSHOT_DIR: ${{ steps.changes.outputs.ui == 'true' && format('{0}/screens', runner.temp) || '' }}
         run: swift test
       - name: Build for iOS
         working-directory: apple/ChessCoachKit
         run: |
-          xcodebuild build -scheme ChessCoachKit \
+          xcodebuild build -scheme ChessCoachUI \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd-ios" -quiet
+      - name: iPhone screenshots
+        if: steps.changes.outputs.ui == 'true'
+        continue-on-error: true
+        working-directory: apple/ChessCoachKit
+        env:
+          TEST_RUNNER_SCREENSHOT_DIR: ${{ runner.temp }}/screens
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          # The package needs iOS 26, so only iOS 26 simulators will do.
+          devices = [d for runtime, ds in json.load(sys.stdin)["devices"].items() if "iOS-26" in runtime for d in ds]
+          phones = [d for d in devices if d["name"].startswith("iPhone")]
+          for name in ("iPhone 17", "iPhone 17 Pro", "iPhone Air"):
+              match = [d for d in phones if d["name"] == name]
+              if match:
+                  print(match[-1]["udid"]); break
+          else:
+              print(phones[-1]["udid"])
+          ')
+          echo "Simulator $udid"
+          xcodebuild test -scheme ChessCoachKit-Package \
+            -destination "id=$udid" \
+            -only-testing:ChessCoachUITests \
+            -derivedDataPath "$RUNNER_TEMP/dd-sim" -quiet
+      - name: Upload screenshots
+        if: steps.changes.outputs.ui == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/screens
+          retention-days: 5
+          if-no-files-found: warn
+      # The same PNGs as text in the log, for tools that can read logs but not
+      # artifacts. Unpack with: base64 -d.
+      - name: Print screenshots
+        if: steps.changes.outputs.ui == 'true'
+        run: |
+          for f in "$RUNNER_TEMP"/screens/*.png; do
+            [ -f "$f" ] || continue
+            echo "SCREENSHOT-BEGIN $(basename "$f")"
+            base64 -b 120 -i "$f"
+            echo "SCREENSHOT-END"
+          done
