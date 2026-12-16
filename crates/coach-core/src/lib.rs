@@ -8,6 +8,7 @@
 pub mod engine;
 pub mod explain;
 pub mod facts;
+pub mod ideas;
 pub mod words;
 pub mod game;
 pub mod lesson;
@@ -17,7 +18,8 @@ pub mod report;
 pub mod review;
 
 pub use engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
-pub use explain::{ExplainError, ExplainRequest, Explainer, Explanation, TemplateExplainer};
+pub use explain::{ExplainError, ExplainRequest, Explainer, Explanation, MomentKind, ModelPrompt, TemplateExplainer, check_plain, model_prompt};
+pub use ideas::MoveIdea;
 pub use facts::{Concept, Fact, Phase};
 pub use game::{Game, GameError, Side};
 pub use lesson::{CheckOptions, CheckReport, Unit, check_structure, check_unit};

@@ -93,6 +93,6 @@ what's covered.
 | --- | --- |
 | Review that teaches | `coach-core` review: key moments, verdicts, miss types, the opening's name |
 | Trustworthy explanations | `coach-core` facts layer, then `ExplainRequest` into any explainer |
-| Offline on a phone | Stockfish linked in (`coach-stockfish`), Apple on-device model for words |
+| Offline on a phone | Stockfish linked in (`coach-stockfish`); words from templates or a pretrained on-device model (`docs/EXPLANATIONS.md`) |
 | Review during play | `LiveReview`: feed moves as they happen, deepen key moments at the end |
 | Learning path | Six-unit curriculum (`docs/CURRICULUM.md`), lessons as TOML in `lessons/` (`docs/LESSONS.md`), every lesson checked by the engine with `coach lessons check`; all six units written |

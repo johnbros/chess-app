@@ -73,6 +73,9 @@ public struct YourMoveView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let explanation = model.explanation {
                     CoachSays { Text(explanation.text) }
+                    if let tip = explanation.tip {
+                        TipLine(text: tip)
+                    }
                 }
                 if j.verdict.isError {
                     StandingChange(before: j.standingBefore, after: j.standingAfter)

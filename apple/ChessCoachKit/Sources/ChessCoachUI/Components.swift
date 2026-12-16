@@ -404,3 +404,19 @@ struct MiniBoard: View {
             .accessibilityHidden(true)
     }
 }
+
+/// A habit to take away from a moment, under the coach's explanation.
+struct TipLine: View {
+    let text: String
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "lightbulb.fill").foregroundStyle(theme.accent)
+        }
+        .font(.subheadline)
+        .padding(.leading, 48)
+    }
+}

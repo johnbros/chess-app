@@ -1,8 +1,8 @@
 # Plan: iOS and Mac apps on top of the core
 
 The apps are thin native SwiftUI shells. Everything chess-specific (engine,
-facts, review, explanation requests) stays in the Rust core so Windows and
-Linux apps get the same behavior later.
+facts, review, explanation requests) stays in the Rust core so Windows,
+Linux and Android apps get the same behavior later.
 
 ## How Swift calls the core
 
@@ -66,15 +66,19 @@ Swift sees.
 
 - Swift defines `protocol Explainer { func explain(_ request: ExplainRequest) async throws -> Explanation }`.
 - `AppleExplainer` uses the Foundation Models framework (on-device, offline,
-  iOS 26 / macOS 26 on Apple Intelligence devices). The request's JSON goes in
-  as the prompt's data with a fixed instruction: explain only these facts, in
-  plain words, for a player at `player_level`.
-- Guided generation constrains the output to a small struct (text plus which
-  facts it used), so we can check that every sentence points at a fact.
+  iOS 26 / macOS 26 on Apple Intelligence devices). It sends what the core's
+  `modelPrompt` builds (instructions, the template draft, both lines in plain
+  words, the ideas, the request as JSON), so the model only rewords the
+  draft. The answer is shown only if the core's `checkExplanation` finds no
+  notation, numbers or pieces the facts don't back; otherwise the draft is.
+- Guided generation constrains the output to a small struct (`CoachNote`).
 - `TemplateExplainer` (from Rust) is the fallback on devices without Apple
   Intelligence, and the baseline we compare model output against.
-- Later, a fine-tuned small open model via llama.cpp plugs into the same
-  protocol for other platforms.
+- Later, a small open pretrained model (via llama.cpp or similar) plugs into
+  the same protocol for older phones and for Windows, Linux and Android. The
+  app must tell players its explanations are less proven. We don't train our
+  own model; that is only a possible experiment for later.
+  See [EXPLANATIONS.md](EXPLANATIONS.md).
 
 ## Status
 

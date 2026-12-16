@@ -52,7 +52,7 @@ fn judgements_cross_the_boundary_unchanged() {
 #[test]
 fn explanations_from_a_judgement() {
     let ffi: MoveJudgement = ng5_judgement().into();
-    let req = explain_request(ffi.clone(), Some(750));
+    let req = explain_request(ffi.clone(), Some(750), None);
     assert_eq!(req.focus, ExplainFocus::Miss);
     assert_eq!(req.player_level, Some(750));
     assert_eq!(req.facts, ffi.facts);
@@ -61,10 +61,28 @@ fn explanations_from_a_judgement() {
     let core_req = CoreRequest::from_judgement(&ng5_judgement(), Some(750));
     let json = explain_request_json(req.clone()).unwrap();
     assert_eq!(json, serde_json::to_string(&core_req).unwrap());
-    assert!(json.contains("\"schema_version\":1"));
+    assert!(json.contains("\"schema_version\":2"));
 
-    let text = template_explanation(req).unwrap();
+    let text = template_explanation(req.clone()).unwrap();
     assert_eq!(text.explainer, "template");
+    assert!(text.tip.is_some());
+    assert!(check_explanation(req.clone(), text.text.clone()).is_empty(), "{}", text.text);
+    assert!(!check_explanation(req.clone(), "Ng5?? loses to Qg5".into()).is_empty());
+
+    // A model explainer gets the same draft to reword.
+    let mp = model_prompt(req.clone());
+    assert_eq!(mp.draft, text);
+    assert!(mp.prompt.contains(&text.text));
+
+    // Told from the other side: the move is the opponent's.
+    let theirs = explain_request(ffi.clone(), Some(750), Some(Side::Black));
+    assert_eq!(theirs.player, Some(Side::Black));
+    let words = template_explanation(theirs).unwrap().text;
+    assert!(words.starts_with("Their knight"), "{words}");
+    assert_eq!(
+        move_idea_words(MoveIdea::Develop { piece: PieceKind::Knight }, false),
+        "bring their knight into the game"
+    );
     assert!(
         text.text.contains("Ng5") || text.text.contains("knight"),
         "{}",
