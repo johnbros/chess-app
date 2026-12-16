@@ -26,8 +26,14 @@ use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move, Position};
 
 mod bot;
+mod chesscom;
+mod games;
+mod play;
 mod profile;
 mod types;
+pub use chesscom::*;
+pub use games::*;
+pub use play::*;
 pub use profile::*;
 pub use types::*;
 

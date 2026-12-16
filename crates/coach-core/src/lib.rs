@@ -6,16 +6,19 @@
 //! `coach-uci` drives any UCI engine binary.
 
 pub mod bot;
+pub mod chesscom;
 pub mod engine;
 pub mod explain;
 pub mod facts;
 pub mod ideas;
 pub mod words;
 pub mod game;
+pub mod games;
 pub mod human;
 pub mod lesson;
 pub mod maia;
 pub mod openings;
+pub mod play;
 pub mod practice;
 pub mod profile;
 pub mod report;

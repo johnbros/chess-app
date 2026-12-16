@@ -1042,6 +1042,47 @@ impl LiveReview {
     }
 }
 
+/// The analysis a [`LiveReview`] has done so far, to save with a game that
+/// is put away and give back to a review of the same moves later
+/// ([`LiveReview::restore_progress`]), so nothing is analysed twice.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LiveProgress {
+    /// One entry per position, the start first; None where not analysed yet.
+    pub analyses: Vec<Option<Analysis>>,
+    /// Lines searched on from the ends of lines that stopped too soon.
+    #[serde(default)]
+    pub extra: HashMap<String, Vec<String>>,
+}
+
+impl LiveProgress {
+    /// Positions analysed.
+    pub fn analysed(&self) -> usize {
+        self.analyses.iter().filter(|a| a.is_some()).count()
+    }
+}
+
+impl LiveReview {
+    /// What has been analysed so far.
+    pub fn progress(&self) -> LiveProgress {
+        LiveProgress { analyses: self.analyses.clone(), extra: self.extra.clone() }
+    }
+
+    /// Put back analysis saved with [`LiveReview::progress`] for the same
+    /// moves (a longer save is cut to the moves pushed so far), and judge
+    /// every move both of whose positions are analysed.
+    pub fn restore_progress(&mut self, saved: LiveProgress) {
+        for (slot, a) in self.analyses.iter_mut().zip(saved.analyses) {
+            if slot.is_none() {
+                *slot = a;
+            }
+        }
+        self.extra.extend(saved.extra);
+        for ply in 0..self.moves.len() {
+            self.rejudge_around(ply);
+        }
+    }
+}
+
 /// The first four FEN fields: what makes two positions the same.
 fn position_key(pos: &Chess) -> String {
     game::fen(pos).split_whitespace().take(4).collect::<Vec<_>>().join(" ")
