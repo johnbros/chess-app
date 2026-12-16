@@ -56,8 +56,10 @@ struct LearnScreenshots {
         let theme = ChessTheme.lagoon
         #if os(macOS)
         let size = CGSize(width: 820, height: 980)
+        let prefix = "lagoon-learn-mac"
         #else
         let size = CGSize(width: 393, height: 852)
+        let prefix = "lagoon-learn"
         #endif
         let lessons: [(String, LessonModel)] = [
             ("2-explain", explain), ("3-example", example), ("4-your-move", choosing), ("5-judged", judged),
@@ -67,7 +69,7 @@ struct LearnScreenshots {
             try await save(
                 NavigationStack { LearnScreen(model: learn) }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                size: size, dark: dark, as: "lagoon-learn-1-path\(suffix)", in: dir
+                size: size, dark: dark, as: "\(prefix)-1-path\(suffix)", in: dir
             )
             for (name, lesson) in lessons {
                 try await save(
@@ -79,7 +81,7 @@ struct LearnScreenshots {
                             #endif
                     }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                    size: size, dark: dark, as: "lagoon-learn-\(name)\(suffix)", in: dir
+                    size: size, dark: dark, as: "\(prefix)-\(name)\(suffix)", in: dir
                 )
             }
         }

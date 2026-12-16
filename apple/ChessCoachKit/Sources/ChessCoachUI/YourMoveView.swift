@@ -29,6 +29,7 @@ public struct YourMoveView: View {
                     animatesLastMove: model.judgement != nil,
                     onTap: { model.tap($0) }
                 )
+                .boardFrame()
                 if model.judgement != nil {
                     PlaybackControls(
                         playback: $model.playback,
@@ -37,7 +38,7 @@ public struct YourMoveView: View {
                     )
                 }
             }
-            .card(padding: 14)
+            .boardSection()
             if let j = model.judgement {
                 actions(j)
             }

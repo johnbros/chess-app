@@ -148,7 +148,7 @@ public struct MomentDetailView: View {
                 )
             }
         }
-        .card(padding: 14)
+        .boardSection()
     }
 
     @ViewBuilder

@@ -225,6 +225,7 @@ struct LessonBoard: View {
                 .allowsHitTesting(false)
             }
             .accessibilityHint(highlight.isEmpty ? "" : "Marked: \(highlight.joined(separator: ", "))")
+            .boardFrame()
     }
 }
 
@@ -244,7 +245,7 @@ struct ExplainStepView: View {
             .card()
             if let fen = step.fen {
                 LessonBoard(fen: fen, highlight: step.highlight, arrows: step.arrows, flipped: fen.sideToMove == .black)
-                    .card(padding: 14)
+                    .boardSection()
             }
             Button(action: { withAnimation { next() } }) {
                 Label("Next", systemImage: "arrow.right")
@@ -281,6 +282,7 @@ struct ExampleStepView: View {
                         animatesLastMove: true
                     )
                     .allowsHitTesting(false)
+                    .boardFrame()
                     note(playback)
                     HStack(spacing: 12) {
                         Button {
@@ -300,7 +302,7 @@ struct ExampleStepView: View {
                     }
                 }
             }
-            .card(padding: 14)
+            .boardSection()
             Button {
                 withAnimation { model.advance() }
             } label: {
@@ -366,6 +368,7 @@ public struct LessonMoveView: View {
                         }
                     }
                 }
+                .boardFrame()
                 if model.judgement != nil {
                     PlaybackControls(
                         playback: $model.playback,
@@ -374,7 +377,7 @@ public struct LessonMoveView: View {
                     )
                 }
             }
-            .card(padding: 14)
+            .boardSection()
             actions
         }
         .task {

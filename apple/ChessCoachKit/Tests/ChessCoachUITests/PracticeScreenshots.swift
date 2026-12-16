@@ -115,8 +115,10 @@ struct PracticeScreenshots {
     private func shoot(_ view: some View, theme: ChessTheme, as name: String, in dir: URL) async throws {
         #if os(macOS)
         let size = CGSize(width: 1280, height: 860)
+        let file = name.replacingOccurrences(of: "lagoon-practice", with: "lagoon-practice-mac")
         #else
         let size = CGSize(width: 393, height: 852)
+        let file = name
         #endif
         for dark in [false, true] {
             try await save(
@@ -127,7 +129,7 @@ struct PracticeScreenshots {
                     #endif
                 }
                 .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                size: size, dark: dark, as: dark ? "\(name)-dark" : name, in: dir
+                size: size, dark: dark, as: dark ? "\(file)-dark" : file, in: dir
             )
         }
     }

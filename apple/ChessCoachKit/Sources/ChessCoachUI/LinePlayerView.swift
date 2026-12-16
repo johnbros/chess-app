@@ -35,6 +35,7 @@ public struct LinePlayerView: View {
                 arrowIsGood: isGoodLine,
                 animatesLastMove: true
             )
+            .boardFrame()
             PlaybackControls(playback: $playback, startHint: startHint, showsNotation: showsNotation)
         }
     }
