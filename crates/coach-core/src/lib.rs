@@ -15,15 +15,18 @@ pub mod words;
 pub mod game;
 pub mod games;
 pub mod human;
+pub mod learn;
 pub mod lesson;
 pub mod maia;
 pub mod openings;
 pub mod play;
 pub mod practice;
+pub mod practice_pack;
 pub mod profile;
 pub mod report;
 pub mod review;
 pub mod story;
+pub mod stretch;
 
 pub use engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
 pub use explain::{Detail, ExplainError, ExplainRequest, Explainer, Explanation, MomentKind, ModelPrompt, TemplateExplainer, check_plain, model_prompt};
