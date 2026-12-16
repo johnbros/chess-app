@@ -198,7 +198,10 @@ final class UnconstrainedWindow: NSWindow {
 }
 
 @MainActor
-func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: URL) async throws {
+func save(
+    _ view: some View, size: CGSize, dark: Bool, as name: String, in dir: URL,
+    settle: Duration = .milliseconds(800)
+) async throws {
     _ = NSApplication.shared
     let hosting = NSHostingView(rootView: view.environment(\.colorScheme, dark ? .dark : .light))
     let window = UnconstrainedWindow(
@@ -212,7 +215,7 @@ func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: 
     window.setContentSize(size)
     window.orderFrontRegardless()
     // Let SwiftUI lay out and draw.
-    try await Task.sleep(for: .milliseconds(800))
+    try await Task.sleep(for: settle)
     hosting.layoutSubtreeIfNeeded()
     let bounds = hosting.bounds
     guard let rep = hosting.bitmapImageRepForCachingDisplay(in: bounds) else { throw ScreenshotError.noImage(name) }
@@ -240,7 +243,10 @@ func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: 
 }
 #else
 @MainActor
-func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: URL) async throws {
+func save(
+    _ view: some View, size: CGSize, dark: Bool, as name: String, in dir: URL,
+    settle: Duration = .milliseconds(800)
+) async throws {
     let controller = UIHostingController(rootView: view)
     controller.overrideUserInterfaceStyle = dark ? .dark : .light
     let window = UIWindow(frame: CGRect(origin: .zero, size: size))
@@ -248,7 +254,7 @@ func save(_ view: some View, size: CGSize, dark: Bool, as name: String, in dir: 
     window.rootViewController = controller
     window.makeKeyAndVisible()
     controller.view.frame = window.bounds
-    try await Task.sleep(for: .milliseconds(800))
+    try await Task.sleep(for: settle)
     controller.view.setNeedsLayout()
     controller.view.layoutIfNeeded()
     let format = UIGraphicsImageRendererFormat()

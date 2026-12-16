@@ -5,6 +5,11 @@ import ChessCoachKit
 /// iPhone and as a sidebar on the Mac. Each part keeps its own navigation,
 /// so switching away and back leaves it where it was.
 public struct CoachAppView: View {
+    /// The Mac app's window for reviewing a pasted game: give the app a
+    /// `Window` scene with this id showing `ReviewScreen(model: model.review)`.
+    /// On iPhone it opens as a sheet from Home instead.
+    public static let reviewWindowID = "review"
+
     @Bindable var model: CoachAppModel
     @AppStorage(ChessSettings.themeKey) private var themeID = ChessTheme.standard.id
 
@@ -33,13 +38,6 @@ public struct CoachAppView: View {
                     GamesScreen(model: model.games) { model.resumeGame() }
                 }
             }
-            #if os(macOS)
-            // On the Mac there's room for it in the sidebar. On iPhone a
-            // sixth tab would hide behind "More", so Home opens it instead.
-            Tab(CoachSection.review.title, systemImage: CoachSection.review.systemImage, value: CoachSection.review) {
-                ReviewScreen(model: model.review)
-            }
-            #endif
         }
         .tabViewStyle(.sidebarAdaptable)
         .environment(\.chessTheme, theme)
@@ -64,6 +62,9 @@ public struct CoachAppView: View {
 struct HomeScreen: View {
     let model: CoachAppModel
     @State private var reviewing = false
+    #if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+    #endif
     @AppStorage(ChessSettings.themeKey) private var themeID = ChessTheme.standard.id
     @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
@@ -173,10 +174,10 @@ struct HomeScreen: View {
             HomeTile(
                 title: "Review a game",
                 detail: "Paste a game from anywhere and see its key moments",
-                systemImage: CoachSection.review.systemImage
+                systemImage: "magnifyingglass"
             ) {
                 #if os(macOS)
-                model.section = .review
+                openWindow(id: CoachAppView.reviewWindowID)
                 #else
                 reviewing = true
                 #endif

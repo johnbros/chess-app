@@ -176,20 +176,13 @@ struct PlayScreenshots {
             app.section = .home
             try await save(
                 CoachAppView(model: app).environment(\.animatesMoves, false),
-                size: size, dark: dark, as: "\(prefix)-6-home\(suffix)", in: dir
+                size: size, dark: dark, as: "\(prefix)-6-home\(suffix)", in: dir, settle: .seconds(3)
             )
             app.section = .learn
             try await save(
                 CoachAppView(model: app).environment(\.animatesMoves, false),
-                size: size, dark: dark, as: "\(prefix)-7-learn-tab\(suffix)", in: dir
+                size: size, dark: dark, as: "\(prefix)-7-learn-tab\(suffix)", in: dir, settle: .seconds(3)
             )
-            #if os(macOS)
-            app.section = .review
-            try await save(
-                CoachAppView(model: app).environment(\.animatesMoves, false),
-                size: size, dark: dark, as: "\(prefix)-8-review-tab\(suffix)", in: dir
-            )
-            #endif
         }
         for name in ["1-setup", "2-game", "3-review", "4-games", "5-import", "6-home", "7-learn-tab"] {
             let file = dir.appending(path: "\(prefix)-\(name).png")

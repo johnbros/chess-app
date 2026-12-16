@@ -27,5 +27,12 @@ struct ChessCoachApp: App {
                 .frame(minWidth: 900, minHeight: 640)
                 #endif
         }
+        #if os(macOS)
+        // Home's "Review a game": a pasted game's review in its own window.
+        Window("Review a game", id: CoachAppView.reviewWindowID) {
+            ReviewScreen(model: model.review)
+                .frame(minWidth: 900, minHeight: 640)
+        }
+        #endif
     }
 }

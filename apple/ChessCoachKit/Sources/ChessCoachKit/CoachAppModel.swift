@@ -3,7 +3,7 @@ import Observation
 
 /// The app's parts, in the order the app shows them.
 public enum CoachSection: String, CaseIterable, Hashable, Sendable {
-    case home, learn, practice, play, games, review
+    case home, learn, practice, play, games
 
     public var title: String {
         switch self {
@@ -12,7 +12,6 @@ public enum CoachSection: String, CaseIterable, Hashable, Sendable {
         case .practice: "Practice"
         case .play: "Play"
         case .games: "Your games"
-        case .review: "Review a game"
         }
     }
 
@@ -23,7 +22,6 @@ public enum CoachSection: String, CaseIterable, Hashable, Sendable {
         case .practice: "figure.run"
         case .play: "checkerboard.rectangle"
         case .games: "list.bullet.rectangle.fill"
-        case .review: "magnifyingglass"
         }
     }
 }
@@ -113,5 +111,5 @@ public final class CoachAppModel {
     }
 
     /// Words for Home's play tile: "the bot at about 750".
-    public var botWords: String { "Play the bot at about \(play.botLevel)" }
+    public var botWords: String { "Play the bot at \(PlayWords.level(play.botLevel))" }
 }
