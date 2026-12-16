@@ -27,15 +27,19 @@ struct PracticeTests {
         #expect(all.allSatisfy { (3...7).contains($0.length) && $0.source.hasPrefix("https://lichess.org/") })
     }
 
-    @Test func picksMoveWithTheDifficultyAndDontRepeat() {
+    @Test func picksMoveWithTheDifficultyAndDontRepeat() async {
         let skill = SkillStore(url: nil)
         skill.setSeed(750, source: "test")
         let history = PracticeHistoryStore(url: nil)
         var seed: UInt64 = 0
-        let model = PracticeModel(service: nil, skill: skill, history: history, difficulty: .rightForYou) {
-            seed += 1
-            return seed
-        }
+        let model = PracticeModel(
+            service: nil, skill: skill, history: history, difficulty: .rightForYou,
+            seeds: {
+                seed += 1
+                return seed
+            },
+            makeService: noEngine
+        )
         #expect(model.stage == .ready)
         let right = try! #require(model.pick)
         #expect(right.windowLow <= 750 && right.windowHigh >= 750)
@@ -50,6 +54,11 @@ struct PracticeTests {
         // Without an engine it can't start, and says nothing went wrong.
         model.begin()
         #expect(model.stage == .ready)
+        #expect(model.isStartingEngine)
+        for _ in 0..<100 where model.isStartingEngine { await Task.yield() }
+        #expect(!model.isStartingEngine)
+        #expect(model.stage == .ready)
+        #expect(model.engineProblem == nil)
 
         history.record(PracticeRecord(
             id: right.position.id, phase: right.position.phase, area: right.position.area,
@@ -153,6 +162,56 @@ struct StretchTests {
         #expect(model.moments.count <= 2)
         #expect(model.replay.steps.count == 3)
         #expect(model.replay.steps.first?.san == "Nc6")
+    }
+
+    /// The screen goes away mid-stretch (another tab) and comes back.
+    @Test func aPausedStretchCarriesOn() async throws {
+        let service = try await service()
+        let setup = StretchSetup(
+            fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+            leadIn: ["Nf3"], moves: 3, botLevel: 800, goal: nil, seed: 9,
+            teach: [], teachTopics: [], options: quick
+        )
+        let model = StretchModel(setup: setup, service: service, explainer: TemplateExplainer(), pacing: .zero)
+        // Away during the lead-in: it hands over once back.
+        model.start()
+        model.pause()
+        try await Task.sleep(for: .milliseconds(100))
+        #expect(model.stage == .leadIn)
+        model.resume()
+        try await wait(model) { $0.stage == .yourMove }
+        #expect(model.stage == .yourMove)
+
+        // Away while the bot thinks: its move shows once back.
+        let first = try #require(model.legalMoves.first { $0.san == "Nc6" })
+        model.play(first)
+        model.pause()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(model.stage == .botThinking, "nothing moves on while the screen is away")
+        model.resume()
+        try await wait(model) { $0.stage != .botThinking }
+        #expect(model.stage == .yourMove)
+        #expect(model.playerMoves == 1)
+        #expect(model.lastMove != MoveSquares(uci: "b8c6"), "the bot's answer is on the board")
+
+        // A move made just as the screen went away, before the engine took
+        // it: the core gets it once back.
+        model.pause()
+        let second = try #require(model.legalMoves.first)
+        model.play(second)
+        #expect(model.stage == .botThinking)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(model.stage == .botThinking)
+        model.resume()
+        try await wait(model) { $0.stage != .botThinking }
+        #expect(model.stage == .yourMove)
+        #expect(model.playerMoves == 2)
+
+        // A cancelled stretch stays put.
+        model.cancel()
+        #expect(model.isCancelled)
+        model.resume()
+        #expect(model.stage == .yourMove)
     }
 
     @Test func practiceRecordsTheFinishedStretch() async throws {

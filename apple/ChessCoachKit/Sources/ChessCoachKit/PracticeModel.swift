@@ -37,10 +37,20 @@ public final class PracticeModel {
     public private(set) var stretch: StretchModel?
     /// Stretches finished on this screen.
     public private(set) var finished = 0
+    /// True while the engine starts, after "Play it" the first time.
+    public private(set) var isStartingEngine = false
+    /// Why the engine didn't start, for the start card.
+    public private(set) var engineProblem: String?
 
     public let skill: SkillStore
     public let history: PracticeHistoryStore
-    @ObservationIgnored private let service: CoachService?
+    @ObservationIgnored private var service: CoachService?
+    @ObservationIgnored private let makeService: @Sendable () async throws -> CoachService
+    /// The screen is out of sight (`pause()`).
+    @ObservationIgnored private var paused = false
+    /// "Play it" was pressed while the screen was away and the engine
+    /// starting: begin once it is back.
+    @ObservationIgnored private var beginsOnResume = false
     @ObservationIgnored private let explainer: any Explainer
     @ObservationIgnored private let options: ReviewOptions
     @ObservationIgnored private let pacing: Duration
@@ -48,19 +58,23 @@ public final class PracticeModel {
 
     public static let difficultyKey = "practiceDifficulty"
 
-    /// `seeds` gives the seed for each pick and bot (random by default; fixed
-    /// for tests and screenshots).
+    /// `service` is the engine if one is running; otherwise `makeService`
+    /// starts it (the app's shared engine by default) when the player first
+    /// presses "Play it". `seeds` gives the seed for each pick and bot
+    /// (random by default; fixed for tests and screenshots).
     public init(
-        service: CoachService?,
+        service: CoachService? = nil,
         skill: SkillStore,
         history: PracticeHistoryStore,
         explainer: any Explainer = Explainers.best(),
         options: ReviewOptions = StretchModel.defaultOptions,
         difficulty: PracticeDifficulty? = nil,
         pacing: Duration = .milliseconds(450),
-        seeds: @escaping () -> UInt64 = { UInt64.random(in: 1...UInt64.max) }
+        seeds: @escaping () -> UInt64 = { UInt64.random(in: 1...UInt64.max) },
+        makeService: @escaping @Sendable () async throws -> CoachService = { try await SharedCoach.service() }
     ) {
         self.service = service
+        self.makeService = makeService
         self.skill = skill
         self.history = history
         self.explainer = explainer
@@ -121,9 +135,39 @@ public final class PracticeModel {
         stage = pick == nil ? .empty : .ready
     }
 
-    /// Puts the picked position on the board and starts the stretch.
+    /// Puts the picked position on the board and starts the stretch,
+    /// starting the engine first if it isn't running yet.
     public func begin() {
-        guard stage == .ready, let pick, let service else { return }
+        guard stage == .ready, pick != nil else { return }
+        if let service {
+            begin(on: service)
+            return
+        }
+        guard !isStartingEngine else { return }
+        isStartingEngine = true
+        engineProblem = nil
+        let make = makeService
+        Task { [weak self] in
+            do {
+                let started = try await make()
+                guard let self else { return }
+                self.service = started
+                self.isStartingEngine = false
+                if self.paused {
+                    self.beginsOnResume = true
+                } else {
+                    self.begin(on: started)
+                }
+            } catch {
+                guard let self else { return }
+                self.isStartingEngine = false
+                if !(error is CancellationError) { self.engineProblem = userMessage(for: error) }
+            }
+        }
+    }
+
+    private func begin(on service: CoachService) {
+        guard stage == .ready, let pick else { return }
         let stretch = StretchModel(
             pick: pick,
             level: skill.level,
@@ -157,7 +201,32 @@ public final class PracticeModel {
         pickNext()
     }
 
-    /// Stops engine work. Call when the screen goes away.
+    /// The screen went out of sight: the stretch pauses where it is.
+    public func pause() {
+        paused = true
+        stretch?.pause()
+    }
+
+    /// The screen is back: the stretch carries on (the bot's move or the
+    /// review it was waiting on). A stretch that was dropped meanwhile
+    /// goes back to the start card.
+    public func resume() {
+        paused = false
+        if beginsOnResume {
+            beginsOnResume = false
+            begin()
+            return
+        }
+        guard let stretch else { return }
+        if stretch.isCancelled {
+            if stage == .playing { pickNext() }
+            return
+        }
+        stretch.resume()
+    }
+
+    /// Stops engine work for good, dropping the stretch on the board; the
+    /// start card comes back on `resume()`.
     public func leave() {
         stretch?.cancel()
     }

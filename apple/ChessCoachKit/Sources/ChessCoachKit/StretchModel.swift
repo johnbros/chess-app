@@ -9,8 +9,10 @@ import Observation
 /// the moves are reviewed and `onFinish` gets the report.
 ///
 /// Engine work (the bot's moves, the review) runs on `CoachService`'s queue;
-/// the review analyses positions while the player thinks. Call `cancel()`
-/// when the screen goes away.
+/// the review analyses positions while the player thinks. Call `pause()`
+/// when the screen goes out of sight and `resume()` when it is back (the
+/// bot's move or the review that was on its way carries on); `cancel()`
+/// drops the stretch for good.
 @MainActor
 @Observable
 public final class StretchModel {
@@ -62,6 +64,14 @@ public final class StretchModel {
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var analysis: Task<Void, Never>?
     @ObservationIgnored private var cancelled = false
+    /// Set while the screen is away (`pause()`).
+    @ObservationIgnored private var paused = false
+    /// Bumped by `pause()`: work started before it stops at its next step,
+    /// and `resume()` starts the step that is left from the core's state.
+    @ObservationIgnored private var generation = 0
+    /// The player's move on its way to the core, and their move count
+    /// before it, so a resumed stretch can tell whether the core took it.
+    @ObservationIgnored private var pendingMove: (move: BoardMove, before: Int)?
 
     /// `pacing` is the shortest time the bot "thinks" and the pause before
     /// a lead-in move, so moves don't snap past; zero for tests.
@@ -190,7 +200,7 @@ public final class StretchModel {
 
     /// Sets the stretch up and, after any lead-in, hands the player the move.
     public func start() {
-        guard stage == .starting, stretch == nil else { return }
+        guard stage == .starting, stretch == nil, !cancelled else { return }
         guard let players = service.humanPlayers else {
             stage = .failed("The bot needs its move files (the Maia networks), and they weren't found.")
             return
@@ -204,24 +214,34 @@ public final class StretchModel {
                 handOver(fen: stretch.startFen(), last: nil, words: nil)
             } else {
                 stage = .leadIn
+                guard !paused else { return }
+                let gen = generation
                 task = Task { [weak self] in
                     try? await Task.sleep(for: self?.pacing ?? .zero)
-                    guard let self, !self.cancelled else { return }
+                    guard let self, self.isCurrent(gen) else { return }
                     for step in steps {
                         self.fen = step.fenAfter
                         self.lastMove = MoveSquares(uci: step.uci)
                         self.lastMoveWords = step.words
                         try? await Task.sleep(for: self.pacing)
-                        if self.cancelled { return }
+                        if !self.isCurrent(gen) { return }
                     }
-                    self.handOver(fen: stretch.startFen(), last: steps.last.flatMap { MoveSquares(uci: $0.uci) },
-                                  words: steps.last?.words)
+                    self.finishLeadIn(stretch)
                 }
             }
         } catch {
             stage = .failed(userMessage(for: error))
         }
     }
+
+    private func finishLeadIn(_ stretch: PracticeStretch) {
+        let steps = stretch.leadInSteps()
+        handOver(fen: stretch.startFen(), last: steps.last.flatMap { MoveSquares(uci: $0.uci) },
+                 words: steps.last?.words)
+    }
+
+    /// True while work started in generation `gen` should go on.
+    private func isCurrent(_ gen: Int) -> Bool { !cancelled && generation == gen }
 
     private func handOver(fen: String, last: MoveSquares?, words: String?) {
         self.fen = fen
@@ -236,13 +256,14 @@ public final class StretchModel {
     /// Reviews positions in the background while the player thinks, one at a
     /// time, so their move waits for at most one search.
     private func analyseWhileThinking() {
-        guard analysis == nil, let stretch else { return }
+        guard analysis == nil, !paused, let stretch else { return }
+        let gen = generation
         analysis = Task { [weak self] in
-            while let self, !self.cancelled, self.stage == .yourMove {
+            while let self, self.isCurrent(gen), self.stage == .yourMove {
                 guard let left = try? await self.service.perform({ try stretch.analyseNext(engine: $0) }), left > 0
                 else { break }
             }
-            self?.analysis = nil
+            if let self, self.generation == gen { self.analysis = nil }
         }
     }
 
@@ -297,20 +318,34 @@ public final class StretchModel {
         legalMoves = []
         selected = nil
         stage = .botThinking
+        pendingMove = (move, playerMoves)
+        guard !paused else { return }
+        let gen = generation
         task = Task { [weak self] in
-            await self?.afterPlayerMove(move, stretch: stretch)
+            await self?.takeMove(move, stretch: stretch, gen: gen)
         }
     }
 
-    private func afterPlayerMove(_ move: BoardMove, stretch: PracticeStretch) async {
+    /// Gives the core the player's move, then plays the bot's answer.
+    private func takeMove(_ move: BoardMove, stretch: PracticeStretch, gen: Int) async {
         do {
             let state = try await service.perform { _ in try stretch.play(played: move.uci) }
-            if cancelled { return }
+            pendingMove = nil
+            guard isCurrent(gen) else { return }
             playerMoves = Int(state.playerMoves)
             if state.end != nil {
                 await review(stretch)
                 return
             }
+            await botTurn(stretch, gen: gen)
+        } catch {
+            failed(error, gen: gen)
+        }
+    }
+
+    /// The bot's move, then the player's turn (or the review at the end).
+    private func botTurn(_ stretch: PracticeStretch, gen: Int) async {
+        do {
             let started = ContinuousClock.now
             let (bot, after) = try await service.perform { engine in
                 let m = try stretch.botMove(engine: engine)
@@ -318,7 +353,7 @@ public final class StretchModel {
             }
             let waited = ContinuousClock.now - started
             if waited < pacing { try? await Task.sleep(for: pacing - waited) }
-            if cancelled { return }
+            guard isCurrent(gen) else { return }
             lastBotMove = bot
             let words = try? playLine(fen: fen, moves: [bot.uci]).first?.words
             if after.end != nil {
@@ -329,11 +364,49 @@ public final class StretchModel {
             } else {
                 handOver(fen: after.fen, last: MoveSquares(uci: bot.uci), words: words)
             }
-        } catch is CancellationError {
-            return
         } catch {
-            if !cancelled { stage = .failed(userMessage(for: error)) }
+            failed(error, gen: gen)
         }
+    }
+
+    /// After a pause during the bot's turn: picks up from where the core is.
+    /// The step in hand when the screen went away finished in the core, but
+    /// its result wasn't shown.
+    private func carryOn(_ stretch: PracticeStretch, gen: Int) async {
+        do {
+            let state = try await service.perform { _ in stretch.state() }
+            guard isCurrent(gen) else { return }
+            if let pending = pendingMove, state.end == nil, state.playersTurn,
+               Int(state.playerMoves) == pending.before {
+                // The core never got the player's move: give it now.
+                await takeMove(pending.move, stretch: stretch, gen: gen)
+                return
+            }
+            pendingMove = nil
+            playerMoves = Int(state.playerMoves)
+            let last = state.lastMove
+            let words = last.flatMap { try? playLine(fen: fen, moves: [$0]).first?.words }
+            if state.end != nil {
+                if state.fen != fen {
+                    fen = state.fen
+                    lastMove = last.flatMap { MoveSquares(uci: $0) }
+                    lastMoveWords = words
+                }
+                await review(stretch)
+            } else if state.playersTurn {
+                // The bot answered while the screen was away.
+                handOver(fen: state.fen, last: last.flatMap { MoveSquares(uci: $0) }, words: words)
+            } else {
+                await botTurn(stretch, gen: gen)
+            }
+        } catch {
+            failed(error, gen: gen)
+        }
+    }
+
+    private func failed(_ error: any Error, gen: Int) {
+        if error is CancellationError { return }
+        if isCurrent(gen) { stage = .failed(userMessage(for: error)) }
     }
 
     /// Stop before the moves are all played and review what there is.
@@ -344,9 +417,15 @@ public final class StretchModel {
         task = Task { [weak self] in await self?.review(stretch) }
     }
 
+    /// The review. Not stopped by `pause()`: it is the last step and short,
+    /// so it lands even if the screen went away meanwhile.
     private func review(_ stretch: PracticeStretch) async {
         stage = .reviewing
         legalMoves = []
+        guard report == nil else {
+            stage = .done
+            return
+        }
         do {
             let report = try await service.perform { try stretch.finish(engine: $0) }
             if cancelled { return }
@@ -369,7 +448,58 @@ public final class StretchModel {
         }
     }
 
-    /// Stops any engine work for this stretch. Call when leaving the screen.
+    // MARK: - Leaving the screen
+
+    /// True once `cancel()` has dropped the stretch.
+    public var isCancelled: Bool { cancelled }
+
+    /// The screen went out of sight (another tab, the app in the
+    /// background): no new engine work starts, and the step in hand stops
+    /// once its engine call returns. `resume()` carries on from there.
+    public func pause() {
+        guard !cancelled, !paused else { return }
+        paused = true
+        generation += 1
+        // The background analysis stops after the position in hand.
+        analysis = nil
+    }
+
+    /// The screen is back: carries on with the step left when it went away
+    /// (the lead-in, the bot's move or the review).
+    public func resume() {
+        guard paused, !cancelled else { return }
+        paused = false
+        guard let stretch else { return }
+        let gen = generation
+        let previous = task
+        switch stage {
+        case .starting, .done, .failed:
+            return
+        case .yourMove:
+            analyseWhileThinking()
+        case .leadIn:
+            task = Task { [weak self] in
+                await previous?.value
+                guard let self, self.isCurrent(gen), self.stage == .leadIn else { return }
+                self.finishLeadIn(stretch)
+            }
+        case .botThinking:
+            task = Task { [weak self] in
+                await previous?.value
+                guard let self, self.isCurrent(gen), self.stage == .botThinking else { return }
+                await self.carryOn(stretch, gen: gen)
+            }
+        case .reviewing:
+            task = Task { [weak self] in
+                await previous?.value
+                guard let self, self.isCurrent(gen), self.stage == .reviewing else { return }
+                await self.review(stretch)
+            }
+        }
+    }
+
+    /// Stops any engine work for this stretch for good. For a stretch that
+    /// is being thrown away; a screen going out of sight calls `pause()`.
     public func cancel() {
         cancelled = true
         task?.cancel()

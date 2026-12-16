@@ -49,7 +49,10 @@ public struct PracticeScreen: View {
                 }
             }
         }
-        .onDisappear { model.leave() }
+        // Another tab, or the app in the background: the stretch waits on
+        // the board and carries on when the screen is back.
+        .onAppear { model.resume() }
+        .onDisappear { model.pause() }
     }
 }
 
@@ -154,9 +157,20 @@ struct PracticeStartCard: View {
             Button {
                 model.begin()
             } label: {
-                Label("Play it", systemImage: "play.fill")
+                if model.isStartingEngine {
+                    Label("Getting the bot ready…", systemImage: "hourglass")
+                } else {
+                    Label("Play it", systemImage: "play.fill")
+                }
             }
             .buttonStyle(.chunky)
+            .disabled(model.isStartingEngine)
+            if let problem = model.engineProblem {
+                Label(problem, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             Button {
                 model.pickNext()
             } label: {

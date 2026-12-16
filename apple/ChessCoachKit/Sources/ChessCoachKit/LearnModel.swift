@@ -50,9 +50,7 @@ public final class LearnModel {
         options: ReviewOptions = .standard,
         explainer: any Explainer = Explainers.best(),
         service: CoachService? = nil,
-        makeService: @escaping @Sendable () async throws -> CoachService = {
-            try await CoachService.startForThisDevice(networkPath: NetworkLocator.find())
-        }
+        makeService: @escaping @Sendable () async throws -> CoachService = { try await SharedCoach.service() }
     ) {
         let units = learnUnits()
         self.units = units
