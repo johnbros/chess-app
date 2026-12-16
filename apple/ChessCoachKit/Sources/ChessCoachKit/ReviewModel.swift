@@ -163,8 +163,10 @@ public final class ReviewModel {
 
     /// Loads a PGN file's text into the editor.
     public func load(contentsOf url: URL) throws {
+        #if canImport(Darwin)
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        #endif
         let data = try Data(contentsOf: url)
         // Some PGN tools still write Latin-1.
         pgnText = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
