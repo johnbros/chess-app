@@ -87,8 +87,14 @@ public struct BoardView: View {
                 }
             }
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: min(theme.cornerRadius * 0.6, cell * 0.2)))
-            .shadow(color: .black.opacity(0.18), radius: cell * 0.12, y: cell * 0.04)
+            .clipShape(RoundedRectangle(cornerRadius: min(theme.cornerRadius * 0.6, cell * 0.25), style: .continuous))
+            .overlay {
+                if theme.border > 0 {
+                    RoundedRectangle(cornerRadius: min(theme.cornerRadius * 0.6, cell * 0.25), style: .continuous)
+                        .strokeBorder(theme.edge, lineWidth: theme.border)
+                }
+            }
+            .shadow(color: theme.border > 0 ? .clear : .black.opacity(0.18), radius: cell * 0.12, y: cell * 0.04)
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement(children: .contain)
@@ -162,7 +168,7 @@ public struct BoardView: View {
     @ViewBuilder
     private func coordinates(_ square: Square, row: Int, column: Int, cell: CGFloat, light: Bool) -> some View {
         let color = light ? theme.darkSquare : theme.lightSquare
-        let font = Font.system(size: cell * 0.17, weight: .semibold)
+        let font = Font.system(size: cell * 0.17, weight: .heavy, design: theme.titleDesign)
         ZStack {
             if column == 0 {
                 Text("\(square.rank + 1)").font(font).foregroundStyle(color)
@@ -212,7 +218,7 @@ public struct PieceImage: View {
                     .resizable()
                     .interpolation(.high)
                     .antialiased(true)
-                    .padding(size * 0.04)
+                    .padding(size * 0.02)
             } else {
                 Text(piece.solidSymbol)
                     .font(.system(size: size * 0.78))

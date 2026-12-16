@@ -89,12 +89,12 @@ public struct MomentDetailView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 14) {
             HStack {
                 MoveTag(moment.tag, verdict: moment.kind == .great ? nil : moment.judgement.verdict)
                 Spacer()
                 Text(moment.judgement.whoAndWhen)
-                    .font(.subheadline.weight(.medium))
+                    .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
                     .foregroundStyle(.secondary)
             }
             Text(moment.headline)
@@ -103,15 +103,13 @@ public struct MomentDetailView: View {
             if showsNotation {
                 Text(moment.title).font(.footnote.monospaced()).foregroundStyle(.secondary)
             }
-            Group {
+            CoachSays {
                 if let explanation {
                     Text(explanation.text)
                 } else {
-                    Text("Writing this up…").foregroundStyle(.secondary)
+                    Text("Let me look at this one…").foregroundStyle(.secondary)
                 }
             }
-            .font(.body)
-            .fixedSize(horizontal: false, vertical: true)
             if moment.kind == .miss {
                 StandingChange(before: moment.judgement.standingBefore, after: moment.judgement.standingAfter)
             }
@@ -160,13 +158,8 @@ public struct MomentDetailView: View {
                     moment.kind == .miss ? "Try to find a better move" : "Try this position yourself",
                     systemImage: "hand.tap"
                 )
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 6)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.roundedRectangle(radius: theme.cornerRadius))
-            .controlSize(.large)
+            .buttonStyle(.chunky)
         }
     }
 }

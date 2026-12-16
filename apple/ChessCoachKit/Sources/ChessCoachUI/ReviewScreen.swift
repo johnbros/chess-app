@@ -25,12 +25,12 @@ public struct ReviewScreen: View {
         NavigationSplitView(columnVisibility: $visibility) {
             ReviewSidebar(model: model)
                 .navigationTitle("Review")
+                #if os(macOS)
                 .toolbar {
                     ToolbarItem {
                         SettingsMenu(themeID: $themeID, showsNotation: $showsNotation)
                     }
                 }
-                #if os(macOS)
                 .navigationSplitViewColumnWidth(min: 320, ideal: 360)
                 #endif
         } detail: {
@@ -57,6 +57,7 @@ public struct ReviewScreen: View {
         }
         .environment(\.chessTheme, theme)
         .tint(theme.accent)
+        .preferredColorScheme(theme.scheme)
         .onChange(of: showsNotation, initial: true) {
             model.setUsesNotation(showsNotation)
         }
@@ -75,7 +76,7 @@ public struct SettingsMenu: View {
 
     public var body: some View {
         Menu {
-            Picker("Board style", selection: $themeID) {
+            Picker("Look", selection: $themeID) {
                 ForEach(ChessTheme.all) { theme in
                     Text(theme.name).tag(theme.id)
                 }
@@ -85,7 +86,7 @@ public struct SettingsMenu: View {
                 Text(ChessTheme.named(themeID).pieceCredit)
             }
         } label: {
-            Label("Settings", systemImage: "paintpalette")
+            Label("Settings", systemImage: "paintpalette.fill")
         }
     }
 }
@@ -96,6 +97,8 @@ public struct ReviewSidebar: View {
     @Bindable var model: ReviewModel
     @State private var importing = false
     @State private var loadError: String?
+    @AppStorage(ChessSettings.themeKey) private var themeID = ChessTheme.standard.id
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
     public init(model: ReviewModel) {
@@ -104,42 +107,42 @@ public struct ReviewSidebar: View {
 
     public var body: some View {
         List(selection: $model.selectedMomentID) {
+            #if os(iOS)
+            header.row()
+            #endif
             if model.review == nil {
-                Section {
+                VStack(alignment: .leading, spacing: 10) {
                     GameInput(model: model, importing: $importing)
                     if let loadError {
                         Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                     }
                 }
-                .listRowBackground(theme.card)
+                .card()
+                .row()
             }
             status
             if let review = model.review {
-                Section {
-                    GameSummaryView(review: review) { model.clear() }
+                GameSummaryView(review: review) { model.clear() }
+                    .card()
+                    .row()
+                Text(model.moments.isEmpty ? "No big mistakes in this game. Nice!" : "Moments to look at")
+                    .font(theme.titleFont(.title3))
+                    .padding(.top, 8)
+                    .row()
+                ForEach(model.moments) { moment in
+                    MomentRow(moment: moment, isSelected: model.selectedMomentID == moment.id)
+                        .row()
+                        .tag(moment.id)
                 }
-                .listRowBackground(theme.card)
-                Section {
-                    if model.moments.isEmpty {
-                        Text("No big mistakes in this game. Nice!").foregroundStyle(.secondary)
-                    }
-                    ForEach(model.moments) { moment in
-                        MomentRow(moment: moment)
-                            .tag(moment.id)
-                    }
-                } header: {
-                    Text("Moments to look at").font(theme.titleFont(.headline, weight: .semibold)).textCase(nil)
-                }
-                .listRowBackground(theme.card)
             }
         }
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #else
-        .listStyle(.inset)
-        #endif
+        .listStyle(.plain)
         .scrollContentBackground(.hidden)
+        .environment(\.defaultMinListRowHeight, 0)
         .themedScreen(theme)
+        #if os(iOS)
+        .toolbar(.hidden, for: .navigationBar)
+        #endif
         .fileImporter(isPresented: $importing, allowedContentTypes: GameInput.contentTypes) { result in
             switch result {
             case .success(let url):
@@ -156,31 +159,59 @@ public struct ReviewSidebar: View {
         }
     }
 
+    /// The screen's own title row on iPhone, with the settings button.
+    private var header: some View {
+        HStack(spacing: 12) {
+            CoachAvatar(size: 44)
+            Text("Review")
+                .font(theme.titleFont(.largeTitle))
+            Spacer()
+            SettingsMenu(themeID: $themeID, showsNotation: $showsNotation)
+                .labelStyle(.iconOnly)
+                .font(.title3.weight(.bold))
+                .frame(width: 44, height: 44)
+                .panel(theme, radius: 22)
+        }
+        .padding(.top, 8)
+    }
+
     @ViewBuilder
     private var status: some View {
         switch model.phase {
         case .idle, .done:
             EmptyView()
         case .startingEngine:
-            Section {
+            VStack(alignment: .leading, spacing: 12) {
                 Label("Getting the coach ready…", systemImage: "hourglass")
-                Button("Cancel", role: .cancel) { model.cancel() }
+                    .font(theme.titleFont(.headline))
+                Button("Cancel", role: .cancel) { model.cancel() }.buttonStyle(.chunkyQuiet)
             }
-            .listRowBackground(theme.card)
+            .card()
+            .row()
         case .reviewing(let progress):
-            Section {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Looking through your game…").font(.headline)
-                    ProgressView(value: progress.fraction)
-                }
-                .padding(.vertical, 4)
-                Button("Cancel", role: .cancel) { model.cancel() }
+            VStack(alignment: .leading, spacing: 12) {
+                CoachSays { Text("Looking through your game…").font(theme.titleFont(.headline)) }
+                ProgressView(value: progress.fraction)
+                Button("Cancel", role: .cancel) { model.cancel() }.buttonStyle(.chunkyQuiet)
             }
-            .listRowBackground(theme.card)
+            .card()
+            .row()
         case .failed(let message):
-            Section { Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red) }
-                .listRowBackground(theme.card)
+            Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                .card()
+                .row()
         }
+    }
+}
+
+extension View {
+    /// A list row with no background or separator, so the view's own card
+    /// shows.
+    func row() -> some View {
+        self
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
+            .listRowInsets(EdgeInsets(top: 7, leading: 16, bottom: 7, trailing: 16))
     }
 }
 
@@ -211,25 +242,21 @@ struct GameInput: View {
                     .font(.system(.footnote, design: .monospaced))
                     .frame(minHeight: 120, maxHeight: 200)
                     .scrollContentBackground(.hidden)
-                    .background(theme.canvas, in: RoundedRectangle(cornerRadius: 8))
+                    .background(theme.inset, in: RoundedRectangle(cornerRadius: 8))
                     .accessibilityLabel("Game text in PGN")
             }
             .font(.subheadline)
             .foregroundStyle(.secondary)
         }
-        .padding(.vertical, 8)
     }
 
     private var empty: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Image(systemName: "checkerboard.rectangle")
-                .font(.system(size: 34, weight: .semibold))
-                .foregroundStyle(theme.accent)
+        VStack(alignment: .leading, spacing: 16) {
             Text("Review a game").font(theme.titleFont(.title2))
-            Text("Copy a game from chess.com or Lichess, then paste it here. The coach finds the moments that mattered and explains them in plain words.")
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 10) {
+            CoachSays(avatar: 48) {
+                Text("Hi! Copy a game from chess.com or Lichess and paste it here. I'll find the moments that mattered and explain them in plain words.")
+            }
+            HStack(spacing: 12) {
                 Button {
                     if let text = Clipboard.text, !text.isEmpty {
                         model.pgnText = text
@@ -240,34 +267,28 @@ struct GameInput: View {
                 } label: {
                     Label("Paste game", systemImage: "doc.on.clipboard")
                 }
-                .buttonStyle(.borderedProminent)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.chunky)
                 Button {
                     importing = true
                 } label: {
-                    Label("Open a file", systemImage: "folder")
+                    Label("Open file", systemImage: "folder")
                 }
-                .buttonStyle(.bordered)
-                .buttonBorderShape(.capsule)
+                .buttonStyle(.chunkyQuiet)
             }
         }
     }
 
     private func ready(_ game: GameRecord) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Game ready").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+            Text("Game ready").font(.system(.caption, design: theme.titleDesign, weight: .heavy)).foregroundStyle(.secondary).textCase(.uppercase)
             PlayersLine(headers: game.headers)
             Text("\((game.moves.count + 1) / 2) moves").foregroundStyle(.secondary)
             Button {
                 model.startReview()
             } label: {
                 Label("Review this game", systemImage: "sparkle.magnifyingglass")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.roundedRectangle(radius: theme.cornerRadius))
-            .controlSize(.large)
+            .buttonStyle(.chunky)
             .disabled(model.isBusy)
             .keyboardShortcut(.return, modifiers: .command)
         }
@@ -300,11 +321,11 @@ struct PlayersLine: View {
     private func player(_ name: String?, _ elo: UInt16?, white: Bool) -> some View {
         HStack(spacing: 8) {
             Circle()
-                .fill(white ? Color.white : Color(white: 0.15))
-                .overlay(Circle().stroke(Color.gray.opacity(0.6), lineWidth: 1))
-                .frame(width: 12, height: 12)
+                .fill(white ? theme.whiteSide : theme.blackSide)
+                .overlay(Circle().stroke(theme.border > 0 ? theme.edge : Color.gray.opacity(0.6), lineWidth: max(theme.border * 0.8, 1)))
+                .frame(width: 14, height: 14)
             Text(name?.isEmpty == false ? name! : (white ? "White" : "Black"))
-                .font(theme.titleFont(.headline, weight: .semibold))
+                .font(theme.titleFont(.headline, weight: .bold))
             if let elo {
                 Text("\(elo)").font(.subheadline).foregroundStyle(.secondary)
             }
@@ -330,10 +351,10 @@ public struct GameSummaryView: View {
                 Spacer()
                 if let result = PlainWords.result(review.headers) {
                     Text(result)
-                        .font(.subheadline.weight(.semibold))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
-                        .background(theme.canvas, in: Capsule())
+                        .font(.system(.subheadline, design: theme.titleDesign, weight: .heavy))
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(theme.inset, in: Capsule())
                 }
             }
             if let opening = review.opening {
@@ -342,7 +363,7 @@ public struct GameSummaryView: View {
                     .foregroundStyle(.secondary)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Who was ahead").font(.caption.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
+                Text("Who was ahead").font(.system(.caption, design: theme.titleDesign, weight: .heavy)).foregroundStyle(.secondary).textCase(.uppercase)
                 AdvantageChart(review: review)
                 Text("White's share is the light part. Dots are the moments below.")
                     .font(.caption)
@@ -353,17 +374,17 @@ public struct GameSummaryView: View {
                 side("Black", review.black)
             }
             if let onNewGame {
-                Button("Review another game", action: onNewGame)
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.borderless)
+                Button(action: onNewGame) {
+                    Label("Review another game", systemImage: "plus")
+                }
+                .buttonStyle(.chunkyQuiet)
             }
         }
-        .padding(.vertical, 6)
     }
 
     private func side(_ name: String, _ s: SideSummary) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(name).font(.subheadline.weight(.semibold))
+            Text(name).font(theme.titleFont(.subheadline, weight: .heavy))
             Text(PlainWords.mistakes(s)).font(.caption).foregroundStyle(.secondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -372,29 +393,41 @@ public struct GameSummaryView: View {
 
 struct MomentRow: View {
     let moment: KeyMoment
+    var isSelected = false
     @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             MiniBoard(
                 fen: moment.refutation.steps.first?.fenAfter ?? moment.fenBefore,
                 flipped: moment.judgement.mover == .black,
                 lastMove: MoveSquares(uci: moment.judgement.played.uci)
             )
-            .frame(width: 64, height: 64)
-            VStack(alignment: .leading, spacing: 4) {
+            .frame(width: 72, height: 72)
+            VStack(alignment: .leading, spacing: 6) {
                 MoveTag(moment.tag, verdict: moment.kind == .great ? nil : moment.judgement.verdict)
-                    .scaleEffect(0.9, anchor: .leading)
                 Text(moment.headline)
-                    .font(theme.titleFont(.subheadline, weight: .semibold))
+                    .font(theme.titleFont(.headline, weight: .heavy))
                     .foregroundStyle(.primary)
                     .fixedSize(horizontal: false, vertical: true)
                 Text(showsNotation ? "\(moment.judgement.whoAndWhen) · \(moment.judgement.label)" : moment.judgement.whoAndWhen)
-                    .font(.caption)
+                    .font(.system(.caption, design: theme.titleDesign, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.subheadline.weight(.heavy))
+                .foregroundStyle(theme.accent)
         }
-        .padding(.vertical, 4)
+        .card(padding: 12)
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: theme.cornerRadius, style: .continuous)
+                    .strokeBorder(theme.accent, lineWidth: 3)
+                    .padding(.trailing, theme.hardShadow)
+                    .padding(.bottom, theme.hardShadow)
+            }
+        }
     }
 }
