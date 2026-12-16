@@ -23,6 +23,11 @@ let practiceMaiaFolder: String? = {
                 "set SCREENSHOT_DIR and fetch the networks"), .serialized)
 struct PracticeScreenshots {
     @Test func practiceScreens() async throws {
+        // One screenshot suite at a time: each runs its own engine, and two
+        // at once on a CI runner are slow enough to run out the clock.
+        await ScreenshotTurn.begin()
+        defer { ScreenshotTurn.end() }
+
         let dir = try #require(screenshotDir)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -44,8 +49,14 @@ struct PracticeScreenshots {
         let pick = try #require(model.pick)
         let theme = ChessTheme.lagoon
 
-        // 1. The start card.
-        try await shoot(PracticeScreen(model: model), theme: theme, as: "lagoon-practice-1-start", in: dir)
+        // 1. The start card, from a model of its own: the screen pauses its
+        // model when the shot's window goes away, which can land after the
+        // stretch below has started and would hold the bot's moves.
+        let startCard = PracticeModel(
+            service: service, skill: skill, history: PracticeHistoryStore(url: nil),
+            explainer: TemplateExplainer(), options: options, difficulty: .rightForYou, pacing: .zero
+        ) { 11 }
+        try await shoot(PracticeScreen(model: startCard), theme: theme, as: "lagoon-practice-1-start", in: dir)
 
         // 2. A stretch in progress: the best move first, then the second
         // move with a piece picked up to show where it can go.
@@ -76,12 +87,18 @@ struct PracticeScreenshots {
         try await shoot(stretchScreen(stretch, theme), theme: theme, as: "lagoon-practice-3-results", in: dir)
     }
 
+    /// Waits up to five minutes for the player's turn, and says what the
+    /// stretch was doing if it never comes.
     private func waitForTurn(_ stretch: StretchModel) async throws {
-        for _ in 0..<1200 {
+        for _ in 0..<6000 {
             if stretch.stage == .yourMove || stretch.stage == .done { return }
-            if case .failed = stretch.stage { return }
+            if case .failed(let message) = stretch.stage {
+                Issue.record("the stretch failed: \(message)")
+                return
+            }
             try await Task.sleep(for: .milliseconds(50))
         }
+        Issue.record("still waiting for the player's turn after five minutes: \(stretch.stage)")
     }
 
     /// The stretch as PracticeScreen shows it, without the screen's
