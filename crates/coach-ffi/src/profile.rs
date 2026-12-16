@@ -274,6 +274,10 @@ impl SkillTracker {
     /// `opponent_rating` is the opponent's rating on the app's scale, or the
     /// bot's level with `against_bot`; nil when unknown (ratings from another
     /// site may be on another scale, so only pass those the player confirms).
+    /// `hinted_plies` are the moves played after a hint (`PlayGame.hinted_plies`,
+    /// `SavedGameSummary.hinted_plies`): they count only when they went
+    /// wrong, and with any hint the result counts half (docs/SKILL.md).
+    #[allow(clippy::too_many_arguments)]
     pub fn record_game(
         &self,
         pgn: String,
@@ -282,15 +286,18 @@ impl SkillTracker {
         players: Arc<HumanPlayers>,
         opponent_rating: Option<u16>,
         against_bot: bool,
+        hinted_plies: Vec<u32>,
     ) -> Result<(), CoachError> {
         let game = Game::from_pgn(&pgn)?;
         let moves: Vec<cr::MoveJudgement> = judgements.into_iter().map(Into::into).collect();
-        let ev = cp::game_evidence(
+        let hinted: Vec<usize> = hinted_plies.into_iter().map(|p| p as usize).collect();
+        let ev = cp::game_evidence_with_hints(
             &game,
             &moves,
             side.into(),
             &players.inner,
             opponent_rating.map(|r| (r, against_bot)),
+            &hinted,
         );
         lock(&self.inner).add_game(ev);
         Ok(())

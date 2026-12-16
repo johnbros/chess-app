@@ -1,0 +1,1301 @@
+//! Hints while playing the bot: what the opponent is trying to do, never
+//! the move to play.
+//!
+//! When the player asks, the hint pretends it is the bot's turn (a null
+//! move), asks Maia what a player at the bot's level would likely play
+//! there, and has the engine check which of those moves really win
+//! something: checkmate, material, or a big swing. The most likely real
+//! threat, with bigger threats counting more, goes into one plain sentence;
+//! a deeper hint points at the pieces to look at.
+//!
+//! The player's own best move is worked out too, only so that nothing
+//! shown can give it away: [`check_hint`] rejects wording that names it,
+//! and the deeper hint never marks the square it goes to. The request
+//! follows the explanation pattern (docs/EXPLANATIONS.md): a template that
+//! is always there ([`template_hint`]), a prompt for a model
+//! ([`hint_prompt`]) that never sees the best move, and the checker. See
+//! docs/PLAY.md.
+
+use serde::{Deserialize, Serialize};
+use shakmaty::san::SanPlus;
+use shakmaty::uci::UciMove;
+use shakmaty::{Board, Chess, Color, Move, Position, Role, Square};
+
+use crate::engine::{Engine, EngineError, Score, SearchLimits};
+use crate::explain;
+use crate::facts::{self, PieceKind, PieceOn, parse_uci};
+use crate::game::{self, Side};
+use crate::human::{HumanModel, chance_words};
+use crate::ideas::{self, MoveIdea, VerbForm};
+use crate::words::{self, Form};
+
+pub const HINT_SCHEMA_VERSION: u32 = 1;
+
+/// What the opponent is up to.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThreatKind {
+    /// The player is in check: that comes first.
+    InCheck,
+    /// They could force checkmate.
+    Mate,
+    /// One of their pieces would attack two of the player's at once, and
+    /// win one of them.
+    Fork,
+    /// They would win material.
+    Material,
+    /// Their move would make their position much better without winning
+    /// anything straight away.
+    Strong,
+    /// Nothing real is threatened.
+    Nothing,
+}
+
+/// Everything a hint may say, worked out by the engine and Maia.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HintRequest {
+    pub schema_version: u32,
+    /// The position, with the player to move.
+    pub fen: String,
+    pub player: Side,
+    /// The player's rating, to pitch the words.
+    pub player_level: Option<u16>,
+    /// The bot's level: the threats are the moves a player at it would see.
+    pub bot_level: u16,
+    pub kind: ThreatKind,
+    /// The opponent's move that carries out the threat, as if it were their
+    /// turn now (UCI), and the engine's line after it.
+    pub threat_move: Option<String>,
+    pub threat_line: Vec<String>,
+    /// The threat move in plain words: "They take your knight with their
+    /// bishop."
+    pub threat_words: Option<String>,
+    /// How likely a player at the bot's level is to play the threat move.
+    pub chance: Option<f32>,
+    /// What the threat move is for.
+    pub idea: Option<MoveIdea>,
+    /// Moves to checkmate, counting the threat move.
+    pub mate_in: Option<u32>,
+    /// Material they would win, in pawns.
+    pub pawns: i32,
+    /// The player's pieces they would win.
+    pub won: Vec<PieceKind>,
+    /// Their pieces making the threat (the one that moves, or the ones
+    /// giving check), where they stand now.
+    pub attackers: Vec<PieceOn>,
+    /// The player's pieces in danger, where they stand now (the king for a
+    /// checkmate or a check).
+    pub targets: Vec<PieceOn>,
+    /// The player's best move (UCI). Never shown, never put in a prompt:
+    /// only the checker and the deeper hint's squares read it.
+    pub avoid: Option<String>,
+}
+
+/// A hint ready to show.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Hint {
+    /// The first tap: one sentence on the threat.
+    pub text: String,
+    /// The second tap: which pieces to look at. None when there is nothing
+    /// more to point at.
+    pub deeper: Option<String>,
+    /// Squares to mark on the board with the deeper hint.
+    pub squares: Vec<String>,
+    /// "template", or the model that wrote `text`.
+    pub writer: String,
+}
+
+/// How hard to look. Shallow, so a phone answers well inside a second.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HintOptions {
+    pub limits: SearchLimits,
+    /// Maia's likeliest moves looked at.
+    pub candidates: usize,
+    /// Maia moves less likely than this are left out.
+    pub min_chance: f32,
+    /// Most searches in all (Maia's moves, then captures of pieces in
+    /// danger and checkmates in one).
+    pub max_searches: usize,
+    /// A rise in their winning chances (0 to 1) that counts as a strong
+    /// move even when it wins nothing.
+    pub swing: f64,
+}
+
+impl Default for HintOptions {
+    fn default() -> Self {
+        HintOptions {
+            limits: SearchLimits::depth(10),
+            candidates: 5,
+            min_chance: 0.02,
+            max_searches: 8,
+            swing: 0.25,
+        }
+    }
+}
+
+/// One threat looked at.
+struct Found {
+    mv: Move,
+    chance: f32,
+    line: Vec<String>,
+    mate_in: Option<u32>,
+    swing: facts::Swing,
+    rise: f64,
+}
+
+impl Found {
+    fn is_real(&self, opts: &HintOptions) -> bool {
+        self.mate_in.is_some() || self.swing.net >= 1 || self.rise >= opts.swing
+    }
+
+    /// Bigger threats count more than likelier small ones.
+    fn weight(&self) -> f32 {
+        let size = if self.mate_in.is_some() {
+            6.0
+        } else if self.swing.net >= 3 {
+            3.0
+        } else {
+            1.0
+        };
+        self.chance.max(0.01) * size
+    }
+}
+
+/// What the opponent is trying to do in the last position of `history`
+/// (the player to move). Searches once for the player's best move, then
+/// once for each of the opponent's likely moves after a null move.
+pub fn hint_request(
+    history: &[Chess],
+    bot_level: u16,
+    player_level: Option<u16>,
+    engine: &mut dyn Engine,
+    model: &HumanModel,
+    opts: &HintOptions,
+) -> Result<HintRequest, EngineError> {
+    let pos = history
+        .last()
+        .ok_or_else(|| EngineError::BadPosition("no position".into()))?;
+    let me = pos.turn();
+    let fen = game::fen(pos);
+    let now = engine.analyse(&fen, &opts.limits, 1)?;
+    let avoid = now
+        .best()
+        .and_then(|l| l.pv.first().cloned())
+        .filter(|u| parse_uci(pos, u).is_some());
+    let mut r = HintRequest {
+        schema_version: HINT_SCHEMA_VERSION,
+        fen,
+        player: me.into(),
+        player_level,
+        bot_level,
+        kind: ThreatKind::Nothing,
+        threat_move: None,
+        threat_line: Vec::new(),
+        threat_words: None,
+        chance: None,
+        idea: None,
+        mate_in: None,
+        pawns: 0,
+        won: Vec::new(),
+        attackers: Vec::new(),
+        targets: Vec::new(),
+        avoid,
+    };
+    if pos.legal_moves().is_empty() {
+        return Ok(r);
+    }
+    if pos.is_check() {
+        r.kind = ThreatKind::InCheck;
+        r.attackers = pos
+            .checkers()
+            .into_iter()
+            .filter_map(|sq| piece_on(pos.board(), sq))
+            .collect();
+        r.targets = king(pos.board(), me).into_iter().collect();
+        return Ok(r);
+    }
+    // A null move: the same position with the opponent to move.
+    let Ok(swapped) = pos.clone().swap_turn() else {
+        return Ok(r);
+    };
+    if swapped.legal_moves().is_empty() {
+        return Ok(r);
+    }
+    // Their chances as things stand, the player moving first.
+    let base = now.best().map_or(0.5, |l| l.score.flip().win_chance());
+
+    let mut best: Option<Found> = None;
+    for (mv, chance) in candidates(history, &swapped, bot_level, engine, model, opts)? {
+        let found = weigh(&swapped, mv, chance, base, engine, opts)?;
+        if found.is_real(opts) && best.as_ref().is_none_or(|b| found.weight() > b.weight()) {
+            best = Some(found);
+        }
+    }
+    let Some(f) = best else { return Ok(r) };
+    describe(&mut r, pos, &swapped, f);
+    Ok(r)
+}
+
+/// The opponent's moves worth checking: Maia's likeliest at the bot's
+/// level, then any capture of a piece in danger and any checkmate in one,
+/// so a threat a model misses is still found.
+fn candidates(
+    history: &[Chess],
+    swapped: &Chess,
+    bot_level: u16,
+    engine: &mut dyn Engine,
+    model: &HumanModel,
+    opts: &HintOptions,
+) -> Result<Vec<(Move, f32)>, EngineError> {
+    let me = !swapped.turn();
+    let mut out: Vec<(Move, f32)> = Vec::new();
+    let probs: Vec<(Move, f32)> = if model.is_empty() {
+        // No Maia: the engine's top moves stand in, as equally likely.
+        let a = engine.analyse(&game::fen(swapped), &opts.limits, 3)?;
+        let moves: Vec<Move> = a
+            .lines
+            .iter()
+            .filter_map(|l| parse_uci(swapped, l.pv.first()?))
+            .collect();
+        let n = moves.len().max(1) as f32;
+        moves.into_iter().map(|m| (m, 1.0 / n)).collect()
+    } else {
+        let mut h = history.to_vec();
+        h.push(swapped.clone());
+        model.move_probs(&h, bot_level)
+    };
+    for &(m, p) in probs
+        .iter()
+        .filter(|(_, p)| *p >= opts.min_chance)
+        .take(opts.candidates)
+    {
+        out.push((m, p));
+    }
+    let chance_of = |m: Move| probs.iter().find(|(x, _)| *x == m).map_or(0.0, |(_, p)| *p);
+    let board = swapped.board();
+    for m in swapped.legal_moves() {
+        if out.len() >= opts.max_searches {
+            break;
+        }
+        if out.iter().any(|(x, _)| *x == m) {
+            continue;
+        }
+        let takes_loose =
+            m.is_capture() && m.role() != Role::King && ideas::in_danger(board, m.to(), me);
+        let mut after = swapped.clone();
+        after.play_unchecked(m);
+        if takes_loose || after.is_checkmate() {
+            out.push((m, chance_of(m)));
+        }
+    }
+    Ok(out)
+}
+
+/// What `mv` would do for them, checked by the engine.
+fn weigh(
+    swapped: &Chess,
+    mv: Move,
+    chance: f32,
+    base: f64,
+    engine: &mut dyn Engine,
+    opts: &HintOptions,
+) -> Result<Found, EngineError> {
+    let them = swapped.turn();
+    let mut after = swapped.clone();
+    after.play_unchecked(mv);
+    let mut line = vec![UciMove::from_standard(mv).to_string()];
+    if after.is_checkmate() {
+        return Ok(Found {
+            mv,
+            chance,
+            line,
+            mate_in: Some(1),
+            swing: facts::Swing::default(),
+            rise: 1.0,
+        });
+    }
+    let a = engine.analyse(&game::fen(&after), &opts.limits, 1)?;
+    let Some(reply) = a.best() else {
+        // Stalemate: nothing for them.
+        return Ok(Found {
+            mv,
+            chance,
+            line,
+            mate_in: None,
+            swing: facts::Swing::default(),
+            rise: 0.0,
+        });
+    };
+    line.extend(reply.pv.iter().cloned());
+    // The score is the player's: a mate against them is negative.
+    let mate_in = match reply.score {
+        Score::Mate(n) if n < 0 => Some((-n) as u32 + 1),
+        _ => None,
+    };
+    let swing = facts::material_swing(swapped, &line, them);
+    let rise = reply.score.flip().win_chance() - base;
+    Ok(Found {
+        mv,
+        chance,
+        line,
+        mate_in,
+        swing,
+        rise,
+    })
+}
+
+/// Fills in the request from the threat found.
+fn describe(r: &mut HintRequest, pos: &Chess, swapped: &Chess, f: Found) {
+    let me = pos.turn();
+    let board = pos.board();
+    let mut after = swapped.clone();
+    after.play_unchecked(f.mv);
+    let idea = ideas::move_idea(swapped, f.mv, &f.line[1..], None);
+    let fork = facts::fork(&after, f.mv.to(), me).filter(|_| f.swing.net >= 1);
+
+    r.threat_move = Some(UciMove::from_standard(f.mv).to_string());
+    r.threat_words = Some(words::describe_move(swapped, f.mv, me, None, Form::Narrate));
+    r.threat_line = f.line.clone();
+    r.chance = Some(f.chance);
+    r.idea = Some(idea.clone());
+    r.mate_in = f.mate_in;
+    r.pawns = f.swing.net.max(0);
+    r.won = f.swing.won.clone();
+    r.attackers =
+        f.mv.from()
+            .and_then(|sq| piece_on(board, sq))
+            .into_iter()
+            .collect();
+    let in_reach = || -> Vec<PieceOn> {
+        let reach = after.board().attacks_from(f.mv.to()) & after.board().by_color(me);
+        reach
+            .into_iter()
+            .filter(|&sq| after.board().role_at(sq).is_some_and(|r| r != Role::King))
+            .filter(|&sq| ideas::in_danger(after.board(), sq, me))
+            .filter_map(|sq| piece_on(board, sq))
+            .collect()
+    };
+    if f.mate_in.is_some() {
+        r.kind = ThreatKind::Mate;
+        r.targets = king(board, me).into_iter().collect();
+    } else if let Some((_, targets)) = fork {
+        r.kind = ThreatKind::Fork;
+        r.targets = targets
+            .iter()
+            .filter(|t| t.piece != PieceKind::King)
+            .filter_map(|t| {
+                t.square
+                    .parse::<Square>()
+                    .ok()
+                    .and_then(|sq| piece_on(board, sq))
+            })
+            .collect();
+        if r.targets.len() < 2 {
+            r.kind = ThreatKind::Material;
+        }
+    } else if f.swing.net >= 1 {
+        r.kind = ThreatKind::Material;
+        // Where the player's pieces are taken along the line, when they
+        // stand there now.
+        let mut p = swapped.clone();
+        for u in f.line.iter().take(f.swing.plies.max(1)) {
+            let Some(m) = parse_uci(&p, u) else { break };
+            if p.turn() == !me
+                && let Some(victim) = m.capture()
+                && board
+                    .piece_at(m.to())
+                    .is_some_and(|pc| pc.color == me && pc.role == victim)
+                && let Some(t) = piece_on(board, m.to())
+                && !r.targets.contains(&t)
+            {
+                r.targets.push(t);
+            }
+            p.play_unchecked(m);
+        }
+        if r.targets.is_empty() {
+            r.targets = in_reach();
+        }
+    } else {
+        r.kind = ThreatKind::Strong;
+        r.targets = in_reach();
+    }
+}
+
+fn piece_on(board: &Board, sq: Square) -> Option<PieceOn> {
+    Some(PieceOn {
+        piece: board.role_at(sq)?.into(),
+        square: sq.to_string(),
+    })
+}
+
+fn king(board: &Board, color: Color) -> Option<PieceOn> {
+    piece_on(board, board.king_of(color)?)
+}
+
+// ---------- words ----------
+
+/// The hint in fixed plain words: always there, and the fallback when a
+/// model's wording fails [`check_hint`].
+pub fn template_hint(r: &HintRequest) -> Hint {
+    let attacker = r
+        .attackers
+        .first()
+        .map(|a| a.piece.name())
+        .unwrap_or("pieces");
+    let first_target = r.targets.first().map(|t| t.piece.name());
+    let mine = |ts: &[PieceOn]| {
+        list(
+            ts.iter()
+                .map(|t| format!("your {}", t.piece.name()))
+                .collect(),
+        )
+    };
+    let (text, deeper) = match r.kind {
+        ThreatKind::Nothing => (
+            "Nothing's threatened right now. Think about what you want to improve.".to_owned(),
+            None,
+        ),
+        ThreatKind::InCheck => {
+            let look = match r.attackers.as_slice() {
+                [one] => format!(
+                    "Look at your king and their {} that's giving check.",
+                    one.piece.name()
+                ),
+                _ => "Look at your king and the two pieces giving check.".to_owned(),
+            };
+            (
+                "You're in check: your king is under attack, so that comes first.".to_owned(),
+                Some(look),
+            )
+        }
+        ThreatKind::Mate => {
+            let text = if r.mate_in == Some(1) {
+                format!("Careful: they're threatening checkmate next move with their {attacker}.")
+            } else {
+                "They're building an attack on your king that could end in checkmate.".to_owned()
+            };
+            (
+                text,
+                Some(format!(
+                    "Look at the squares around your king, and their {attacker}."
+                )),
+            )
+        }
+        ThreatKind::Fork => (
+            format!(
+                "Their {attacker} is looking for a square where it attacks {} at the same time.",
+                mine(&r.targets)
+            ),
+            Some(format!(
+                "Look at {}, and the squares their {attacker} could jump to.",
+                mine(&r.targets)
+            )),
+        ),
+        ThreatKind::Material => {
+            let threat = r.threat_move.as_deref().and_then(|u| {
+                let swapped = game::parse_fen(&r.fen)?.swap_turn().ok()?;
+                parse_uci(&swapped, u)
+            });
+            let direct = threat.and_then(|m| {
+                let victim = m.capture()?;
+                r.targets
+                    .iter()
+                    .find(|t| t.square == m.to().to_string())
+                    .map(|t| (m, victim, t))
+            });
+            let text = match (direct, first_target) {
+                (Some((m, victim, t)), _) => {
+                    let pos = game::parse_fen(&r.fen);
+                    let sq = t.square.parse::<Square>().ok();
+                    let defended = pos.zip(sq).is_some_and(|(p, sq)| {
+                        p.board()
+                            .attacks_to(sq, p.turn(), p.board().occupied())
+                            .any()
+                    });
+                    let name = t.piece.name();
+                    if facts::value(m.role()) < facts::value(victim) {
+                        format!(
+                            "Your {name} is in danger: their {attacker} can take it, and your {name} is worth more."
+                        )
+                    } else if !defended {
+                        format!(
+                            "Your {name} is in danger: their {attacker} can take it, and nothing protects it."
+                        )
+                    } else {
+                        format!(
+                            "Your {name} is in danger: their {attacker} is lined up to take it."
+                        )
+                    }
+                }
+                (None, _)
+                    if r.won.first().is_some_and(|w| *w == PieceKind::Pawn) && r.won.len() == 1 =>
+                {
+                    format!("They're lining up to win a pawn with their {attacker}.")
+                }
+                (None, _) if !r.won.is_empty() => {
+                    let biggest = r
+                        .won
+                        .iter()
+                        .max_by_key(|k| facts::kind_value(**k))
+                        .expect("not empty");
+                    format!(
+                        "They're lining up to win your {} with their {attacker}.",
+                        biggest.name()
+                    )
+                }
+                (None, Some(t)) => {
+                    format!("Their {attacker} is getting ready to go after your {t}.")
+                }
+                (None, None) => format!("Their {attacker} has a move coming that wins material."),
+            };
+            let look = if r.targets.is_empty() {
+                format!("Look at their {attacker} and what it could reach.")
+            } else {
+                let mut items: Vec<String> = r
+                    .targets
+                    .iter()
+                    .map(|t| format!("your {}", t.piece.name()))
+                    .collect();
+                items.push(format!("their {attacker}"));
+                format!("Look at {}.", list(items))
+            };
+            (text, Some(look))
+        }
+        ThreatKind::Strong => {
+            let text = match r.idea.as_ref().filter(|i| !i.is_vague()) {
+                Some(i) => format!(
+                    "Watch out: they want to {}.",
+                    i.phrase(false, VerbForm::Base)
+                ),
+                None => {
+                    format!("Their {attacker} has a strong move coming. See where it could go.")
+                }
+            };
+            let look = if r.targets.is_empty() {
+                format!("Look at their {attacker} and where it could go.")
+            } else {
+                let mut items = vec![format!("their {attacker}")];
+                items.extend(r.targets.iter().map(|t| format!("your {}", t.piece.name())));
+                format!("Look at {}.", list(items))
+            };
+            (text, Some(look))
+        }
+    };
+    let squares = if deeper.is_some() {
+        hint_squares(r)
+    } else {
+        Vec::new()
+    };
+    Hint {
+        text,
+        deeper,
+        squares,
+        writer: "template".into(),
+    }
+}
+
+/// The squares the deeper hint marks: the player's pieces in danger and the
+/// pieces making the threat, never the square the player's best move goes
+/// to.
+pub fn hint_squares(r: &HintRequest) -> Vec<String> {
+    let landing = avoid_move(r).map(|(pos, m)| landing(&pos, m).to_string());
+    let mut out: Vec<String> = Vec::new();
+    for p in r.targets.iter().chain(&r.attackers) {
+        if Some(&p.square) != landing.as_ref() && !out.contains(&p.square) {
+            out.push(p.square.clone());
+        }
+    }
+    out
+}
+
+/// The player's best move, in the position it is for.
+fn avoid_move(r: &HintRequest) -> Option<(Chess, Move)> {
+    let pos = game::parse_fen(&r.fen)?;
+    let m = parse_uci(&pos, r.avoid.as_deref()?)?;
+    Some((pos, m))
+}
+
+/// Where a move puts its piece (the king's square for castling).
+fn landing(pos: &Chess, m: Move) -> Square {
+    match m.castling_side() {
+        Some(side) => side.king_to(pos.turn()),
+        None => m.to(),
+    }
+}
+
+fn list(items: Vec<String>) -> String {
+    match items.len() {
+        0 => String::new(),
+        1 => items[0].clone(),
+        2 => format!("{} and {}", items[0], items[1]),
+        n => format!("{} and {}", items[..n - 1].join(", "), items[n - 1]),
+    }
+}
+
+// ---------- language models ----------
+
+/// What a language model is given for a hint.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HintPrompt {
+    pub instructions: String,
+    pub prompt: String,
+    /// The template hint: shown when the model is missing or its wording
+    /// fails [`check_hint`]. Its deeper hint and squares are always used.
+    pub draft: Hint,
+    /// False when there's nothing for a model to add (nothing threatened,
+    /// or a check): show the draft.
+    pub use_model: bool,
+}
+
+const HINT_INSTRUCTIONS: &str = "You are a friendly chess coach. The player is in a game against a bot \
+and asked for a hint. In one or two short, plain sentences, tell them what their opponent is trying to do, \
+so they can see the danger for themselves. Never tell them which move to play, which piece to move, or where \
+to move it: finding the move is their job. Use only the pieces and threats given, and don't add any. \
+Talk to the player as \"you\" and call the opponent \"they\".";
+
+/// The instructions and prompt for a model to word the first hint. The
+/// prompt holds the opponent's threat and what it comes to, never the
+/// player's best move.
+pub fn hint_prompt(r: &HintRequest) -> HintPrompt {
+    let draft = template_hint(r);
+    let level = r
+        .player_level
+        .map(|l| format!(" The player is rated about {l}; pitch the words for that level."))
+        .unwrap_or_default();
+    let instructions = format!(
+        "{HINT_INSTRUCTIONS}\n\n{}{level}",
+        explain::MODEL_PLAIN_RULES
+    );
+    let attacker = r
+        .attackers
+        .first()
+        .map(|a| a.piece.name())
+        .unwrap_or("pieces");
+    let mut p = String::from("What the opponent is up to:\n");
+    if let Some(w) = &r.threat_words {
+        p.push_str(&format!(
+            "- If it were their turn now, they would most likely play this: {w}\n"
+        ));
+    }
+    match r.kind {
+        ThreatKind::Mate if r.mate_in == Some(1) => p.push_str("- That would be checkmate.\n"),
+        ThreatKind::Mate => p.push_str("- It starts an attack that ends in checkmate.\n"),
+        ThreatKind::Fork => p.push_str(&format!(
+            "- Their {attacker} would then attack {} at the same time, and they would win one of them.\n",
+            list(r.targets.iter().map(|t| format!("your {}", t.piece.name())).collect())
+        )),
+        ThreatKind::Material => {
+            if !r.won.is_empty() {
+                p.push_str(&format!(
+                    "- They would win {}.\n",
+                    list(r.won.iter().map(|k| format!("your {}", k.name())).collect())
+                ));
+            }
+            p.push_str(&format!("- In all they would come out {} ahead.\n", explain::material(r.pawns)));
+        }
+        ThreatKind::Strong => {
+            if let Some(i) = r.idea.as_ref().filter(|i| !i.is_vague()) {
+                p.push_str(&format!("- The idea: it {}.\n", i.phrase(false, VerbForm::Third)));
+            }
+            p.push_str("- It would make their position much better.\n");
+        }
+        ThreatKind::InCheck => p.push_str("- The player is in check.\n"),
+        ThreatKind::Nothing => p.push_str("- Nothing is threatened right now.\n"),
+    }
+    if let Some(c) = r.chance.filter(|_| r.threat_move.is_some()) {
+        p.push_str(&format!(
+            "- Players at the bot's level would {} play it.\n",
+            chance_words(c)
+        ));
+    }
+    if !r.targets.is_empty() {
+        p.push_str(&format!(
+            "- The player's pieces in danger: {}.\n",
+            list(
+                r.targets
+                    .iter()
+                    .map(|t| format!("your {}", t.piece.name()))
+                    .collect()
+            )
+        ));
+    }
+    let use_model = !matches!(r.kind, ThreatKind::Nothing | ThreatKind::InCheck);
+    HintPrompt {
+        instructions,
+        prompt: p,
+        draft,
+        use_model,
+    }
+}
+
+/// Words that give advice about the player's own move.
+const ADVICE: [&str; 8] = [
+    "best move",
+    "you should",
+    "the move to play",
+    "the right move",
+    "winning move",
+    "you could play",
+    "try moving",
+    "your best",
+];
+
+/// Problems with a hint's wording. Empty means it can be shown; otherwise
+/// show the template hint. Above all, a hint never gives away the player's
+/// best move: not in notation (the move, its squares), not in words ("take
+/// their bishop with your knight", "castle"), and not as advice ("the best
+/// move is..."). Like explanations, it has no notation, numbers, checkmate
+/// unless one is threatened, or pieces the threat doesn't involve.
+pub fn check_hint(r: &HintRequest, text: &str) -> Vec<String> {
+    let mut problems = Vec::new();
+    let lower = text.to_lowercase();
+    let tokens: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || ",.;:()\"'!?".contains(c))
+        .filter(|t| !t.is_empty())
+        .collect();
+    if text.trim().is_empty() {
+        problems.push("empty".into());
+    }
+
+    for t in &tokens {
+        let b = t.as_bytes();
+        let square = b
+            .windows(2)
+            .any(|w| (b'a'..=b'h').contains(&w[0]) && (b'1'..=b'8').contains(&w[1]));
+        if (square && t.len() <= 7) || t.starts_with("O-O") || t.starts_with("0-0") {
+            problems.push(format!("chess notation: {t}"));
+        }
+        if t.chars().any(|c| c.is_ascii_digit()) {
+            problems.push(format!("a number: {t}"));
+        }
+    }
+    for sym in ["?!", "!?", "??", "!!", "%", "#"] {
+        if text.contains(sym) {
+            problems.push(format!("symbol: {sym}"));
+        }
+    }
+
+    if let Some((pos, m)) = avoid_move(r) {
+        let uci = UciMove::from_standard(m).to_string();
+        let san = SanPlus::from_move(pos.clone(), m).to_string();
+        let bare = san.trim_end_matches(['+', '#']);
+        if lower.contains(&uci)
+            || tokens
+                .iter()
+                .any(|t| t.trim_end_matches(['+', '#']) == bare)
+        {
+            problems.push("names the move to play".into());
+        }
+        let you = pos.turn();
+        let mut phrases: Vec<String> = [Form::Infinitive, Form::Gerund]
+            .iter()
+            .map(|&f| words::describe_move(&pos, m, you, None, f))
+            .collect();
+        let narrated = words::describe_move(&pos, m, you, None, Form::Narrate);
+        phrases.push(
+            narrated
+                .trim_start_matches("You ")
+                .split('.')
+                .next()
+                .unwrap_or("")
+                .to_owned(),
+        );
+        for phrase in phrases {
+            let phrase = phrase.split(',').next().unwrap_or("").trim().to_lowercase();
+            if !phrase.is_empty() && contains_words(&lower, &phrase) {
+                problems.push(format!("gives away the move to play: \"{phrase}\""));
+            }
+        }
+        if m.is_castle() && lower.contains("castl") {
+            problems.push("gives away the move to play: castling".into());
+        }
+    }
+    for advice in ADVICE {
+        if lower.contains(advice) {
+            problems.push(format!("advice on what to play: \"{advice}\""));
+        }
+    }
+
+    let mate_known = r.kind == ThreatKind::Mate;
+    if !mate_known
+        && lower.split(|c: char| !c.is_alphabetic()).any(|w| {
+            matches!(
+                w,
+                "checkmate" | "checkmates" | "mate" | "mates" | "checkmating"
+            )
+        })
+    {
+        problems.push("talks about checkmate, but none is threatened".into());
+    }
+
+    let involved = involved_pieces(r);
+    for kind in [
+        PieceKind::Pawn,
+        PieceKind::Knight,
+        PieceKind::Bishop,
+        PieceKind::Rook,
+        PieceKind::Queen,
+    ] {
+        let name = kind.name();
+        let named = lower
+            .split(|c: char| !c.is_alphabetic())
+            .any(|w| w == name || w.strip_suffix('s') == Some(name));
+        if named && !involved.contains(&kind) {
+            problems.push(format!("names a {name}, which the threat doesn't involve"));
+        }
+    }
+    problems
+}
+
+/// `phrase` appears in `text` as whole words.
+fn contains_words(text: &str, phrase: &str) -> bool {
+    text.match_indices(phrase).any(|(i, _)| {
+        let before = text[..i]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphanumeric());
+        let after = text[i + phrase.len()..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphanumeric());
+        before && after
+    })
+}
+
+/// The pieces the hint may name: the king, the pieces making the threat or
+/// in danger, the pieces moved or taken by the threat move, and those its
+/// idea names.
+fn involved_pieces(r: &HintRequest) -> Vec<PieceKind> {
+    let mut out = vec![PieceKind::King];
+    let mut add = |k: PieceKind| {
+        if !out.contains(&k) {
+            out.push(k);
+        }
+    };
+    r.attackers
+        .iter()
+        .chain(&r.targets)
+        .for_each(|p| add(p.piece));
+    r.won.iter().for_each(|k| add(*k));
+    if let Some(i) = &r.idea {
+        i.pieces().into_iter().for_each(&mut add);
+        if matches!(i, MoveIdea::PushFreePawn | MoveIdea::Promote { .. }) {
+            add(PieceKind::Queen);
+        }
+        if matches!(i, MoveIdea::Center) {
+            add(PieceKind::Pawn);
+        }
+    }
+    let threat = r.threat_move.as_deref().and_then(|u| {
+        let swapped = game::parse_fen(&r.fen)?.swap_turn().ok()?;
+        parse_uci(&swapped, u)
+    });
+    if let Some(m) = threat {
+        add(m.role().into());
+        if let Some(c) = m.capture() {
+            add(c.into());
+        }
+    }
+    // "a rook's worth" / "a queen's worth" of material.
+    if r.pawns == 5 {
+        add(PieceKind::Rook);
+    }
+    if r.pawns >= 8 {
+        add(PieceKind::Queen);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{Analysis, EngineLine};
+    use shakmaty::san::San;
+
+    /// A tiny engine for tests: every move, every reply, then the best
+    /// capture (or a checkmate in one), scored by material. Enough to see a
+    /// piece left hanging, a fork landing and a checkmate in one.
+    struct Material;
+
+    fn balance(pos: &Chess, side: Color) -> i32 {
+        facts::material(pos, side) - facts::material(pos, !side)
+    }
+
+    const MATE: i32 = 10_000;
+
+    /// Score for the side to move, and the moves that get there.
+    fn search(pos: &Chess, depth: u32) -> (i32, Vec<Move>) {
+        let moves = pos.legal_moves();
+        if moves.is_empty() {
+            return (if pos.is_check() { -MATE } else { 0 }, Vec::new());
+        }
+        let me = pos.turn();
+        if depth == 0 {
+            // Stand pat, or the best capture that isn't taken back for
+            // more, or a checkmate.
+            let mut best = (balance(pos, me) * 100, Vec::new());
+            for &m in &moves {
+                let mut p = pos.clone();
+                p.play_unchecked(m);
+                let score = if p.is_check() && p.is_checkmate() {
+                    MATE
+                } else if let Some(victim) = m.capture() {
+                    let lost = if p
+                        .board()
+                        .attacks_to(m.to(), !me, p.board().occupied())
+                        .any()
+                    {
+                        facts::value(m.role())
+                    } else {
+                        0
+                    };
+                    (balance(pos, me) + (facts::value(victim) - lost).max(0)) * 100
+                } else {
+                    continue;
+                };
+                if score > best.0 {
+                    best = (score, vec![m]);
+                }
+            }
+            return best;
+        }
+        let mut best = (i32::MIN, Vec::new());
+        for &m in &moves {
+            let mut p = pos.clone();
+            p.play_unchecked(m);
+            let (s, pv) = search(&p, depth - 1);
+            if -s > best.0 {
+                let mut line = vec![m];
+                line.extend(pv);
+                best = (-s, line);
+            }
+        }
+        best
+    }
+
+    impl Engine for Material {
+        fn name(&self) -> String {
+            "material".into()
+        }
+        fn analyse(
+            &mut self,
+            fen: &str,
+            _: &SearchLimits,
+            multipv: u32,
+        ) -> Result<Analysis, EngineError> {
+            let pos = game::parse_fen(fen).ok_or_else(|| EngineError::BadPosition(fen.into()))?;
+            let mut lines: Vec<(i32, Vec<Move>)> = pos
+                .legal_moves()
+                .into_iter()
+                .map(|m| {
+                    let mut p = pos.clone();
+                    p.play_unchecked(m);
+                    let (s, pv) = search(&p, 1);
+                    let mut line = vec![m];
+                    line.extend(pv);
+                    (-s, line)
+                })
+                .collect();
+            lines.sort_by_key(|(s, _)| -s);
+            Ok(Analysis {
+                lines: lines
+                    .into_iter()
+                    .take(multipv.max(1) as usize)
+                    .enumerate()
+                    .map(|(i, (s, pv))| EngineLine {
+                        rank: i as u32 + 1,
+                        depth: 3,
+                        score: if s >= MATE / 2 {
+                            Score::Mate(1)
+                        } else if s <= -MATE / 2 {
+                            Score::Mate(-1)
+                        } else {
+                            Score::Cp(s)
+                        },
+                        pv: pv
+                            .iter()
+                            .map(|m| UciMove::from_standard(*m).to_string())
+                            .collect(),
+                        wdl: None,
+                    })
+                    .collect(),
+            })
+        }
+    }
+
+    fn history(sans: &[&str]) -> Vec<Chess> {
+        let mut h = vec![Chess::default()];
+        for s in sans {
+            let pos = h.last().unwrap().clone();
+            let m = s
+                .parse::<San>()
+                .unwrap()
+                .to_move(&pos)
+                .unwrap_or_else(|e| panic!("{s}: {e}"));
+            let mut next = pos;
+            next.play_unchecked(m);
+            h.push(next);
+        }
+        h
+    }
+
+    fn from_fen(fen: &str) -> Vec<Chess> {
+        vec![game::parse_fen(fen).unwrap()]
+    }
+
+    fn model() -> HumanModel {
+        crate::maia::tests::test_model(&[1100]).unwrap_or_default()
+    }
+
+    fn ask(history: &[Chess], model: &HumanModel) -> (HintRequest, Hint) {
+        let r = hint_request(
+            history,
+            800,
+            Some(750),
+            &mut Material,
+            model,
+            &HintOptions::default(),
+        )
+        .unwrap();
+        let h = template_hint(&r);
+        let problems = check_hint(&r, &h.text);
+        assert!(problems.is_empty(), "{}: {problems:?}", h.text);
+        if let Some(d) = &h.deeper {
+            assert!(check_hint(&r, d).is_empty(), "{d}: {:?}", check_hint(&r, d));
+        }
+        // The prompt's lines pass too, so a model repeating them passes.
+        let prompt = hint_prompt(&r);
+        for line in prompt.prompt.lines().skip(1) {
+            let line = line.trim_start_matches("- ");
+            assert!(
+                check_hint(&r, line).is_empty(),
+                "{line}: {:?}",
+                check_hint(&r, line)
+            );
+        }
+        assert!(
+            !prompt.prompt.contains(r.avoid.as_deref().unwrap_or("-")),
+            "{}",
+            prompt.prompt
+        );
+        let landing = avoid_move(&r).map(|(p, m)| landing(&p, m).to_string());
+        assert!(
+            landing.is_none_or(|l| !h.squares.contains(&l)),
+            "{:?} {:?}",
+            h.squares,
+            r.avoid
+        );
+        println!("{:?}: {} / {:?} {:?}", r.kind, h.text, h.deeper, h.squares);
+        (r, h)
+    }
+
+    #[test]
+    fn a_loose_piece_is_the_threat() {
+        // 1.e4 e5 2.Nf3 Nc6 3.Bb5 a6: the bishop on b5 is attacked by a pawn.
+        let h = history(&["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"]);
+        for model in [HumanModel::new(), model()] {
+            let (r, hint) = ask(&h, &model);
+            assert_eq!(r.kind, ThreatKind::Material, "{r:?}");
+            assert_eq!(
+                r.targets,
+                vec![PieceOn {
+                    piece: PieceKind::Bishop,
+                    square: "b5".into()
+                }]
+            );
+            assert_eq!(r.attackers[0].square, "a6");
+            assert_eq!(
+                hint.text,
+                "Your bishop is in danger: their pawn can take it, and your bishop is worth more."
+            );
+            assert_eq!(
+                hint.deeper.as_deref(),
+                Some("Look at your bishop and their pawn.")
+            );
+            assert!(hint.squares.contains(&"b5".to_owned()));
+        }
+    }
+
+    #[test]
+    fn a_checkmate_threat() {
+        // 1.e4 e5 2.Bc4 Nc6 3.Qh5, Black to move: Qxf7 is checkmate.
+        let h = history(&["e4", "e5", "Bc4", "Nc6", "Qh5"]);
+        let (r, hint) = ask(&h, &model());
+        assert_eq!(r.kind, ThreatKind::Mate, "{r:?}");
+        assert_eq!(r.mate_in, Some(1));
+        assert_eq!(
+            hint.text,
+            "Careful: they're threatening checkmate next move with their queen."
+        );
+        assert!(
+            hint.squares.contains(&"e8".to_owned()),
+            "{:?}",
+            hint.squares
+        );
+        assert!(
+            hint.squares.contains(&"h5".to_owned()),
+            "{:?}",
+            hint.squares
+        );
+        // The best defence (Qe7, Qf6 or g6) never shows: no square of it.
+        assert!(check_hint(&r, "Look at your king.").is_empty());
+    }
+
+    #[test]
+    fn a_fork_threat() {
+        // White's knight on e5 could jump to f7, hitting the queen on d8
+        // and the rook on h8.
+        let h = from_fen("1k1q3r/ppp3pp/8/4N3/8/8/PPP1PPPP/R3K2R b KQ - 0 12");
+        for model in [HumanModel::new(), model()] {
+            let (r, hint) = ask(&h, &model);
+            assert_eq!(r.kind, ThreatKind::Fork, "{r:?}");
+            assert_eq!(
+                hint.text,
+                "Their knight is looking for a square where it attacks your queen and your rook at the same time."
+            );
+            assert_eq!(
+                hint.squares,
+                vec!["d8".to_owned(), "h8".to_owned(), "e5".to_owned()]
+            );
+        }
+    }
+
+    #[test]
+    fn every_hint_in_a_game_passes_the_checker() {
+        // Each position of a real game, for the side to move: whatever the
+        // threat, the template's words pass and the squares are safe (see
+        // `ask`).
+        let pgn = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../samples/club-game.pgn"
+        ))
+        .unwrap();
+        let game = crate::Game::from_pgn(&pgn).unwrap();
+        let positions = game.positions();
+        let model = model();
+        let mut kinds = Vec::new();
+        for i in 1..positions.len().min(40) {
+            let (r, _) = ask(&positions[..=i], &model);
+            kinds.push(r.kind);
+        }
+        assert!(kinds.contains(&ThreatKind::Nothing), "{kinds:?}");
+        assert!(kinds.iter().any(|k| *k != ThreatKind::Nothing), "{kinds:?}");
+    }
+
+    #[test]
+    fn nothing_threatened_and_in_check() {
+        let start = vec![Chess::default()];
+        let (r, hint) = ask(&start, &model());
+        assert_eq!(r.kind, ThreatKind::Nothing, "{r:?}");
+        assert_eq!(
+            hint.text,
+            "Nothing's threatened right now. Think about what you want to improve."
+        );
+        assert_eq!(hint.deeper, None);
+        assert!(hint.squares.is_empty());
+        assert!(!hint_prompt(&r).use_model);
+
+        // 1.e4 d5 2.Bb5+: Black is in check.
+        let h = history(&["e4", "d5", "Bb5+"]);
+        let (r, hint) = ask(&h, &model());
+        assert_eq!(r.kind, ThreatKind::InCheck);
+        assert_eq!(
+            hint.text,
+            "You're in check: your king is under attack, so that comes first."
+        );
+        assert_eq!(
+            hint.deeper.as_deref(),
+            Some("Look at your king and their bishop that's giving check.")
+        );
+        assert!(hint.squares.contains(&"e8".to_owned()));
+    }
+
+    #[test]
+    fn the_checker_never_lets_the_move_through() {
+        // The bishop on b5 is attacked; the engine's move for White moves it.
+        let h = history(&["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"]);
+        let (r, _) = ask(&h, &HumanModel::new());
+        let (pos, m) = avoid_move(&r).expect("a best move");
+        let san = SanPlus::from_move(pos.clone(), m).to_string();
+        let to = m.to().to_string();
+        let words = words::describe_move(&pos, m, pos.turn(), None, Form::Infinitive);
+        for bad in [
+            format!("Play {san}."),
+            format!("Your bishop should go to {to}."),
+            format!("Try {}.", UciMove::from_standard(m)),
+            format!("You could {words}."),
+            "The best move saves your bishop.".to_owned(),
+            "You should look after your bishop.".to_owned(),
+            "They're threatening checkmate.".to_owned(),
+            "Their queen wants your bishop.".to_owned(),
+            "They want 2 of your pieces.".to_owned(),
+        ] {
+            assert!(!check_hint(&r, &bad).is_empty(), "let through: {bad}");
+        }
+        for good in [
+            "Their pawn is after your bishop.",
+            "Your bishop is under attack from a pawn, and it's worth more.",
+        ] {
+            assert!(
+                check_hint(&r, good).is_empty(),
+                "{good}: {:?}",
+                check_hint(&r, good)
+            );
+        }
+
+        // Castling as the best move is never named in words either.
+        let mut castle = r.clone();
+        castle.fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4".into();
+        castle.avoid = Some("e1g1".into());
+        assert!(!check_hint(&castle, "Castle and get your king safe.").is_empty());
+        assert!(!check_hint(&castle, "Think about castling.").is_empty());
+        assert!(!hint_squares(&castle).contains(&"g1".to_owned()));
+    }
+
+    #[test]
+    fn the_deeper_hint_never_marks_the_best_moves_square() {
+        // White's bishop on b5 is attacked by the pawn on a6, and the best
+        // move takes the knight on c6: the knight's square isn't marked
+        // even when it is in the threat.
+        let r = HintRequest {
+            schema_version: HINT_SCHEMA_VERSION,
+            fen: "r1bqkbnr/1ppp1ppp/p1n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 0 4".into(),
+            player: Side::White,
+            player_level: None,
+            bot_level: 800,
+            kind: ThreatKind::Material,
+            threat_move: Some("a6b5".into()),
+            threat_line: vec!["a6b5".into()],
+            threat_words: None,
+            chance: Some(0.9),
+            idea: None,
+            mate_in: None,
+            pawns: 3,
+            won: vec![PieceKind::Bishop],
+            attackers: vec![
+                PieceOn {
+                    piece: PieceKind::Pawn,
+                    square: "a6".into(),
+                },
+                PieceOn {
+                    piece: PieceKind::Knight,
+                    square: "c6".into(),
+                },
+            ],
+            targets: vec![PieceOn {
+                piece: PieceKind::Bishop,
+                square: "b5".into(),
+            }],
+            avoid: Some("b5c6".into()),
+        };
+        assert_eq!(hint_squares(&r), vec!["b5".to_owned(), "a6".to_owned()]);
+    }
+
+    #[test]
+    fn requests_round_trip_as_json() {
+        let h = history(&["e4", "e5", "Nf3", "Nc6", "Bb5", "a6"]);
+        let (r, _) = ask(&h, &HumanModel::new());
+        let back: HintRequest = serde_json::from_str(&serde_json::to_string(&r).unwrap()).unwrap();
+        assert_eq!(back, r);
+    }
+}

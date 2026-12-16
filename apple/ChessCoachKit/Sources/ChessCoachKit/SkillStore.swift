@@ -83,6 +83,7 @@ public final class SkillStore {
 
     /// Adds a reviewed game, played as `side`. `opponentRating` is the
     /// opponent's rating on the app's scale (or the bot's level), when known.
+    /// `hintedPlies` are the moves the player asked for a hint on.
     /// Returns a token that `takeBack` accepts while it is still the newest.
     @discardableResult
     public func record(
@@ -91,7 +92,8 @@ public final class SkillStore {
         side: Side,
         players: HumanPlayers,
         opponentRating: UInt16? = nil,
-        againstBot: Bool = false
+        againstBot: Bool = false,
+        hintedPlies: [UInt32] = []
     ) async throws -> UUID {
         let tracker = self.tracker
         let moves = review.moves
@@ -100,7 +102,8 @@ public final class SkillStore {
         try await Task.detached(priority: .utility) {
             try tracker.recordGame(
                 pgn: pgn, judgements: moves, side: side, players: players,
-                opponentRating: opponentRating, againstBot: againstBot
+                opponentRating: opponentRating, againstBot: againstBot,
+                hintedPlies: hintedPlies
             )
         }.value
         let token = UUID()

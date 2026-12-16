@@ -548,6 +548,24 @@ pub fn game_evidence(
     model: &HumanModel,
     opponent: Option<(u16, bool)>,
 ) -> GameEvidence {
+    game_evidence_with_hints(game, judgements, side, model, opponent, &[])
+}
+
+/// [`game_evidence`] for a game against the bot where the player asked for
+/// hints before the moves in `hinted` (indexes into the game's moves).
+/// Hints mustn't lift the rating: a move played straight after a hint
+/// counts only when it went wrong (an inaccuracy or worse), so help can
+/// only count against the player, never for them; and with any hint the
+/// result counts half (a win as a draw, a draw as a quarter, a loss as a
+/// loss). See docs/SKILL.md.
+pub fn game_evidence_with_hints(
+    game: &Game,
+    judgements: &[MoveJudgement],
+    side: Side,
+    model: &HumanModel,
+    opponent: Option<(u16, bool)>,
+    hinted: &[usize],
+) -> GameEvidence {
     let grid = grid();
     let positions = game.positions();
     let mut overall = AreaEvidence { area: None, moves: 0, errors: 0, blunders: 0, log_chances: vec![0.0; grid.len()] };
@@ -561,6 +579,9 @@ pub fn game_evidence(
         }
         let before = &positions[j.ply];
         if before.legal_moves().len() <= 1 {
+            continue;
+        }
+        if hinted.contains(&j.ply) && !j.verdict.is_error() {
             continue;
         }
         let played = game.moves[j.ply];
@@ -603,7 +624,10 @@ pub fn game_evidence(
         _ => None,
     };
     let result = match (opponent, score) {
-        (Some((rating, bot)), Some(score)) => Some(ResultEvidence { opponent: rating, score, bot }),
+        (Some((rating, bot)), Some(score)) => {
+            let score = if hinted.is_empty() { score } else { score / 2.0 };
+            Some(ResultEvidence { opponent: rating, score, bot })
+        }
         _ => None,
     };
     GameEvidence { label: label(game), side, areas: out, result }
@@ -937,6 +961,64 @@ mod tests {
         assert!(!under_threat(&pos("4k3/8/8/r3N3/3P4/8/8/4K3 w - - 0 1"), Color::White));
         // Undefended knight attacked by a rook: a threat.
         assert!(under_threat(&pos("4k3/8/8/r3N3/8/8/8/4K3 w - - 0 1"), Color::White));
+    }
+
+    /// Every position even, the first legal move best: a review with no
+    /// engine.
+    struct Even;
+    impl crate::Engine for Even {
+        fn name(&self) -> String {
+            "even".into()
+        }
+        fn analyse(
+            &mut self,
+            fen: &str,
+            _: &crate::SearchLimits,
+            _: u32,
+        ) -> Result<crate::Analysis, crate::EngineError> {
+            let pos = crate::game::parse_fen(fen).unwrap();
+            let Some(m) = pos.legal_moves().first().copied() else { return Ok(crate::Analysis::default()) };
+            let uci = shakmaty::uci::UciMove::from_standard(m).to_string();
+            Ok(crate::review::analysis(vec![(crate::Score::Cp(0), vec![uci.as_str()])]))
+        }
+    }
+
+    #[test]
+    fn hinted_moves_count_only_against_and_a_hinted_win_counts_half() {
+        let Some(model) = crate::maia::tests::test_model(&[1100]) else { return };
+        let pgn = "[White \"You\"]\n[Black \"Bot\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0\n";
+        let game = Game::from_pgn(pgn).unwrap();
+        let review = crate::review::review_game(&mut Even, &game, &crate::ReviewOptions::default(), &mut |_, _| {}).unwrap();
+        let mut moves = review.moves.clone();
+        let plain = game_evidence(&game, &moves, Side::White, &model, Some((800, true)));
+        assert_eq!(plain.overall().unwrap().moves, 4);
+        assert_eq!(plain.result.as_ref().unwrap().score, 1.0);
+
+        // Hints before White's second and third moves (plies 2 and 4), and
+        // the third went wrong.
+        let third = moves.iter_mut().find(|j| j.ply == 4).unwrap();
+        third.verdict = Verdict::Mistake;
+        let helped = game_evidence_with_hints(&game, &moves, Side::White, &model, Some((800, true)), &[2, 4]);
+        let overall = helped.overall().unwrap();
+        assert_eq!(overall.moves, 3, "the good hinted move is left out, the mistake still counts");
+        assert_eq!(overall.errors, 1);
+        assert_eq!(helped.result.as_ref().unwrap().score, 0.5, "a win with hints counts as a draw");
+
+        // The estimate from a hinted game is never higher than without the
+        // hints, all else equal.
+        let mut with = SkillProfile::with_seed(750, "test");
+        let mut without = with.clone();
+        for _ in 0..5 {
+            with.add_game(helped.clone());
+            without.add_game(game_evidence(&game, &moves, Side::White, &model, Some((800, true))));
+        }
+        assert!(with.summary().overall.rating <= without.summary().overall.rating);
+
+        // A loss with hints stays a loss; no hints, nothing changes.
+        let lost = Game::from_pgn(&pgn.replace("1-0", "0-1")).unwrap();
+        let ev = game_evidence_with_hints(&lost, &moves, Side::White, &model, Some((800, true)), &[2]);
+        assert_eq!(ev.result.unwrap().score, 0.0);
+        assert_eq!(game_evidence_with_hints(&game, &moves, Side::White, &model, Some((800, true)), &[]), game_evidence(&game, &moves, Side::White, &model, Some((800, true))));
     }
 
     #[test]

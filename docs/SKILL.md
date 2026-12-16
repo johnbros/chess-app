@@ -88,6 +88,21 @@ strength or needs work when it is at least 75 points from the overall rating
 and the overall rating sits outside the area's 80% range; otherwise it is
 "about your level". Areas are listed weakest first.
 
+### Hints
+
+Hints in a game against the bot ([PLAY.md](PLAY.md#hints)) mustn't lift the
+rating, so a game with hints counts like this
+(`game_evidence_with_hints`):
+
+- A move the player asked for a hint on counts only when it went wrong (an
+  inaccuracy or worse). A good move after a hint says nothing about the
+  player, so it's left out; a bad one still counts against them. Help can
+  only count against the player, never for them.
+- With any hint in the game, the result counts half: a win counts as a draw,
+  a draw as a quarter, and a loss stays a loss.
+
+Moves without a hint count as usual. Imported games have no hints.
+
 ### How well it works
 
 On Maia's own games (eight games per level, from `coach maia-games`, so the

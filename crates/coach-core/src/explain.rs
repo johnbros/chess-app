@@ -710,7 +710,7 @@ the way a coach would at the board. Use only the moves, pieces, threats and idea
 don't add any, and don't say anything the facts don't support. \
 Don't give a general tip; the app shows one separately.";
 
-const MODEL_PLAIN_RULES: &str = "Write in plain words only: no chess notation (like Nf6 or exd5), \
+pub(crate) const MODEL_PLAIN_RULES: &str = "Write in plain words only: no chess notation (like Nf6 or exd5), \
 no move symbols (like ?! or !!), no square names, and no numbers for scores, percentages or pawns. \
 Say \"your knight takes their bishop\", not \"Nxb5\".";
 
