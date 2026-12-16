@@ -247,21 +247,24 @@ func save(
     _ view: some View, size: CGSize, dark: Bool, as name: String, in dir: URL,
     settle: Duration = .milliseconds(800), safeArea: EdgeInsets? = nil
 ) async throws {
-    // The test's window takes the simulator's upright safe area, so a
-    // sideways shot gives its own (no status bar, the notch at the side).
-    let controller: UIHostingController<AnyView>
-    if let safeArea {
-        controller = UIHostingController(rootView: AnyView(view.safeAreaPadding(safeArea)))
-        controller.safeAreaRegions = []
-    } else {
-        controller = UIHostingController(rootView: AnyView(view))
-    }
+    let controller = UIHostingController(rootView: view)
     controller.overrideUserInterfaceStyle = dark ? .dark : .light
     let window = UIWindow(frame: CGRect(origin: .zero, size: size))
     window.overrideUserInterfaceStyle = dark ? .dark : .light
     window.rootViewController = controller
     window.makeKeyAndVisible()
     controller.view.frame = window.bounds
+    if let safeArea {
+        // The test's window keeps the simulator's upright safe area (status
+        // bar on top), so a sideways shot swaps in its own.
+        let current = window.safeAreaInsets
+        controller.additionalSafeAreaInsets = UIEdgeInsets(
+            top: safeArea.top - current.top,
+            left: safeArea.leading - current.left,
+            bottom: safeArea.bottom - current.bottom,
+            right: safeArea.trailing - current.right
+        )
+    }
     try await Task.sleep(for: settle)
     controller.view.setNeedsLayout()
     controller.view.layoutIfNeeded()
