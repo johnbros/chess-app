@@ -410,6 +410,7 @@ impl PlayGame {
             )
         };
         let mut game = game;
+        let mut just_ended = game.is_finished();
         if let Ok(old) = self.library.store.load(&self.id) {
             // Ended elsewhere (a new game was started on another screen):
             // don't bring it back.
@@ -418,6 +419,7 @@ impl PlayGame {
                 return;
             }
             // Don't undo a mark made through the library meanwhile.
+            just_ended &= !old.is_finished();
             game.recorded |= old.recorded;
             game.ended = old.ended.or(game.ended);
             if self.library.store.has_review(&self.id)
@@ -427,6 +429,10 @@ impl PlayGame {
             }
         }
         *saving = self.library.store.save(&game).err().map(|e| e.to_string());
+        if just_ended && saving.is_none() {
+            // Keep the list to the newest finished games.
+            self.library.store.prune(cgs::KEEP_FINISHED);
+        }
     }
 }
 
