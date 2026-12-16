@@ -230,11 +230,13 @@ pub fn pick<'a>(
             Some(ago) => seen.push((p, weigh(p) * (ago as f32 + 1.0) / NO_REPEAT as f32)),
         }
     }
-    // Only well-fitting positions are drawn from; the rest only when nothing
+    // Only well-fitting positions are drawn from: new ones first, else ones
+    // played a while ago that still fit. Badly fitting ones only when nothing
     // fits (a tiny pack, or a level far from every position).
-    let pool = if fresh.iter().any(|(_, w)| *w > 0.05) {
+    let fits = |pool: &[(&PackPosition, f32)]| pool.iter().any(|(_, w)| *w > 0.05);
+    let pool = if fits(&fresh) {
         fresh
-    } else if fresh.is_empty() {
+    } else if fits(&seen) || fresh.is_empty() {
         seen
     } else {
         fresh
@@ -549,6 +551,43 @@ mod tests {
         assert_eq!(PracticeHistory::from_json(&json).unwrap(), history);
         assert!(PracticeHistory::from_json("{\"version\": 9}").is_err());
         assert_eq!(history.clean_recent(5), 5);
+    }
+
+    #[test]
+    fn played_positions_that_fit_beat_new_ones_that_do_not() {
+        // Every position at the player's level was played lately; the only
+        // new ones are far above them. A well-fitting one played a while
+        // ago is a better rep than a position far out of reach.
+        let mut positions: Vec<PackPosition> = (0..10)
+            .map(|i| position(&format!("near{i}"), 800, Phase::Middlegame, Focus::Tactics))
+            .collect();
+        for i in 0..5 {
+            positions.push(position(&format!("far{i}"), 2400, Phase::Middlegame, Focus::Tactics));
+        }
+        let mut history = PracticeHistory::new();
+        for p in positions.iter().filter(|p| p.id.starts_with("near")) {
+            history.record(PracticeRecord {
+                id: p.id.clone(),
+                phase: p.phase,
+                area: p.area,
+                difficulty: Difficulty::RightForYou,
+                moves: 3,
+                errors: 0,
+                blunders: 0,
+            });
+        }
+        for seed in 0..100 {
+            let p = pick(&positions, &prefs(750, Difficulty::RightForYou), &history, seed).unwrap();
+            assert!(
+                p.position.id.starts_with("near"),
+                "picked {} far from the player's level",
+                p.position.id
+            );
+        }
+        // With nothing near the player's level at all, the far ones still come.
+        let far: Vec<PackPosition> =
+            positions.iter().filter(|p| p.id.starts_with("far")).cloned().collect();
+        assert!(pick(&far, &prefs(750, Difficulty::RightForYou), &history, 1).is_some());
     }
 
     #[test]
