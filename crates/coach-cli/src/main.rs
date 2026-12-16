@@ -21,6 +21,8 @@ use coach_core::practice;
 use coach_core::report::{self, PlayerReport};
 use coach_core::review::{self, GameReview, MoveJudgement, ReviewOptions, SideSummary};
 
+mod practice_pack;
+
 #[derive(Parser)]
 #[command(name = "coach", version, about = "Offline chess coach: game review powered by Stockfish")]
 struct Cli {
@@ -227,6 +229,24 @@ enum Command {
         /// One JSON object per line instead of text.
         #[arg(long)]
         json: bool,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
+    /// Build the bundled practice positions from Lichess games: score the
+    /// candidates scripts/lichess/practice_games.py picked and keep a mix of
+    /// levels and phases (docs/PRACTICE.md).
+    PracticePack {
+        /// The candidates, one game per line (JSON).
+        games: PathBuf,
+        /// Where to write the pack.
+        #[arg(long, default_value = "data/practice/positions.json")]
+        out: PathBuf,
+        /// Keep every scored candidate here, so a rerun only scores new ones.
+        #[arg(long)]
+        cache: Option<PathBuf>,
+        /// At most this many positions per rating band and phase.
+        #[arg(long, default_value_t = 18)]
+        per_cell: usize,
         #[command(flatten)]
         engine: EngineArgs,
     },
@@ -457,6 +477,20 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::Report { pgn, player, side, last, json, engine } => {
             run_report(&pgn, player, side.map(Side::from), last, json, &engine)?;
+        }
+        Command::PracticePack { games, out, cache, per_cell, engine } => {
+            let mut eng = engine.open()?;
+            let limits = engine.limits_or(12);
+            let engine_name = format!("{}, depth {}, 4 lines", eng.name(), limits.depth.unwrap_or(0));
+            let opts = practice_pack::Options {
+                games: &games,
+                out: &out,
+                cache: cache.as_deref(),
+                per_cell,
+                limits,
+                engine_name,
+            };
+            practice_pack::run(opts, eng.as_mut())?;
         }
         Command::Practice { fen, file, pgn, player, side, limit, json, engine } => {
             run_practice(fen, file, pgn, player, side.map(Side::from), limit, json, &engine)?;
