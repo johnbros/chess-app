@@ -230,8 +230,14 @@ struct PlayBoardView: View {
                 if model.showsHint {
                     HintCard(model: model)
                 }
-                MoveList(moves: model.moves, perRow: 1)
-                    .frame(maxHeight: .infinity, alignment: .top)
+                // On a phone held sideways the column is short, so an open
+                // hint takes the moves' place until the next move.
+                if !model.showsHint || wideBoardSide >= 420 {
+                    MoveList(moves: model.moves, perRow: 1)
+                        .frame(maxHeight: .infinity, alignment: .top)
+                } else {
+                    Spacer(minLength: 0)
+                }
                 PlayerStrip(model: model, side: model.player)
             }
             .frame(width: 300, height: wideBoardSide)
@@ -565,19 +571,33 @@ struct PlayPanel: View {
 
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .center, spacing: 12) {
-                Text(model.status)
-                    .font(theme.titleFont(.title3))
-                    .contentTransition(.opacity)
-                    .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 8)
-                if inline && canResign {
-                    hintButton.fixedSize()
-                    resignButton
-                        .labelStyle(.iconOnly)
-                        .help("Resign")
-                        .fixedSize()
+            if inline && canResign {
+                // Status and buttons on one row when they fit; otherwise
+                // Resign shrinks to its flag, and in a narrow column the
+                // buttons go under the status rather than squeezing it.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .center, spacing: 12) {
+                        statusText.fixedSize()
+                        Spacer(minLength: 8)
+                        hintButton.fixedSize()
+                        resignButton.fixedSize()
+                    }
+                    HStack(alignment: .center, spacing: 12) {
+                        statusText.fixedSize()
+                        Spacer(minLength: 8)
+                        hintButton.fixedSize()
+                        resignFlag.fixedSize()
+                    }
+                    VStack(alignment: .leading, spacing: 10) {
+                        statusText
+                        HStack(spacing: 12) {
+                            hintButton.fixedSize()
+                            resignFlag.fixedSize()
+                        }
+                    }
                 }
+            } else {
+                statusText
             }
             if let notice = model.notice {
                 Label(notice, systemImage: "exclamationmark.triangle")
@@ -618,6 +638,26 @@ struct PlayPanel: View {
         }
         .buttonStyle(.chunkyQuiet)
         .disabled(!model.canAskHint)
+    }
+
+    private var statusText: some View {
+        Text(model.status)
+            .font(theme.titleFont(.title3))
+            .contentTransition(.opacity)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// Resign as just its flag, for a tight row. The button style always
+    /// shows a label's title, so the flag is its own label here.
+    private var resignFlag: some View {
+        Button(role: .destructive) {
+            confirmingResign = true
+        } label: {
+            Image(systemName: "flag.fill")
+                .accessibilityLabel("Resign")
+        }
+        .buttonStyle(.chunkyQuiet)
+        .help("Resign")
     }
 
     private var resignButton: some View {
