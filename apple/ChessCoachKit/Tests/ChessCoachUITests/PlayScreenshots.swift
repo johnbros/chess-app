@@ -159,7 +159,7 @@ struct PlayScreenshots {
                 NavigationStack { PlayScreen(model: playing).hidingPhoneBar() }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: CGSize(width: size.height, height: size.width), dark: dark,
-                as: "\(prefix)-2-game-sideways\(suffix)", in: dir
+                as: "\(prefix)-2-game-sideways\(suffix)", in: dir, safeArea: sidewaysSafeArea
             )
             #endif
             try await save(

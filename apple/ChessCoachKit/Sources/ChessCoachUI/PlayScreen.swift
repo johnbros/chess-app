@@ -20,10 +20,19 @@ public struct PlayScreen: View {
             .navigationTitle("Play")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
+            // Mid-game the title says nothing, so the board gets its room.
+            .toolbar(inGame ? .hidden : .automatic, for: .navigationBar)
             #endif
             .themedScreen(theme)
             .onAppear { model.appeared() }
             .onDisappear { model.disappeared() }
+    }
+
+    private var inGame: Bool {
+        switch model.phase {
+        case .playing, .reviewing: true
+        default: false
+        }
     }
 
     @ViewBuilder
@@ -190,75 +199,67 @@ public struct ResumeGameCard: View {
 
 /// The board while playing, and while the finished game's review finishes.
 ///
-/// Upright, the board is as big as the screen allows (edge to edge on a
-/// phone), each player's name and what they've taken sit above and below
-/// it, and the moves fill the space under that. On a wide screen (the Mac
-/// window, a phone or iPad turned sideways) the moves sit beside the board.
+/// Upright, the board is as wide as the screen less a margin, each
+/// player's name and what they've taken sit above and below it, and the
+/// moves fill the space under that. On a wide screen (the Mac window, a
+/// phone or iPad turned sideways) the board is as tall as the screen
+/// allows, with the names, the moves and Resign in a column beside it.
 struct PlayBoardView: View {
     @Bindable var model: PlayModel
     @Environment(\.boardRoom) private var room
 
     var body: some View {
-        if room?.isWide ?? Self.wideBeforeMeasuring {
+        if room?.isWide ?? BoardRoom.wideBeforeMeasuring {
             wide
         } else {
             upright
         }
     }
 
-    #if os(macOS)
-    private static let wideBeforeMeasuring = true
-    #else
-    private static let wideBeforeMeasuring = false
-    #endif
-
     private var wide: some View {
         HStack(alignment: .top, spacing: 20) {
-            VStack(spacing: 8) {
+            PlayBoard(model: model)
+                .frame(width: wideBoardSide, height: wideBoardSide)
+            VStack(alignment: .leading, spacing: 12) {
                 PlayerStrip(model: model, side: model.player.other)
-                PlayBoard(model: model)
-                PlayerStrip(model: model, side: model.player)
-            }
-            .frame(width: wideBoardSide)
-            VStack(spacing: 14) {
-                PlayPanel(model: model)
+                PlayPanel(model: model, inline: true)
                 MoveList(moves: model.moves, perRow: 1)
                     .frame(maxHeight: .infinity, alignment: .top)
+                PlayerStrip(model: model, side: model.player)
             }
-            .frame(width: 300)
+            .frame(width: 300, height: wideBoardSide)
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// Beside the moves, the board is as tall as the screen allows after
-    /// the margins and the two name strips.
+    /// Beside the column, the board is as tall as the screen less the
+    /// margins.
     private var wideBoardSide: CGFloat {
-        guard let room else { return 480 }
-        return max(240, min(room.width - 300 - 60, room.height - 40 - 80))
+        guard let room else { return 560 }
+        return max(240, min(room.width - 300 - 20 - 32, room.height - 32))
     }
 
     private var upright: some View {
-        let bleeds = BoardSection.bleeds(room)
-        return ScrollView {
+        ScrollView {
             VStack(spacing: 0) {
                 PlayerStrip(model: model, side: model.player.other)
                     .padding(.horizontal)
-                    .padding(.vertical, 10)
+                    .padding(.bottom, 10)
                 PlayBoard(model: model)
-                    .environment(\.boardBleeds, bleeds)
-                    .padding(.horizontal, bleeds ? 0 : 16)
+                    .padding(.horizontal)
                 PlayerStrip(model: model, side: model.player)
                     .padding(.horizontal)
                     .padding(.vertical, 10)
                 VStack(spacing: 12) {
                     PlayPanel(model: model, inline: true)
                     MoveList(moves: model.moves)
-                        .frame(height: movesHeight(bleeds: bleeds))
+                        .frame(height: movesHeight)
                 }
                 .padding(.horizontal)
                 .padding(.bottom)
             }
+            .padding(.top, 6)
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)
         }
@@ -267,12 +268,11 @@ struct PlayBoardView: View {
 
     /// The moves take what's left of the screen under the board, so the
     /// whole game fits without scrolling where there's room.
-    private func movesHeight(bleeds: Bool) -> CGFloat {
+    private var movesHeight: CGFloat {
         guard let room else { return 150 }
-        let column = min(room.width, 820)
-        let side = min(column - (bleeds ? 0 : 32), room.maxSide)
-        // Two name strips, the status row, the gaps and the bottom margin.
-        let rest = room.height - side - 2 * 44 - 56 - 12 - 16
+        let side = min(min(room.width, 820) - 32, room.maxSide)
+        // Two name strips, the status row, the gaps and the margins.
+        let rest = room.height - side - 2 * 40 - 56 - 12 - 22
         return max(130, rest)
     }
 }

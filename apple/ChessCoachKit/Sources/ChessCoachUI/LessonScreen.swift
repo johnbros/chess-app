@@ -36,8 +36,7 @@ public struct LessonScreen<PlayOut: View>: View {
                     content
                 }
                 .padding()
-                .frame(maxWidth: 620)
-                .frame(maxWidth: .infinity)
+                .modifier(BoardColumnWidth())
             }
             .onChange(of: model.index) { withAnimation { proxy.scrollTo("top", anchor: .top) } }
             .onChange(of: model.lesson.id) { proxy.scrollTo("top", anchor: .top) }
@@ -91,9 +90,11 @@ public struct LessonScreen<PlayOut: View>: View {
             } skip: {
                 model.advance()
             }
+            .frame(maxWidth: 620)
             .id(stepKey)
         case nil:
             LessonEndView(model: model)
+                .frame(maxWidth: 620)
         }
     }
 }
@@ -118,6 +119,10 @@ struct PlayOutSession: Identifiable {
 
 /// The lesson's progress: one segment per step, and where the player is.
 struct LessonProgressHeader: View {
+    /// About how tall it is with the gap under it, so a board beside the
+    /// lesson's words still fits on screen.
+    static let height: CGFloat = 60
+
     let model: LessonModel
     @Environment(\.chessTheme) private var theme
 
@@ -237,22 +242,38 @@ struct ExplainStepView: View {
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
-        VStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                CardLabel("The idea", symbol: "lightbulb.fill")
-                CoachSays { Text(step.text) }
-            }
-            .card()
-            if let fen = step.fen {
+        if let fen = step.fen {
+            BoardBeside(reserve: LessonProgressHeader.height) {
                 LessonBoard(fen: fen, highlight: step.highlight, arrows: step.arrows, flipped: fen.sideToMove == .black)
                     .boardSection()
+            } top: {
+                idea
+            } bottom: {
+                nextButton
             }
-            Button(action: { withAnimation { next() } }) {
-                Label("Next", systemImage: "arrow.right")
+        } else {
+            VStack(spacing: 16) {
+                idea
+                nextButton
             }
-            .buttonStyle(.chunky)
-            .keyboardShortcut(.return, modifiers: [])
+            .frame(maxWidth: 620)
         }
+    }
+
+    private var idea: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CardLabel("The idea", symbol: "lightbulb.fill")
+            CoachSays { Text(step.text) }
+        }
+        .card()
+    }
+
+    private var nextButton: some View {
+        Button(action: { withAnimation { next() } }) {
+            Label("Next", systemImage: "arrow.right")
+        }
+        .buttonStyle(.chunky)
+        .keyboardShortcut(.return, modifiers: [])
     }
 }
 
@@ -266,12 +287,7 @@ struct ExampleStepView: View {
 
     var body: some View {
         let playback = model.example
-        VStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 12) {
-                CardLabel("Watch", symbol: "play.rectangle.fill")
-                CoachSays { Text(step.text) }
-            }
-            .card()
+        BoardBeside(reserve: LessonProgressHeader.height) {
             VStack(spacing: 14) {
                 if let playback {
                     BoardView(
@@ -303,6 +319,13 @@ struct ExampleStepView: View {
                 }
             }
             .boardSection()
+        } top: {
+            VStack(alignment: .leading, spacing: 12) {
+                CardLabel("Watch", symbol: "play.rectangle.fill")
+                CoachSays { Text(step.text) }
+            }
+            .card()
+        } bottom: {
             Button {
                 withAnimation { model.advance() }
             } label: {
@@ -345,8 +368,7 @@ public struct LessonMoveView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 16) {
-            prompt.card()
+        BoardBeside(reserve: LessonProgressHeader.height) {
             VStack(spacing: 14) {
                 BoardView(
                     board: model.board,
@@ -378,6 +400,9 @@ public struct LessonMoveView: View {
                 }
             }
             .boardSection()
+        } top: {
+            prompt.card()
+        } bottom: {
             actions
         }
         .task {

@@ -67,25 +67,14 @@ public struct MomentDetailView: View {
         }
     }
 
-    @ViewBuilder
     private var content: some View {
-        #if os(macOS)
-        HStack(alignment: .top, spacing: 20) {
-            boardCard.frame(minWidth: 420, idealWidth: 560, maxWidth: 600)
-            VStack(spacing: 16) {
-                header
-                tryButton
-            }
-            .frame(minWidth: 280, maxWidth: 420)
-        }
-        #else
-        VStack(spacing: 16) {
-            header
+        BoardBeside {
             boardCard
+        } top: {
+            header
+        } bottom: {
             tryButton
         }
-        .frame(maxWidth: 620)
-        #endif
     }
 
     private var header: some View {

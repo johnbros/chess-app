@@ -245,7 +245,7 @@ func save(
 @MainActor
 func save(
     _ view: some View, size: CGSize, dark: Bool, as name: String, in dir: URL,
-    settle: Duration = .milliseconds(800)
+    settle: Duration = .milliseconds(800), safeArea: EdgeInsets? = nil
 ) async throws {
     let controller = UIHostingController(rootView: view)
     controller.overrideUserInterfaceStyle = dark ? .dark : .light
@@ -254,6 +254,17 @@ func save(
     window.rootViewController = controller
     window.makeKeyAndVisible()
     controller.view.frame = window.bounds
+    if let safeArea {
+        // The test's window keeps the simulator's upright safe area (status
+        // bar on top), so a sideways shot swaps in its own.
+        let current = window.safeAreaInsets
+        controller.additionalSafeAreaInsets = UIEdgeInsets(
+            top: safeArea.top - current.top,
+            left: safeArea.leading - current.left,
+            bottom: safeArea.bottom - current.bottom,
+            right: safeArea.trailing - current.right
+        )
+    }
     try await Task.sleep(for: settle)
     controller.view.setNeedsLayout()
     controller.view.layoutIfNeeded()
@@ -268,4 +279,8 @@ func save(
     try png.write(to: dir.appending(path: "\(name).png"))
     window.isHidden = true
 }
+
+/// A phone's safe area held sideways: the notch on one side, the home
+/// bar at the bottom, no status bar.
+let sidewaysSafeArea = EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59)
 #endif

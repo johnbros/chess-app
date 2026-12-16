@@ -19,8 +19,6 @@ public struct BoardView: View {
     public var showsCoordinates: Bool
     public var onTap: ((Square) -> Void)?
     @Environment(\.chessTheme) private var theme
-    /// Edge to edge: square corners, no outline or shadow.
-    @Environment(\.boardBleeds) private var bleeds
 
     public init(
         board: BoardState?,
@@ -89,22 +87,18 @@ public struct BoardView: View {
                 }
             }
             .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: corner(cell), style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: min(theme.cornerRadius * 0.6, cell * 0.25), style: .continuous))
             .overlay {
-                if theme.border > 0 && !bleeds {
-                    RoundedRectangle(cornerRadius: corner(cell), style: .continuous)
+                if theme.border > 0 {
+                    RoundedRectangle(cornerRadius: min(theme.cornerRadius * 0.6, cell * 0.25), style: .continuous)
                         .strokeBorder(theme.edge, lineWidth: theme.border)
                 }
             }
-            .shadow(color: theme.border > 0 || bleeds ? .clear : .black.opacity(0.18), radius: cell * 0.12, y: cell * 0.04)
+            .shadow(color: theme.border > 0 ? .clear : .black.opacity(0.18), radius: cell * 0.12, y: cell * 0.04)
         }
         .aspectRatio(1, contentMode: .fit)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Chess board")
-    }
-
-    private func corner(_ cell: CGFloat) -> CGFloat {
-        bleeds ? 0 : min(theme.cornerRadius * 0.6, cell * 0.25)
     }
 
     private var piecesBySquare: [Square: PlacedPiece] {
