@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! chess.com import for Swift. The app fetches (only when the player asks)
 //! and these read the replies: `chesscom_archives_url`, then
-//! `chesscom_newest_archives` on its reply, then
-//! `GameLibrary.import_chesscom_month` on each month. See `docs/PLAY.md`.
+//! `chesscom_newest_archives` on its reply, then `GameLibrary.import_chesscom`
+//! on the months. See `docs/PLAY.md`.
 
 use coach_core::chesscom as cc;
+use coach_core::games as cgs;
 
 use crate::games::{GameLibrary, GameStoreError};
 
@@ -18,6 +19,8 @@ pub struct ChessComImport {
     pub not_standard: u32,
     /// Games whose moves couldn't be read.
     pub unreadable: u32,
+    /// New games left out because the newest 100 imports are all newer.
+    pub too_old: u32,
 }
 
 impl From<cc::ImportReport> for ChessComImport {
@@ -27,6 +30,7 @@ impl From<cc::ImportReport> for ChessComImport {
             already_had: r.already_had,
             not_standard: r.not_standard,
             unreadable: r.unreadable,
+            too_old: r.too_old,
         }
     }
 }
@@ -69,13 +73,16 @@ pub fn chesscom_newest_archives(json: String, count: u32) -> Result<Vec<String>,
 
 #[uniffi::export]
 impl GameLibrary {
-    /// Add the standard games `username` played in a monthly archive reply,
-    /// skipping games already here. Call `prune` after the last month.
-    pub fn import_chesscom_month(
+    /// Add the standard games `username` played in monthly archive replies
+    /// (`months`, any order), skipping games already here, and keep the
+    /// newest 100 imports. Games against the bot are never touched; `added`
+    /// counts only new games that stay.
+    pub fn import_chesscom(
         &self,
-        json: String,
+        months: Vec<String>,
         username: String,
     ) -> Result<ChessComImport, GameStoreError> {
-        Ok(cc::import_month(&self.store, &json, &username)?.into())
+        let months: Vec<&str> = months.iter().map(String::as_str).collect();
+        Ok(cc::import_months(&self.store, &months, &username, cgs::KEEP_FINISHED)?.into())
     }
 }

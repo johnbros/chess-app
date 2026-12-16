@@ -13,7 +13,8 @@ use serde::Deserialize;
 
 use crate::game::{Game, Side};
 use crate::games::{
-    FORMAT, GameKind, GameStore, Opponent, PlayerResult, SavedGame, StoreError, clean_id,
+    FORMAT, GameKind, GameStore, KEEP_FINISHED, Opponent, PlayerResult, SavedGame, StoreError,
+    clean_id, newest_first,
 };
 use crate::play::EndReason;
 
@@ -222,6 +223,7 @@ fn draw_reason(code: &str) -> Option<EndReason> {
 /// What an import did.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ImportReport {
+    /// New games now in the store.
     pub added: u32,
     /// Games already in the store.
     pub already_had: u32,
@@ -229,6 +231,9 @@ pub struct ImportReport {
     pub not_standard: u32,
     /// Games whose moves couldn't be read, or that the player wasn't in.
     pub unreadable: u32,
+    /// New games left out because the newest [`KEEP_FINISHED`] imports
+    /// are all newer.
+    pub too_old: u32,
 }
 
 impl ImportReport {
@@ -237,24 +242,50 @@ impl ImportReport {
         self.already_had += other.already_had;
         self.not_standard += other.not_standard;
         self.unreadable += other.unreadable;
+        self.too_old += other.too_old;
     }
 }
 
-/// Add a monthly archive's games played by `username` to `store`, skipping
-/// ones it already has (by page). Doesn't prune: do that once after the
-/// last month.
+/// Add a monthly archive's games played by `username` to `store`, as
+/// [`import_months`] does with one month.
 pub fn import_month(
     store: &GameStore,
     json: &str,
     username: &str,
 ) -> Result<ImportReport, ImportError> {
+    import_months(store, &[json], username, KEEP_FINISHED)
+}
+
+/// Add the games `username` played in monthly archive replies to `store`,
+/// skipping ones it already has (by page), and keep the newest `keep`
+/// imported games: a new game older than all of those isn't added (so it
+/// isn't added only to be deleted, again on every import), and older
+/// imports it pushes out are deleted. Games against the bot are never
+/// touched. `added` counts only new games that stay.
+pub fn import_months(
+    store: &GameStore,
+    months: &[&str],
+    username: &str,
+    keep: usize,
+) -> Result<ImportReport, ImportError> {
     if !valid_username(username) {
         return Err(ChessComError::BadUsername(username.trim().to_owned()).into());
     }
-    let games = parse_games(json)?;
-    let mut seen: HashSet<String> = store.urls();
+    let mut parsed = Vec::new();
+    for json in months {
+        parsed.extend(parse_games(json)?);
+    }
+    let mut locked = store.locked();
+    let existing: Vec<SavedGame> = locked
+        .games()
+        .into_iter()
+        .filter(|g| g.kind == GameKind::ChessCom)
+        .collect();
+    let mut seen: HashSet<String> = locked.store().urls();
+    let mut ids: HashSet<String> = locked.games().into_iter().map(|g| g.id).collect();
     let mut report = ImportReport::default();
-    for g in &games {
+    let mut new: Vec<SavedGame> = Vec::new();
+    for g in &parsed {
         if !g.is_standard() {
             report.not_standard += 1;
             continue;
@@ -268,14 +299,27 @@ pub fn import_month(
             continue;
         };
         // Two games with one id (an odd URL): keep the first.
-        if store.load(&saved.id).is_ok() {
+        if !ids.insert(saved.id.clone()) {
             report.already_had += 1;
             continue;
         }
-        store.save(&saved)?;
         seen.insert(g.url.clone());
+        new.push(saved);
+    }
+
+    // The newest `keep` of the imports there are and the new ones.
+    let mut all: Vec<&SavedGame> = existing.iter().chain(new.iter()).collect();
+    all.sort_by(|a, b| newest_first(a, b));
+    let kept: HashSet<&str> = all.iter().take(keep).map(|g| g.id.as_str()).collect();
+    for saved in &new {
+        if !kept.contains(saved.id.as_str()) {
+            report.too_old += 1;
+            continue;
+        }
+        locked.save(saved)?;
         report.added += 1;
     }
+    locked.prune(GameKind::ChessCom, keep);
     Ok(report)
 }
 
@@ -412,7 +456,8 @@ mod tests {
                 added: 3,
                 already_had: 0,
                 not_standard: 1,
-                unreadable: 0
+                unreadable: 0,
+                too_old: 0,
             }
         );
         let again = import_month(&store, MONTH, "TestPlayer").unwrap();
@@ -422,7 +467,8 @@ mod tests {
                 added: 0,
                 already_had: 3,
                 not_standard: 1,
-                unreadable: 0
+                unreadable: 0,
+                too_old: 0,
             }
         );
         let list = store.list();
@@ -430,6 +476,80 @@ mod tests {
         assert_eq!(list[0].id, "chesscom-daily-1000000003", "newest first");
         assert_eq!(list[0].result, Some(PlayerResult::Lost));
         assert!(import_month(&store, MONTH, "bad/name").is_err());
+        let _ = std::fs::remove_dir_all(store.dir());
+    }
+
+    /// A month of `n` rapid wins for testplayer, ending at `first`, `first +
+    /// 10`, ...
+    fn month_of(n: u64, first: u64) -> String {
+        let games: Vec<String> = (0..n)
+            .map(|i| {
+                format!(
+                    r#"{{"url": "https://www.chess.com/game/live/{id}",
+  "pgn": "[White \"testplayer\"]\n[Black \"rival\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0\n",
+  "end_time": {end}, "time_class": "blitz", "rules": "chess",
+  "white": {{"rating": 800, "result": "win", "username": "testplayer"}},
+  "black": {{"rating": 800, "result": "checkmated", "username": "rival"}}}}"#,
+                    id = 5_000_000 + first + i,
+                    end = first + 10 * i,
+                )
+            })
+            .collect();
+        format!(r#"{{"games": [{}]}}"#, games.join(","))
+    }
+
+    fn bot_game(id: &str, ended: u64) -> SavedGame {
+        let mut g = crate::games::tests::finished(id, ended);
+        g.kind = GameKind::Played;
+        g.url = None;
+        g.opponent = Opponent {
+            bot_level: Some(900),
+            ..Opponent::default()
+        };
+        g
+    }
+
+    #[test]
+    fn imports_keep_their_own_newest_and_never_touch_bot_games() {
+        let store = temp_store("chesscom-keep");
+        // Three older games against the bot, one unfinished.
+        store.save(&bot_game("play-1", 10)).unwrap();
+        store.save(&bot_game("play-2", 20)).unwrap();
+        let mut on = bot_game("play-3", 30);
+        on.result = None;
+        on.ended = None;
+        store.save(&on).unwrap();
+
+        // Five new games, keeping four imports: the oldest isn't added.
+        let month = month_of(5, 1_000);
+        let first = import_months(&store, &[&month], "testplayer", 4).unwrap();
+        assert_eq!((first.added, first.too_old, first.already_had), (4, 1, 0));
+        let kinds = |k| store.games().into_iter().filter(|g| g.kind == k).count();
+        assert_eq!(kinds(GameKind::ChessCom), 4);
+        assert_eq!(kinds(GameKind::Played), 3, "bot games stay");
+
+        // Importing again adds nothing and deletes nothing.
+        let again = import_months(&store, &[&month], "testplayer", 4).unwrap();
+        assert_eq!((again.added, again.too_old, again.already_had), (0, 1, 4));
+        assert_eq!(kinds(GameKind::ChessCom), 4);
+
+        // Newer games push out the oldest imports, except one being recorded.
+        let oldest_kept = "chesscom-live-5001001";
+        assert!(store.load(oldest_kept).is_ok());
+        assert!(store.claim_recording(oldest_kept).unwrap());
+        let newer = month_of(2, 2_000);
+        let third = import_months(&store, &[&newer, &month], "testplayer", 4).unwrap();
+        assert_eq!((third.added, third.too_old), (2, 1));
+        assert!(
+            store.load(oldest_kept).is_ok(),
+            "its recording is under way"
+        );
+        assert_eq!(kinds(GameKind::ChessCom), 5);
+        assert_eq!(kinds(GameKind::Played), 3);
+        store.finish_recording(oldest_kept, true).unwrap();
+        assert_eq!(store.prune(4), 1);
+        assert!(store.load(oldest_kept).is_err());
+        assert_eq!(store.unfinished().unwrap().id, "play-3");
         let _ = std::fs::remove_dir_all(store.dir());
     }
 }
