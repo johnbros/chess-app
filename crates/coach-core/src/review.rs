@@ -341,7 +341,15 @@ pub fn judge_with(
     } else {
         best_story.value()
     };
-    let stake = if played_best { 0 } else { (best_value - played_story.value()).max(0) };
+    let mate_at_stake = (best_story.value() == 100 && played_story.value() < 100)
+        || (played_story.value() == -100 && best_story.value() > -100);
+    let stake = if played_best {
+        0
+    } else if mate_at_stake {
+        100
+    } else {
+        (best_value - played_story.value()).max(0)
+    };
     let verdict = concrete_verdict(loss, cp_loss, stake, played_best, &played_story, &best_story);
 
     MoveJudgement {
@@ -548,7 +556,23 @@ pub fn judge_move(
     let ply = Ply { index: 0, before: pos.clone(), mv, after, last: None };
     let before_analysis = analyse(engine, &ply.before, options)?;
     let after_analysis = analyse(engine, &ply.after, options)?;
-    Ok(judge(&ply, &before_analysis, &after_analysis))
+    // Search on from lines that stop mid-exchange, as a full review does,
+    // so the verdict is the same as the review's for this move.
+    let mut extra: HashMap<String, Vec<String>> = HashMap::new();
+    let mut j = judge(&ply, &before_analysis, &after_analysis);
+    for _ in 0..LINE_EXTENSIONS {
+        let todo: Vec<Chess> =
+            unfinished_ends(&j).into_iter().filter(|p| !extra.contains_key(&position_key(p))).collect();
+        if todo.is_empty() {
+            break;
+        }
+        for pos in todo {
+            let a = analyse_with(engine, &pos, &options.limits, 1)?;
+            extra.insert(position_key(&pos), a.best().map(|l| l.pv.clone()).unwrap_or_default());
+        }
+        j = judge_with(&ply, &before_analysis, &after_analysis, &|p| extra.get(&position_key(p)).cloned());
+    }
+    Ok(j)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -958,9 +982,11 @@ impl LiveReview {
                         next.play_unchecked(reply);
                         history.push(next);
                         let rest = story::settle_with(&history, mover, &mut |h| model.likely_move(h, level));
-                        let mut line = vec![UciMove::from_standard(reply).to_string()];
+                        // Counted from before the move, like the stake: a
+                        // capture made by the move itself counts too.
+                        let mut line = vec![j.played.uci.clone(), UciMove::from_standard(reply).to_string()];
                         line.extend(rest.uci);
-                        let s = story::settle_line(after, &line, mover);
+                        let s = story::settle_line(&self.positions[ply], &line, mover);
                         s.value() <= best_value - (j.stake + 1) / 2
                     };
                     if hits {
@@ -971,7 +997,12 @@ impl LiveReview {
             });
             let likely_line = (is_key && !after.is_game_over()).then(|| {
                 let mover: Color = j.mover.into();
-                story::settle_with(after_history, mover, &mut |h| model.likely_move(h, level))
+                let rest = story::settle_with(after_history, mover, &mut |h| model.likely_move(h, level));
+                // The moves start after the move played; the material counts
+                // from before it, so a capture made by the move is included.
+                let mut line = vec![j.played.uci.clone()];
+                line.extend(rest.uci);
+                story::settle_line(&self.positions[ply], &line, mover).without_first_move()
             });
             let view = HumanView { pick, played_chance, find_chance, punish_chance, likely_line };
             if let Some(j) = self.judgements[ply].as_mut() {

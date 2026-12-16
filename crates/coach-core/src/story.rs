@@ -95,6 +95,17 @@ impl LineStory {
 
     /// The moves after the first `n`, as a story of their own (same counts,
     /// since they are kept for the whole line).
+    /// The same story with its first move left out of the moves shown (the
+    /// material still counts it): for a line that starts with a move the
+    /// reader already knows.
+    pub fn without_first_move(mut self) -> LineStory {
+        if !self.san.is_empty() {
+            self.san.remove(0);
+            self.uci.remove(0);
+        }
+        self
+    }
+
     pub fn san_from(&self, n: usize) -> Vec<String> {
         self.san.iter().skip(n).cloned().collect()
     }
@@ -152,7 +163,13 @@ pub fn settle_line(start: &Chess, line: &[String], side: Color) -> LineStory {
 
     let mut cut = moves.len();
     let mut end = LineEnd::Unfinished;
+    // A checkmate anywhere in the line is the story, however quiet the moves
+    // before it.
+    let mate_at = positions.iter().position(Chess::is_checkmate);
     for (i, pos) in positions.iter().enumerate().skip(1) {
+        if mate_at.is_some() && Some(i) != mate_at {
+            continue;
+        }
         if pos.is_checkmate() {
             cut = i;
             end = LineEnd::Checkmate;
@@ -400,6 +417,16 @@ mod tests {
         let s = settle_line(&p, &line("e2e4 e7e5 g1f3 b8c6 f1c4 g8f6 d2d3 f8c5 e1g1 d7d6"), Color::White);
         assert_eq!(s.end, LineEnd::Quiet);
         assert_eq!(s.san.len(), 6);
+    }
+
+    #[test]
+    fn a_mate_after_quiet_moves_is_still_shown() {
+        // Six quiet moves, then the queen mates: the line is not cut at six.
+        let p = Chess::default();
+        let s = settle_line(&p, &line("f2f3 e7e5 a2a3 d7d5 b2b3 f8c5 g2g4 d8h4"), Color::Black);
+        assert_eq!(s.end, LineEnd::Checkmate);
+        assert_eq!(s.san.len(), 8);
+        assert_eq!(s.value(), 100);
     }
 
     #[test]

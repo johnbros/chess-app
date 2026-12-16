@@ -1144,7 +1144,10 @@ fn print_moment(m: &MoveJudgement, explanation: Option<&Explanation>) {
             println!("    ...which comes to: {}", outcome_line(s));
         }
     }
-    if m.stake > 0 {
+    if m.stake >= 100 {
+        let allows = m.played_story.as_ref().is_some_and(|s| s.value() == -100);
+        println!("    {}", if allows { "Allows checkmate" } else { "Misses a checkmate" });
+    } else if m.stake > 0 {
         println!("    Gives away: {} compared with the better move", stake_words(m.stake));
     }
     if !m.game_next.is_empty() && m.verdict.is_error() {
@@ -1211,7 +1214,7 @@ fn outcome_line(s: &coach_core::LineStory) -> String {
 }
 
 fn stake_words(stake: i32) -> String {
-    if stake >= 100 { "checkmate".into() } else { coach_core::explain::material(stake) }
+    coach_core::explain::material(stake)
 }
 
 fn show(s: Score) -> String {
