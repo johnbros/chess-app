@@ -22,7 +22,7 @@
 //! rules and checked against lc0's in the tests.
 //!
 //! The weights are not in the repository: `scripts/fetch-maia.sh` downloads
-//! maia-1100, maia-1500 and maia-1900 into `nets/`.
+//! all nine (maia-1100 to maia-1900, every 100) into `nets/`.
 
 use std::io::Read;
 use std::path::Path;
@@ -155,6 +155,19 @@ impl MaiaNet {
     /// Same, with a softmax temperature (1.0 = as trained; above 1 flatter,
     /// below 1 sharper). A temperature that is not above zero gives all the
     /// mass to the most likely move.
+    /// Every legal move in the last position of `history` with the
+    /// network's raw policy logit (not normalised), in move-generation order.
+    pub fn move_logits(&self, history: &[Chess]) -> Vec<(Move, f32)> {
+        let Some(pos) = history.last() else { return Vec::new() };
+        let legal = pos.legal_moves();
+        if legal.is_empty() {
+            return Vec::new();
+        }
+        let logits = self.policy_logits(history);
+        let flip = pos.turn() == Color::Black;
+        legal.iter().map(|m| (*m, move_index(m, flip).map_or(f32::NEG_INFINITY, |i| logits[i]))).collect()
+    }
+
     pub fn move_probs_with_temperature(&self, history: &[Chess], temperature: f32) -> Vec<(Move, f32)> {
         let Some(pos) = history.last() else { return Vec::new() };
         let legal = pos.legal_moves();
@@ -948,7 +961,7 @@ fn parse_se(bytes: &[u8], filters: usize, encoding: u64) -> Result<SeUnit, MaiaE
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use shakmaty::CastlingMode;
     use shakmaty::fen::Fen;
@@ -1196,6 +1209,21 @@ mod tests {
         let loaded: &'static MaiaNet = Box::leak(Box::new(MaiaNet::load(&path).unwrap()));
         nets.push((name.to_string(), loaded));
         Some(loaded)
+    }
+
+    /// A human model with these networks from `nets/`, or None (and a note)
+    /// when any of them is missing.
+    pub(crate) fn test_model(ratings: &[u16]) -> Option<crate::human::HumanModel> {
+        let mut model = crate::human::HumanModel::new();
+        for r in ratings {
+            let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../nets").join(format!("maia-{r}.pb.gz"));
+            if !path.exists() {
+                eprintln!("skipping: {} not found (run scripts/fetch-maia.sh)", path.display());
+                return None;
+            }
+            model.add(*r, MaiaNet::load(&path).unwrap());
+        }
+        Some(model)
     }
 
     fn top(net: &MaiaNet, history: &[Chess], n: usize) -> Vec<(String, f32)> {

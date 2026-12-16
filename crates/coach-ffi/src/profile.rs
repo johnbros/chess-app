@@ -1,0 +1,278 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+//! The player's skill profile for Swift: a rating estimated from their
+//! reviewed games, strengths by area, and what reads it (the review level,
+//! the bot, the practice window).
+//!
+//! The app keeps the profile as JSON (`SkillTracker::to_json`) and loads it
+//! back on start. See `docs/SKILL.md`.
+
+use std::sync::{Arc, Mutex};
+
+use coach_core::game::Game;
+use coach_core::human as ch;
+use coach_core::profile as cp;
+use coach_core::report::Focus;
+use coach_core::review as cr;
+
+use crate::{CoachError, HumanPlayers, lock};
+use crate::types::{Band, MoveJudgement, Side};
+
+/// The five areas the profile tracks.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum SkillArea {
+    /// Not leaving pieces hanging, seeing the opponent's threats.
+    BlunderCheck,
+    Openings,
+    Tactics,
+    /// Turning a winning position into a win.
+    Converting,
+    Endgames,
+}
+
+impl SkillArea {
+    fn from_focus(f: Focus) -> SkillArea {
+        match f {
+            Focus::BlunderCheck => SkillArea::BlunderCheck,
+            Focus::OpeningPrinciples => SkillArea::Openings,
+            Focus::Tactics => SkillArea::Tactics,
+            Focus::Converting => SkillArea::Converting,
+            Focus::Endgames => SkillArea::Endgames,
+        }
+    }
+}
+
+/// The area's name for people.
+#[uniffi::export]
+pub fn skill_area_name(area: SkillArea) -> String {
+    match area {
+        SkillArea::BlunderCheck => "Checking for blunders",
+        SkillArea::Openings => "Openings",
+        SkillArea::Tactics => "Tactics",
+        SkillArea::Converting => "Winning won positions",
+        SkillArea::Endgames => "Endgames",
+    }
+    .to_owned()
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Standing {
+    Strength,
+    AboutYourLevel,
+    NeedsWork,
+    NotEnoughYet,
+}
+
+impl From<cp::Standing> for Standing {
+    fn from(s: cp::Standing) -> Self {
+        match s {
+            cp::Standing::Strength => Standing::Strength,
+            cp::Standing::AboutYourLevel => Standing::AboutYourLevel,
+            cp::Standing::NeedsWork => Standing::NeedsWork,
+            cp::Standing::NotEnoughYet => Standing::NotEnoughYet,
+        }
+    }
+}
+
+/// A rating with its range: 80% of the belief lies between `low` and `high`.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct RatingEstimate {
+    pub rating: u16,
+    pub low: u16,
+    pub high: u16,
+    /// "This or more": the moves look like Maia's strongest network, and
+    /// only results against a strong bot can say how much more.
+    pub at_least: bool,
+}
+
+impl From<cp::RatingEstimate> for RatingEstimate {
+    fn from(e: cp::RatingEstimate) -> Self {
+        RatingEstimate { rating: e.rating, low: e.low, high: e.high, at_least: e.at_least }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct AreaSkill {
+    pub area: SkillArea,
+    /// Nil until the area has enough moves.
+    pub estimate: Option<RatingEstimate>,
+    pub standing: Standing,
+    pub moves: u32,
+    /// Share of those moves that were inaccuracies or worse.
+    pub error_rate: f32,
+    pub blunders: u32,
+}
+
+/// The profile as the app reads it.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct SkillSummary {
+    pub overall: RatingEstimate,
+    /// Where the rating sits against Maia's range (1100 to 1900).
+    pub band: Band,
+    pub games: u32,
+    pub moves: u32,
+    /// Games with a result against an opponent of known strength.
+    pub rated_results: u32,
+    pub seed_rating: Option<u16>,
+    pub seed_source: Option<String>,
+    /// Change over the last 10 games, once there are 15.
+    pub trend: Option<i32>,
+    /// Weakest first; areas without enough games last.
+    pub areas: Vec<AreaSkill>,
+}
+
+impl From<cp::SkillSummary> for SkillSummary {
+    fn from(s: cp::SkillSummary) -> Self {
+        SkillSummary {
+            overall: s.overall.into(),
+            band: s.band.into(),
+            games: s.games,
+            moves: s.moves,
+            rated_results: s.rated_results,
+            seed_rating: s.seed.as_ref().map(|x| x.rating),
+            seed_source: s.seed.map(|x| x.source),
+            trend: s.trend,
+            areas: s
+                .areas
+                .into_iter()
+                .map(|a| AreaSkill {
+                    area: SkillArea::from_focus(a.area),
+                    estimate: a.estimate.map(Into::into),
+                    standing: a.standing.into(),
+                    moves: a.moves,
+                    error_rate: a.error_rate,
+                    blunders: a.blunders,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// How the bot plays at a level.
+#[derive(Clone, Debug, PartialEq, uniffi::Enum)]
+pub enum BotPlayer {
+    /// Sample moves from this Maia network: plays like a person, mistakes
+    /// included.
+    Maia { network: u16, temperature: f32 },
+    /// Stockfish held to `elo` (UCI_LimitStrength), or at full strength.
+    Stockfish { elo: Option<u16> },
+}
+
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct BotSettings {
+    /// The level the bot plays at; pass it as `ReviewOptions.opponent_level`
+    /// when reviewing a game against it.
+    pub rating: u16,
+    pub player: BotPlayer,
+    pub band: Band,
+}
+
+impl From<cp::BotSettings> for BotSettings {
+    fn from(b: cp::BotSettings) -> Self {
+        BotSettings {
+            rating: b.rating,
+            player: match b.player {
+                cp::BotPlayer::Maia { network, temperature } => BotPlayer::Maia { network, temperature },
+                cp::BotPlayer::Stockfish { elo } => BotPlayer::Stockfish { elo },
+            },
+            band: b.band.into(),
+        }
+    }
+}
+
+/// The player's skill profile. Load it from the saved JSON (or start a new
+/// one), record each reviewed game, and save it again.
+#[derive(uniffi::Object)]
+pub struct SkillTracker {
+    inner: Mutex<cp::SkillProfile>,
+}
+
+#[uniffi::export]
+impl SkillTracker {
+    /// A profile from saved JSON, or a new empty one when `json` is nil.
+    #[uniffi::constructor]
+    pub fn new(json: Option<String>) -> Result<Arc<Self>, CoachError> {
+        let profile = match json {
+            Some(j) => cp::SkillProfile::from_json(&j).map_err(|e| CoachError::BadPgn {
+                message: format!("couldn't read the skill profile: {e}"),
+            })?,
+            None => cp::SkillProfile::new(),
+        };
+        Ok(Arc::new(SkillTracker { inner: Mutex::new(profile) }))
+    }
+
+    pub fn to_json(&self) -> String {
+        lock(&self.inner).to_json()
+    }
+
+    /// A rating the player gives to start from (say their chess.com rapid
+    /// rating), or nil to clear it. Games count more as they come in.
+    pub fn set_seed(&self, rating: Option<u16>, source: String) {
+        lock(&self.inner).set_seed(rating.map(|rating| cp::Seed { rating, source }));
+    }
+
+    /// Record a reviewed game: `pgn` is the game, `judgements` the review's
+    /// moves (`GameReview.moves`), `side` the side the player played.
+    /// `opponent_rating` is the opponent's rating on the app's scale, or the
+    /// bot's level with `against_bot`; nil when unknown (ratings from another
+    /// site may be on another scale, so only pass those the player confirms).
+    pub fn record_game(
+        &self,
+        pgn: String,
+        judgements: Vec<MoveJudgement>,
+        side: Side,
+        players: Arc<HumanPlayers>,
+        opponent_rating: Option<u16>,
+        against_bot: bool,
+    ) -> Result<(), CoachError> {
+        let game = Game::from_pgn(&pgn)?;
+        let moves: Vec<cr::MoveJudgement> = judgements.into_iter().map(Into::into).collect();
+        let ev = cp::game_evidence(
+            &game,
+            &moves,
+            side.into(),
+            &players.inner,
+            opponent_rating.map(|r| (r, against_bot)),
+        );
+        lock(&self.inner).add_game(ev);
+        Ok(())
+    }
+
+    /// Games recorded (the newest 100 are kept).
+    pub fn game_count(&self) -> u32 {
+        lock(&self.inner).games.len() as u32
+    }
+
+    pub fn summary(&self) -> SkillSummary {
+        lock(&self.inner).summary().into()
+    }
+
+    /// The level reviews and explanations are pitched at.
+    pub fn level(&self) -> u16 {
+        lock(&self.inner).summary().level()
+    }
+
+    /// The bot to play against: a little above the player's level.
+    pub fn bot(&self, players: Arc<HumanPlayers>) -> Option<BotSettings> {
+        let level = cp::bot_level(&lock(&self.inner).summary());
+        cp::bot_for(level, &players.inner).map(Into::into)
+    }
+
+    /// The rating range practice positions are drawn from (a little below to
+    /// a little above the player's level), as [low, high].
+    pub fn practice_window(&self) -> Vec<u16> {
+        let (lo, hi) = cp::practice_window(&lock(&self.inner).summary());
+        vec![lo, hi]
+    }
+}
+
+/// The bot for a chosen level (to let the player pick one).
+#[uniffi::export]
+pub fn bot_for_level(level: u16, players: Arc<HumanPlayers>) -> Option<BotSettings> {
+    cp::bot_for(level, &players.inner).map(Into::into)
+}
+
+/// Which band a level is in, and so what judges it there.
+#[uniffi::export]
+pub fn band_for_level(level: u16, players: Arc<HumanPlayers>) -> Option<Band> {
+    players.inner.pick(level).map(|p: ch::HumanPick| p.band.into())
+}

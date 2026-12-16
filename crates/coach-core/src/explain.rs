@@ -28,7 +28,34 @@ use crate::words::{self, Form};
 /// lines in plain words.
 /// 3: lines followed until they settle, what they come to in material,
 /// and how players at the reader's level play the moment.
-pub const EXPLAIN_SCHEMA_VERSION: u32 = 3;
+/// 4: how much to spell out ([`Detail`], from the reader's level), and the
+/// opponent's level when it differs from the reader's.
+pub const EXPLAIN_SCHEMA_VERSION: u32 = 4;
+
+/// How much an explanation spells out, from the reader's level.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Detail {
+    /// Newer players (under 1000): walk through the moves one by one, and
+    /// give the habit that would have caught it.
+    Full,
+    /// The usual: what happened and why, with the habit tip.
+    #[default]
+    Standard,
+    /// Stronger players (1600 and up): the point and the better idea, no
+    /// habit tip.
+    Brief,
+}
+
+impl Detail {
+    pub fn for_level(level: Option<u16>) -> Detail {
+        match level {
+            Some(l) if l < 1000 => Detail::Full,
+            Some(l) if l >= 1600 => Detail::Brief,
+            _ => Detail::Standard,
+        }
+    }
+}
 
 /// The kind of moment being explained, which picks the explanation's shape.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +121,9 @@ pub struct ExplainRequest {
     pub phase: Phase,
     /// The player's rating, so explainers can pitch the words right.
     pub player_level: Option<u16>,
+    /// How much to spell out, from `player_level`.
+    #[serde(default)]
+    pub detail: Detail,
     /// Write moves in chess notation ("Nxb6"). Off by default: the words
     /// describe moves plainly and the board shows them.
     #[serde(default)]
@@ -166,6 +196,7 @@ impl ExplainRequest {
             concept: j.concept,
             phase: j.phase,
             player_level,
+            detail: Detail::for_level(player_level),
             notation: false,
             kind: MomentKind::GoodMove,
             player: None,
@@ -255,7 +286,12 @@ impl Explainer for TemplateExplainer {
             (ExplainFocus::Miss, true) => explain_miss(r),
             (ExplainFocus::GoodMove, true) => explain_good(r),
         };
-        Ok(Explanation { text, tip: tip(r), explainer: self.id().to_owned() })
+        let text = match r.detail {
+            Detail::Full if r.focus == ExplainFocus::Miss && !r.notation => walk_through(r, text),
+            _ => text,
+        };
+        let tip = if r.detail == Detail::Brief { None } else { tip(r) };
+        Ok(Explanation { text, tip, explainer: self.id().to_owned() })
     }
 }
 
@@ -314,6 +350,17 @@ fn plain_context(r: &ExplainRequest) -> Option<(Chess, Color)> {
 fn move_words(pos: &Chess, reader: Color, mv: &str, form: Form) -> Option<String> {
     let m = words::parse_any(pos, mv)?;
     Some(words::describe_move(pos, m, reader, None, form))
+}
+
+/// For newer players: the first moves of what happens after the move, one
+/// by one, unless the text already walks through them.
+fn walk_through(r: &ExplainRequest, text: String) -> String {
+    let steps: Vec<&String> = r.played_line_words.iter().take(3).collect();
+    if steps.len() < 2 || text.contains(steps[1].trim_end_matches('.')) {
+        return text;
+    }
+    let said: Vec<&str> = steps.iter().map(|s| s.as_str()).collect();
+    format!("{text} Step by step: {}", said.join(" "))
 }
 
 fn plain_miss(r: &ExplainRequest) -> String {
@@ -673,7 +720,12 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
         .map(|l| format!(" The player is rated about {l}; pitch the words for that level."))
         .unwrap_or_default();
     let rules = if r.notation { MODEL_NOTATION_RULES } else { MODEL_PLAIN_RULES };
-    let instructions = format!("{MODEL_INSTRUCTIONS}\n\n{rules}\n\n{who}{level}");
+    let detail = match r.detail {
+        Detail::Full => " They are new to the game: walk through what happens move by move, and say in plain words what any chess idea means (like a fork or a pin).",
+        Detail::Standard => "",
+        Detail::Brief => " They are experienced: keep it to two sentences, the point and the better idea, and skip the basics.",
+    };
+    let instructions = format!("{MODEL_INSTRUCTIONS}\n\n{rules}\n\n{who}{level}{detail}");
 
     let mut p = format!("{}\n", kind_words(r, &v));
     // Material, not the engine's winning chances: "winning" means little
@@ -779,6 +831,28 @@ fn end_words(s: &LineStory, v: &Voice) -> Option<String> {
     Some(format!("{}.", words::capitalize(&text)))
 }
 
+/// Who would answer the move, as the subject of "... spot how to take
+/// advantage": the reader's opponents at their level, stronger or weaker
+/// ones (a game against the bot), or the reader when the move is the
+/// opponent's.
+fn punisher_words(r: &ExplainRequest, v: &Voice) -> &'static str {
+    let Some(h) = &r.human else { return "Opponents at about this level" };
+    if !v.mine {
+        return "Players at about your level";
+    }
+    let Some(o) = &h.opponent else { return "Opponents at about this level" };
+    let reader = r.player_level.unwrap_or(h.pick.level);
+    if o.engine_share >= 0.5 {
+        "Strong opponents, like a strong bot,"
+    } else if o.level >= reader + 150 {
+        "Stronger opponents"
+    } else if o.level + 150 <= reader {
+        "Newer players"
+    } else {
+        "Opponents at about this level"
+    }
+}
+
 /// Sentences on how players at the reader's level handle this moment, and
 /// what happened in the game, from the reader's side.
 fn human_lines(r: &ExplainRequest, v: &Voice) -> Vec<String> {
@@ -786,7 +860,8 @@ fn human_lines(r: &ExplainRequest, v: &Voice) -> Vec<String> {
     if let Some(h) = &r.human {
         if let Some(p) = h.punish_chance.filter(|_| r.stake > 0) {
             out.push(v.fill(&format!(
-                "Opponents at about this level {} spot how to take advantage of this move.",
+                "{} {} spot how to take advantage of this move.",
+                punisher_words(r, v),
                 chance_words(p)
             )));
         }
@@ -828,19 +903,29 @@ fn human_sentence(r: &ExplainRequest, v: &Voice) -> Option<String> {
         .filter(|_| matches!(r.miss, Some(MissKind::MissedTactic | MissKind::MissedMate)));
     match (punish, r.punished_in_game, find) {
         (Some(p), Some(false), _) => Some(v.fill(&format!(
-            "{{They}} missed it in the game, {} opponents at about this level {} spot it.",
+            "{{They}} missed it in the game, {} {} {} spot it.",
             if p >= 0.4 { "but" } else { "and" },
+            lower_first(punisher_words(r, v)),
             chance_words(p)
         ))),
         (Some(p), Some(true), _) => Some(v.fill(&format!(
-            "{{They}} spotted it in the game, and opponents at about this level {} do.",
+            "{{They}} spotted it in the game, and {} {} do.",
+            lower_first(punisher_words(r, v)),
             chance_words(p)
         ))),
         (Some(p), None, _) => {
-            Some(format!("Opponents at about this level {} spot how to take advantage of it.", chance_words(p)))
+            Some(format!("{} {} spot how to take advantage of it.", punisher_words(r, v), chance_words(p)))
         }
         (None, _, Some(p)) => Some(format!("Players at about this level {} find this.", chance_words(p))),
         _ => None,
+    }
+}
+
+fn lower_first(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_lowercase().collect::<String>() + c.as_str(),
+        None => String::new(),
     }
 }
 
@@ -1441,8 +1526,21 @@ mod tests {
         );
         let mut req = ExplainRequest::from_judgement(&j, Some(800));
         assert_eq!(req.focus, ExplainFocus::Miss);
+        // A newer player gets the moves walked through.
+        assert_eq!(req.detail, Detail::Full);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert_eq!(
+            text,
+            "This lets them checkmate you. A better move was to push your pawn, which stops their checkmate threat. \
+             Step by step: You move your knight. They take your pawn with their queen. Checkmate!"
+        );
+        req.detail = Detail::Standard;
         let text = TemplateExplainer.explain(&req).unwrap().text;
         assert_eq!(text, "This lets them checkmate you. A better move was to push your pawn, which stops their checkmate threat.");
+        // A stronger player gets no habit tip.
+        assert!(TemplateExplainer.explain(&req).unwrap().tip.is_some());
+        req.detail = Detail::Brief;
+        assert!(TemplateExplainer.explain(&req).unwrap().tip.is_none());
         req.notation = true;
         let text = TemplateExplainer.explain(&req).unwrap().text;
         assert_eq!(text, "Nf6 lets your opponent force checkmate, starting with Qxf7#. g6 was better, for example g6 Qf3.");

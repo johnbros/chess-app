@@ -61,7 +61,7 @@ fn explanations_from_a_judgement() {
     let core_req = CoreRequest::from_judgement(&ng5_judgement(), Some(750));
     let json = explain_request_json(req.clone()).unwrap();
     assert_eq!(json, serde_json::to_string(&core_req).unwrap());
-    assert!(json.contains("\"schema_version\":3"));
+    assert!(json.contains("\"schema_version\":4"));
 
     let text = template_explanation(req.clone()).unwrap();
     assert_eq!(text.explainer, "template");
@@ -290,4 +290,37 @@ fn reviews_a_game_with_a_real_engine() {
     let lines = analyse_position(engine, nf6.fen_before, shallow().limits, 2).unwrap();
     assert_eq!(lines.len(), 2);
     assert_eq!(lines[0].uci.len(), lines[0].san.len());
+}
+
+#[test]
+fn skill_tracker_starts_empty_and_round_trips() {
+    let t = SkillTracker::new(None).unwrap();
+    assert_eq!(t.game_count(), 0);
+    t.set_seed(Some(800), "chess.com rapid".into());
+    let s = t.summary();
+    assert_eq!(s.seed_rating, Some(800));
+    assert_eq!(s.areas.len(), 5);
+    assert!((700..=900).contains(&s.overall.rating), "{s:?}");
+    let back = SkillTracker::new(Some(t.to_json())).unwrap();
+    assert_eq!(back.summary(), s);
+    assert!(SkillTracker::new(Some("not json".into())).is_err());
+}
+
+#[test]
+fn skill_tracker_records_a_game() {
+    let nets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nets");
+    let Ok(players) = HumanPlayers::load(nets.into()) else { return };
+    let pgn = "[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 d6 3. Ng5 Qxg5 1-0";
+    let mut judgements: Vec<MoveJudgement> = Vec::new();
+    let mut j: MoveJudgement = ng5_judgement().into();
+    j.ply = 4;
+    judgements.push(j);
+    let t = SkillTracker::new(None).unwrap();
+    t.record_game(pgn.into(), judgements, Side::White, players.clone(), Some(900), true).unwrap();
+    let s = t.summary();
+    assert_eq!(s.games, 1);
+    assert_eq!(s.moves, 1);
+    assert_eq!(s.rated_results, 1);
+    assert!(t.bot(players.clone()).is_some());
+    assert_eq!(band_for_level(2200, players), Some(Band::AboveMaia));
 }

@@ -1,7 +1,7 @@
 //! `coach`: review a chess game from a PGN file, or judge one move.
 
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -62,8 +62,78 @@ enum Command {
         /// Don't use Maia even if its networks are there.
         #[arg(long)]
         no_maia: bool,
+        /// With --side: your opponent's rating (or the bot's level). Your
+        /// mistakes are then judged by whether an opponent this strong would
+        /// punish them. Defaults to --level.
+        #[arg(long, requires = "side")]
+        opponent_level: Option<u16>,
         #[command(flatten)]
         engine: EngineArgs,
+    },
+    /// Estimate a player's rating and strengths by area from their games,
+    /// and show what the app would do with it: lesson order, practice
+    /// window, bot strength.
+    Profile {
+        /// PGN files with the player's games, oldest first.
+        #[arg(required = true)]
+        pgn: Vec<PathBuf>,
+        /// The player, matched against the White and Black headers.
+        /// Defaults to the name in the most games.
+        #[arg(long, conflicts_with = "side")]
+        player: Option<String>,
+        /// Use this side in every game instead of a named player.
+        #[arg(long, value_enum)]
+        side: Option<SideArg>,
+        /// A rating to start from (e.g. your chess.com rating).
+        #[arg(long)]
+        seed: Option<u16>,
+        /// Where --seed came from.
+        #[arg(long, default_value = "given")]
+        seed_source: String,
+        /// The opponents' rating on the app's scale, to count results too
+        /// (header ratings are not used: they may be on another site's scale).
+        #[arg(long)]
+        opponent_rating: Option<u16>,
+        /// The opponent was the app's bot (with --opponent-rating as its level).
+        #[arg(long, requires = "opponent_rating")]
+        bot: bool,
+        /// Start from this saved profile (JSON) instead of an empty one.
+        #[arg(long)]
+        load: Option<PathBuf>,
+        /// Save the profile (JSON) here afterwards.
+        #[arg(long)]
+        save: Option<PathBuf>,
+        /// Folder of lesson units, for the lesson order.
+        #[arg(long, default_value = "lessons")]
+        lessons: PathBuf,
+        /// Folder with the Maia networks.
+        #[arg(long, default_value = "nets")]
+        maia: PathBuf,
+        /// Print the summary as JSON.
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
+    /// Play games between two Maia networks, sampling their moves (as the
+    /// bot does), and print them as PGN: test games at a known level.
+    MaiaGames {
+        /// White's level.
+        #[arg(long)]
+        white: u16,
+        /// Black's level.
+        #[arg(long)]
+        black: u16,
+        #[arg(long, default_value_t = 1)]
+        games: usize,
+        /// Random seed, so the games can be made again.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Stop a game after this many moves (result "*").
+        #[arg(long, default_value_t = 80)]
+        max_moves: usize,
+        #[arg(long, default_value = "nets")]
+        maia: PathBuf,
     },
     /// Report patterns over many games: how openings go, which move decided
     /// each game, kinds of misses by phase, endgames and finishing won games.
@@ -246,7 +316,28 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Review { pgn, side, moments, deepen, you, json, model_prompt, maia, no_maia, engine } => {
+        Command::Profile {
+            pgn,
+            player,
+            side,
+            seed,
+            seed_source,
+            opponent_rating,
+            bot,
+            load,
+            save,
+            lessons,
+            maia,
+            json,
+            engine,
+        } => {
+            let opts = ProfileArgs { player, side: side.map(Side::from), seed, seed_source, opponent_rating, bot, load, save };
+            run_profile(&pgn, opts, &lessons, &maia, json, &engine)?;
+        }
+        Command::MaiaGames { white, black, games, seed, max_moves, maia } => {
+            run_maia_games(white, black, games, seed, max_moves, &maia)?;
+        }
+        Command::Review { pgn, side, moments, deepen, you, json, model_prompt, maia, no_maia, opponent_level, engine } => {
             let text = if pgn.as_os_str() == "-" {
                 std::io::read_to_string(std::io::stdin())?
             } else {
@@ -269,6 +360,7 @@ fn run(cli: Cli) -> Result<()> {
                 side: side.map(Side::from),
                 deepen: deepen.map(SearchLimits::depth),
                 level: reader_level,
+                opponent_level,
             };
             let mut eng = engine.open()?;
             let show_progress = std::io::stderr().is_terminal();
@@ -415,6 +507,243 @@ fn run_report(
 
 /// The name that appears (as White or Black) in the most games, if it's in
 /// more than one game or there is only one game with a single named player.
+struct ProfileArgs {
+    player: Option<String>,
+    side: Option<Side>,
+    seed: Option<u16>,
+    seed_source: String,
+    opponent_rating: Option<u16>,
+    bot: bool,
+    load: Option<PathBuf>,
+    save: Option<PathBuf>,
+}
+
+fn run_profile(
+    files: &[PathBuf],
+    args: ProfileArgs,
+    lessons_dir: &Path,
+    maia: &Path,
+    json: bool,
+    engine: &EngineArgs,
+) -> Result<()> {
+    use coach_core::profile::{self, SkillProfile};
+    let mut games = Vec::new();
+    for path in files {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        for (i, g) in Game::all_from_pgn(&text).into_iter().enumerate() {
+            match g {
+                Ok(g) => games.push(g),
+                Err(e) => eprintln!("skipping game {} in {}: {e}", i + 1, path.display()),
+            }
+        }
+    }
+    let player = match (args.player, args.side) {
+        (Some(p), _) => Some(p),
+        (None, Some(_)) => None,
+        (None, None) => Some(
+            most_common_player(&games)
+                .context("couldn't tell whose games these are: pass --player NAME or --side white|black")?,
+        ),
+    };
+    let selected: Vec<(&Game, Side)> = games
+        .iter()
+        .filter_map(|g| match &player {
+            None => args.side.map(|s| (g, s)),
+            Some(p) => player_side(g, p).map(|s| (g, s)),
+        })
+        .collect();
+    if selected.is_empty() {
+        bail!("none of the games has {} as a player", player.as_deref().unwrap_or("that side"));
+    }
+    let model = coach_core::HumanModel::load_dir(maia)
+        .with_context(|| format!("loading Maia networks from {} (run scripts/fetch-maia.sh)", maia.display()))?;
+    if model.is_empty() {
+        bail!("no Maia networks in {} (run scripts/fetch-maia.sh)", maia.display());
+    }
+    let mut prof = match &args.load {
+        Some(path) => SkillProfile::from_json(
+            &std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?,
+        )?,
+        None => SkillProfile::new(),
+    };
+    if let Some(r) = args.seed {
+        prof.set_seed(Some(profile::Seed { rating: r, source: args.seed_source.clone() }));
+    }
+
+    let mut eng = engine.open()?;
+    let show_progress = std::io::stderr().is_terminal();
+    for (n, (game, s)) in selected.iter().enumerate() {
+        let options =
+            ReviewOptions { limits: engine.limits(), multipv: engine.multipv(), side: Some(*s), ..Default::default() };
+        let review = review::review_game(eng.as_mut(), game, &options, &mut |done, total| {
+            if show_progress {
+                eprint!("\rgame {}/{}: position {done}/{total}   ", n + 1, selected.len());
+                let _ = std::io::stderr().flush();
+            }
+        })?;
+        let opponent = args.opponent_rating.map(|r| (r, args.bot));
+        prof.add_game(profile::game_evidence(game, &review.moves, *s, &model, opponent));
+    }
+    if show_progress {
+        eprintln!();
+    }
+    if let Some(path) = &args.save {
+        std::fs::write(path, prof.to_json()).with_context(|| format!("writing {}", path.display()))?;
+    }
+    let summary = prof.summary();
+    let units: Vec<lesson::Unit> = if lessons_dir.is_dir() {
+        unit_files(&[lessons_dir.to_path_buf()])?.iter().map(load_unit).collect::<Result<_>>()?
+    } else {
+        Vec::new()
+    };
+    let plan = profile::lesson_plan(&summary, &units);
+    let bot = profile::bot_for(profile::bot_level(&summary), &model);
+    if json {
+        #[derive(Serialize)]
+        struct Out<'a> {
+            player: Option<&'a str>,
+            summary: &'a profile::SkillSummary,
+            lesson_plan: &'a [profile::PlannedUnit],
+            practice_window: (u16, u16),
+            bot: Option<profile::BotSettings>,
+        }
+        return print_json(&Out {
+            player: player.as_deref(),
+            summary: &summary,
+            lesson_plan: &plan,
+            practice_window: profile::practice_window(&summary),
+            bot,
+        });
+    }
+    print_profile(player.as_deref(), &summary, &plan, bot.as_ref());
+    Ok(())
+}
+
+fn print_profile(
+    player: Option<&str>,
+    s: &coach_core::profile::SkillSummary,
+    plan: &[coach_core::profile::PlannedUnit],
+    bot: Option<&coach_core::profile::BotSettings>,
+) {
+    use coach_core::profile::{self, BotPlayer};
+    println!("Skill profile{}", player.map(|p| format!(" for {p}")).unwrap_or_default());
+    println!(
+        "  Rating: about {}{} (likely {} to {}), from {} game{} ({} moves){}",
+        s.overall.rating,
+        if s.overall.at_least { " or more" } else { "" },
+        s.overall.low,
+        s.overall.high,
+        s.games,
+        if s.games == 1 { "" } else { "s" },
+        s.moves,
+        s.seed.as_ref().map(|d| format!(", started from {} ({})", d.rating, d.source)).unwrap_or_default()
+    );
+    println!("  Judged with: {}", s.band.name());
+    if let Some(t) = s.trend {
+        println!("  Change over the last 10 games: {t:+}");
+    }
+    println!("  By area, weakest first:");
+    for a in &s.areas {
+        let est = a.estimate.as_ref().map(|e| format!("about {} ({}-{})", e.rating, e.low, e.high));
+        println!(
+            "    {:<26} {:<22} {:<20} {} moves, {:.0}% inaccurate or worse, {} blunder{}",
+            a.area.name(),
+            a.standing.name(),
+            est.unwrap_or_else(|| "-".into()),
+            a.moves,
+            a.error_rate * 100.0,
+            a.blunders,
+            if a.blunders == 1 { "" } else { "s" }
+        );
+    }
+    if !plan.is_empty() {
+        println!("  Lesson order:");
+        for (i, u) in plan.iter().enumerate() {
+            let fit = match u.fit {
+                profile::Fit::Now => "now",
+                profile::Fit::Review => "review",
+                profile::Fit::Later => "later",
+            };
+            println!("    {}. Unit {}: {} ({fit})", i + 1, u.number, u.title);
+        }
+    }
+    let (low, high) = profile::practice_window(s);
+    println!("  Practice positions rated {low} to {high}");
+    if let Some(b) = bot {
+        let how = match &b.player {
+            BotPlayer::Maia { network, temperature } if *temperature > 1.0 => {
+                format!("Maia {network}, made more random (x{temperature:.2})")
+            }
+            BotPlayer::Maia { network, .. } => format!("Maia {network}"),
+            BotPlayer::Stockfish { elo: Some(e) } => format!("Stockfish held to {e}"),
+            BotPlayer::Stockfish { elo: None } => "Stockfish at full strength".into(),
+        };
+        println!("  Bot: plays at {} ({how})", b.rating);
+    }
+}
+
+fn run_maia_games(white: u16, black: u16, games: usize, seed: u64, max_moves: usize, maia: &Path) -> Result<()> {
+    use shakmaty::{Color, KnownOutcome, Outcome, Position};
+    let model = coach_core::HumanModel::load_dir(maia)
+        .with_context(|| format!("loading Maia networks from {}", maia.display()))?;
+    if model.is_empty() {
+        bail!("no Maia networks in {} (run scripts/fetch-maia.sh)", maia.display());
+    }
+    // xorshift64*: small, and the same games for the same seed everywhere.
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut random = move || {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    for n in 0..games {
+        let mut history = vec![Chess::default()];
+        let mut sans = Vec::new();
+        while sans.len() < max_moves * 2 {
+            let pos = history.last().unwrap().clone();
+            if pos.is_game_over() {
+                break;
+            }
+            let level = if pos.turn() == Color::White { white } else { black };
+            let probs = model.move_probs(&history, level);
+            let mut r = random();
+            let mut pick = probs[0].0;
+            for (m, p) in &probs {
+                if r < *p {
+                    pick = *m;
+                    break;
+                }
+                r -= p;
+            }
+            sans.push(San::from_move(&pos, pick).to_string());
+            let mut next = pos;
+            next.play_unchecked(pick);
+            history.push(next);
+        }
+        let end = history.last().unwrap();
+        let result = match end.outcome() {
+            Outcome::Known(KnownOutcome::Decisive { winner: Color::White }) => "1-0",
+            Outcome::Known(KnownOutcome::Decisive { winner: Color::Black }) => "0-1",
+            Outcome::Known(KnownOutcome::Draw) => "1/2-1/2",
+            Outcome::Unknown => "*",
+        };
+        println!("[Event \"Maia {white} v Maia {black}, game {}\"]", n + 1);
+        println!("[White \"Maia {white}\"]\n[Black \"Maia {black}\"]\n[Result \"{result}\"]\n");
+        let mut text = String::new();
+        for (i, san) in sans.iter().enumerate() {
+            if i % 2 == 0 {
+                text.push_str(&format!("{}. ", i / 2 + 1));
+            }
+            text.push_str(san);
+            text.push(' ');
+        }
+        text.push_str(result);
+        println!("{text}\n");
+    }
+    Ok(())
+}
+
 fn most_common_player(games: &[Game]) -> Option<String> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for g in games {

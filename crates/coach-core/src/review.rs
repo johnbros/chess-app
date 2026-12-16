@@ -46,6 +46,13 @@ pub struct ReviewOptions {
     /// better move and to punish the one played.
     #[serde(default)]
     pub level: Option<u16>,
+    /// The rating of the reader's opponent: another player, or the bot's
+    /// strength. With `side` set, the opponent's moves are judged at this
+    /// level, and the reader's mistakes by whether an opponent this strong
+    /// would punish them (a strong bot punishes far more than a 700
+    /// player). None: the same as `level`. Ignored when `side` is None.
+    #[serde(default)]
+    pub opponent_level: Option<u16>,
 }
 
 impl Default for ReviewOptions {
@@ -57,6 +64,7 @@ impl Default for ReviewOptions {
             side: None,
             deepen: None,
             level: None,
+            opponent_level: None,
         }
     }
 }
@@ -937,9 +945,11 @@ impl LiveReview {
     /// were to play each mistake, find the better move and punish it, and
     /// (for the key moments) what they would most likely play next.
     fn add_human_views(&mut self, key: &[usize]) {
-        let (Some(model), Some(level)) = (self.human.clone(), self.options.level) else { return };
-        let Some(pick) = model.pick(level) else { return };
+        let (Some(model), Some(reader)) = (self.human.clone(), self.options.level) else { return };
         let side = self.options.side;
+        let opponent = self.options.opponent_level.unwrap_or(reader);
+        // The level each side plays at: the reader's, or their opponent's.
+        let level_of = |s: Side| if side.is_some_and(|me| me != s) { opponent } else { reader };
         for ply in 0..self.moves.len() {
             let Some(j) = self.judgements[ply].as_ref() else { continue };
             let wanted = side.is_none_or(|s| s == j.mover);
@@ -948,29 +958,43 @@ impl LiveReview {
             if !(wanted && (j.verdict.is_error() || is_key || missed_chance)) {
                 continue;
             }
+            let mover: Color = j.mover.into();
+            let mover_level = level_of(j.mover);
+            let answer_level = level_of(j.mover.other());
+            let (Some(pick), Some(answer)) = (model.pick(mover_level), model.pick(answer_level)) else { return };
+            // Who plays each move of a continuation: the mover at their
+            // level, the opponent at theirs.
+            let likely = |h: &[Chess]| {
+                let lvl = if h.last().is_some_and(|p| p.turn() == mover) { mover_level } else { answer_level };
+                model.likely_move(h, lvl)
+            };
             let before_history = &self.positions[..=ply];
             let after_history = &self.positions[..=ply + 1];
-            let probs = model.move_probs(before_history, level);
+            let probs = model.move_probs(before_history, mover_level);
             let chance = |uci: &str| -> f32 {
                 let pos = &self.positions[ply];
                 facts::parse_uci(pos, uci)
                     .and_then(|m| probs.iter().find(|(p, _)| *p == m).map(|(_, c)| *c))
                     .unwrap_or(0.0)
             };
-            let played_chance = chance(&j.played.uci);
-            let find_chance = j.best.as_ref().map(|b| chance(&b.uci));
+            // Above the networks, a share of each answer is the engine's:
+            // it plays its own best move and punishes every mistake.
+            let blend = |maia: f32, engine: f32, share: f32| maia * (1.0 - share) + engine * share;
+            let played_is_best = j.best.is_none();
+            let played_chance =
+                blend(chance(&j.played.uci), if played_is_best { 1.0 } else { 0.0 }, pick.engine_share);
+            let find_chance = j.best.as_ref().map(|b| blend(chance(&b.uci), 1.0, pick.engine_share));
             let after = &self.positions[ply + 1];
             let gives_away = j.played_story.as_ref().is_some_and(|p| p.value() < 0);
             let punish_chance = (j.stake > 0 && gives_away).then(|| {
-                let mover: Color = j.mover.into();
                 let best_value = j.stake + j.played_story.as_ref().map_or(0, LineStory::value);
-                let mut probs = model.move_probs(after_history, level);
+                let mut probs = model.move_probs(after_history, answer_level);
                 probs.sort_by(|a, b| b.1.total_cmp(&a.1));
                 let mut total = 0.0f32;
                 let mut seen = 0.0f32;
                 for (reply, chance) in probs {
                     // The likely replies, most of the probability mass: does
-                    // each one (followed the way players at this level
+                    // each one (followed the way players at these levels
                     // would go on) win back at least half of what was given?
                     if seen >= 0.95 || chance < 0.02 {
                         break;
@@ -981,7 +1005,7 @@ impl LiveReview {
                         let mut next = after.clone();
                         next.play_unchecked(reply);
                         history.push(next);
-                        let rest = story::settle_with(&history, mover, &mut |h| model.likely_move(h, level));
+                        let rest = story::settle_with(&history, mover, &mut |h| likely(h));
                         // Counted from before the move, like the stake: a
                         // capture made by the move itself counts too.
                         let mut line = vec![j.played.uci.clone(), UciMove::from_standard(reply).to_string()];
@@ -993,18 +1017,24 @@ impl LiveReview {
                         total += chance;
                     }
                 }
-                total.min(1.0)
+                blend(total.min(1.0), 1.0, answer.engine_share)
             });
             let likely_line = (is_key && !after.is_game_over()).then(|| {
-                let mover: Color = j.mover.into();
-                let rest = story::settle_with(after_history, mover, &mut |h| model.likely_move(h, level));
+                if answer.engine_share >= 0.5 {
+                    // A strong opponent answers the way the engine does.
+                    if let Some(p) = &j.played_story {
+                        return p.clone().without_first_move();
+                    }
+                }
+                let rest = story::settle_with(after_history, mover, &mut |h| likely(h));
                 // The moves start after the move played; the material counts
                 // from before it, so a capture made by the move is included.
                 let mut line = vec![j.played.uci.clone()];
                 line.extend(rest.uci);
                 story::settle_line(&self.positions[ply], &line, mover).without_first_move()
             });
-            let view = HumanView { pick, played_chance, find_chance, punish_chance, likely_line };
+            let opponent = (answer.level != pick.level).then_some(answer);
+            let view = HumanView { pick, opponent, played_chance, find_chance, punish_chance, likely_line };
             if let Some(j) = self.judgements[ply].as_mut() {
                 j.human = Some(view);
             }

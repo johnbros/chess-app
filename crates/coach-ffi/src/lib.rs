@@ -25,7 +25,9 @@ use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move, Position};
 
+mod profile;
 mod types;
+pub use profile::*;
 pub use types::*;
 
 uniffi::setup_scaffolding!();
@@ -67,7 +69,7 @@ impl From<cg::GameError> for CoachError {
     }
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     // A panic mid-call is already reported to Swift as an error; the data is
     // still usable, so don't make every later call fail too.
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -189,7 +191,7 @@ pub fn network_file_name() -> String {
 /// Load once and share between reviews.
 #[derive(uniffi::Object)]
 pub struct HumanPlayers {
-    inner: Arc<coach_core::HumanModel>,
+    pub(crate) inner: Arc<coach_core::HumanModel>,
 }
 
 #[uniffi::export]
