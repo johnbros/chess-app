@@ -86,12 +86,29 @@ impl BotOpponent {
     /// game repeatable.
     #[uniffi::constructor]
     pub fn new(level: u16, players: Arc<HumanPlayers>, teach: Vec<SkillArea>, seed: u64) -> Result<Arc<Self>, CoachError> {
+        if players.inner.is_empty() {
+            return Err(CoachError::EngineNotReady { message: "no Maia networks are loaded".into() });
+        }
         let bot = cb::HumanBot::new(level, &players.inner, seed)
-            .ok_or_else(|| CoachError::EngineNotReady {
-                message: format!("no human-like bot at {level}: it plays up to 1900"),
+            .ok_or_else(|| CoachError::BadLevel {
+                message: format!("the human-like bot plays up to 1900, not {level}; use Stockfish held to the rating"),
             })?
             .with_teaching(cb::Teaching { areas: teach.into_iter().map(Into::into).collect(), topics: Vec::new() });
         Ok(Arc::new(BotOpponent { bot: Mutex::new(bot), players }))
+    }
+
+    /// A bot saved with `savedState`, to carry on a game that was put away.
+    #[uniffi::constructor]
+    pub fn restore(saved: String, players: Arc<HumanPlayers>) -> Result<Arc<Self>, CoachError> {
+        let bot: cb::HumanBot = serde_json::from_str(&saved)
+            .map_err(|e| CoachError::BadLevel { message: format!("not a saved bot: {e}") })?;
+        Ok(Arc::new(BotOpponent { bot: Mutex::new(bot), players }))
+    }
+
+    /// The bot's state (its level, rates and what it has seen this game),
+    /// to save with a game that is put away. Every `choose` changes it.
+    pub fn saved_state(&self) -> String {
+        serde_json::to_string(&*lock(&self.bot)).unwrap_or_default()
     }
 
     pub fn level(&self) -> u16 {
@@ -99,7 +116,8 @@ impl BotOpponent {
     }
 
     /// The bot's move after `moves` (UCI or SAN) from `start_fen` (the
-    /// usual start when nil).
+    /// usual start when nil). Ask once per move: each call moves the bot's
+    /// game on (its random choices and how often it has slipped).
     pub fn choose(&self, engine: Arc<CoachEngine>, start_fen: Option<String>, moves: Vec<String>) -> Result<BotMove, CoachError> {
         let start = match start_fen {
             Some(f) => position(&f)?,

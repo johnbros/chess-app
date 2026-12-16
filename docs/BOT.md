@@ -47,8 +47,9 @@ Each move (`HumanBot::choose`):
    engine's move, like a player who sees the one move that holds.
 
 Every move says why it was played (`BotMoveKind`: natural, forced, mistake,
-blunder, missed chance, engine move), what kind of chance a slip leaves
-(hanging piece, fork, other tactic, mate, positional) and whether that is a
+blunder, missed chance, engine move), what kind of chance a slip leaves the player
+(hanging piece, fork, other tactic, mate, or positional when it gives no
+such chance; what the bot itself failed to do doesn't count) and whether that is a
 chance the player is working on.
 
 ### Slips that teach
@@ -193,8 +194,9 @@ plays an unlikely move just to set up a lesson.
   comparison that counts.
 - **Ratings are Lichess's.** chess.com ratings at this level run lower.
 - **There's no play screen in the apps yet.** The bot is in the core, the
-  CLI (`coach bot-games`), and the Swift bindings (`BotOpponent`,
-  `SkillTracker.challenge`) for that screen to use.
+  CLI (`coach bot-games`), and the Swift bindings (`BotOpponent`, which
+  can be saved with a game and restored, and `SkillTracker.challenge`) for
+  that screen to use.
 
 ## Reproducing
 

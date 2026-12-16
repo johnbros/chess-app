@@ -75,7 +75,8 @@ extension CoachError {
     public var message: String {
         switch self {
         case .EngineNotReady(let message), .EngineFailed(let message), .BadPosition(let message),
-             .BadPgn(let message), .IllegalMove(let message), .ExplainFailed(let message):
+             .BadPgn(let message), .IllegalMove(let message), .ExplainFailed(let message),
+             .BadLevel(let message):
             return message
         case .ReviewFinished:
             return "This review has already finished."

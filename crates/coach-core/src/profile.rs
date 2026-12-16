@@ -617,7 +617,10 @@ pub fn game_evidence(
 pub enum BotPlayer {
     /// [`crate::bot::HumanBot`]: moves a person would play, from this Maia
     /// network's likely moves, with slips and missed chances at the rates
-    /// real players at the level make them (`rates`, as measured on Lichess).
+    /// real players at the level make them. `rates` are those real players'
+    /// rates (measured on Lichess), what the bot's games come out at; the bot
+    /// aims a little higher internally (see `HumanBot::new`), so don't feed
+    /// them back in with `HumanBot::with_rates`.
     Human { network: u16, rates: MistakeRates },
     /// Stockfish, held to a rating with UCI_LimitStrength and UCI_Elo, or at
     /// full strength (`elo` None).

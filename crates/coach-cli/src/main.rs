@@ -906,8 +906,8 @@ fn run_bot_games(
     for n in 0..games {
         let game_seed = seed.wrapping_mul(1000).wrapping_add(n as u64);
         let mut players = [
-            Player::parse(white, &model, game_seed * 2 + 1, teach)?,
-            Player::parse(black, &model, game_seed * 2 + 2, teach)?,
+            Player::parse(white, &model, game_seed.wrapping_mul(2).wrapping_add(1), teach)?,
+            Player::parse(black, &model, game_seed.wrapping_mul(2).wrapping_add(2), teach)?,
         ];
         engine.clear();
         engine.new_game()?;
@@ -917,7 +917,7 @@ fn run_bot_games(
         let mut ply = 0;
         while ply < max_moves * 2 {
             let pos = history.last().unwrap().clone();
-            if pos.is_game_over() {
+            if pos.is_game_over() || drawn_by_rule(&history) {
                 break;
             }
             let side = usize::from(pos.turn() == Color::Black);
@@ -981,6 +981,7 @@ fn run_bot_games(
             Outcome::Known(KnownOutcome::Decisive { winner: Color::White }) => "1-0",
             Outcome::Known(KnownOutcome::Decisive { winner: Color::Black }) => "0-1",
             Outcome::Known(KnownOutcome::Draw) => "1/2-1/2",
+            Outcome::Unknown if drawn_by_rule(&history) => "1/2-1/2",
             Outcome::Unknown => "*",
         };
         println!("[Event \"{white} v {black}, game {}\"]", n + 1);
@@ -995,6 +996,21 @@ fn run_bot_games(
     Ok(())
 }
 
+/// A draw the players can claim: the same position a third time, or 50
+/// moves each without a capture or pawn move.
+fn drawn_by_rule(history: &[Chess]) -> bool {
+    let Some(last) = history.last() else { return false };
+    if shakmaty::Position::halfmoves(last) >= 100 {
+        return true;
+    }
+    let key = |p: &Chess| {
+        let f = coach_core::game::fen(p);
+        f.rsplitn(3, ' ').nth(2).unwrap_or_default().to_string()
+    };
+    let now = key(last);
+    history.iter().filter(|p| key(p) == now).count() >= 3
+}
+
 fn run_mistake_rates(
     paths: &[PathBuf],
     by_rating: bool,
@@ -1002,7 +1018,7 @@ fn run_mistake_rates(
     json: bool,
     engine_args: &EngineArgs,
 ) -> Result<()> {
-    use coach_core::bot::{RateTally, chances};
+    use coach_core::bot::{RateTally, chances, mated_chances};
     use shakmaty::{Color, Position};
     let mut engine = engine_args.open()?;
     let limits = engine_args.limits();
@@ -1031,7 +1047,8 @@ fn run_mistake_rates(
             let positions = game.positions();
             let white_chances = |pos: &Chess, engine: &mut Box<dyn Engine>| -> Result<f32> {
                 if pos.is_checkmate() {
-                    return Ok(if pos.turn() == Color::White { -1.0 } else { 1.0 });
+                    let mated = mated_chances();
+                    return Ok(if pos.turn() == Color::White { mated } else { -mated });
                 }
                 if pos.is_game_over() {
                     return Ok(0.0);
@@ -1058,7 +1075,7 @@ fn run_mistake_rates(
                     game.headers.player(color).unwrap_or("?").to_string()
                 };
                 let mut t = RateTally::default();
-                t.add_game(start, &after, color == Color::White);
+                t.add_game(start, &after, color == Color::White, positions[0].turn() == Color::White);
                 let (mut checked, mut rare) = (0, 0);
                 if let (Some(model), Some((network, _))) = (&model, &likely) {
                     for (i, mv) in game.moves.iter().enumerate() {

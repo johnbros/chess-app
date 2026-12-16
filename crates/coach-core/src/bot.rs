@@ -58,7 +58,7 @@ pub struct MistakeRates {
 
 /// Measured on Lichess rated games, November 2026 (the first 300 MB of the
 /// month's file: 921,677 games, 90,847 with Lichess's engine evaluations).
-/// Rapid and classical games (10+0 or longer, counting 40 moves of
+/// Rapid and classical games (8 minutes or longer, counting 40 moves of
 /// increment), both players within 200 points, evaluated games only, by the
 /// mover's rating. Centre of each 200-point band, then blunder, mistake and
 /// miss rate. See docs/BOT.md for the method and the blitz numbers.
@@ -431,7 +431,7 @@ impl HumanBot {
                     before_lines: &now.lines,
                     after_lines: &c.after_lines,
                 });
-                let k = concept(&facts);
+                let k = punishment(&facts);
                 let teaches = !self.teaching.is_empty() && self.teaching.matches(k, phase(&pos));
                 tagged.push((c.clone(), k, teaches));
             }
@@ -497,9 +497,23 @@ struct Candidate {
     after_lines: Vec<crate::engine::EngineLine>,
 }
 
-/// Winning chances on Lichess's -1 to 1 scale, for the side to move.
+/// Winning chances on Lichess's -1 to 1 scale, for the side to move. A
+/// forced mate counts as 1000 centipawns (about 0.95), the way the Lichess
+/// rates were measured (scripts/lichess/mistake_rates.py), so going from a
+/// mate to a big advantage isn't counted as a mistake.
 pub fn chances(score: Score) -> f32 {
-    (score.win_chance() * 2.0 - 1.0) as f32
+    let capped = match score {
+        Score::Cp(cp) => Score::Cp(cp.clamp(-1000, 1000)),
+        Score::Mate(m) if m > 0 => Score::Cp(1000),
+        Score::Mate(_) => Score::Cp(-1000),
+    };
+    (capped.win_chance() * 2.0 - 1.0) as f32
+}
+
+/// [`chances`] for the side that has just been checkmated (negative) or the
+/// side that mated (positive).
+pub fn mated_chances() -> f32 {
+    chances(Score::Mate(-1))
 }
 
 /// The mover's chances after a move (the position after it, the opponent
@@ -510,7 +524,7 @@ fn score_after<E: Engine + ?Sized>(
     limits: &SearchLimits,
 ) -> Result<(f32, Vec<crate::engine::EngineLine>), EngineError> {
     if after.is_checkmate() {
-        return Ok((1.0, Vec::new()));
+        return Ok((-mated_chances(), Vec::new()));
     }
     if after.is_game_over() {
         return Ok((0.0, Vec::new()));
@@ -518,6 +532,24 @@ fn score_after<E: Engine + ?Sized>(
     let a: Analysis = engine.analyse(&fen(after), limits, 1)?;
     let s = a.best().map_or(0.0, |l| -chances(l.score));
     Ok((s, a.lines))
+}
+
+/// What a slip leaves the opponent: the concept of the facts about their
+/// punishment (a mate, a hanging piece, a fork, material lost), not of what
+/// the bot itself failed to do.
+fn punishment(facts: &[crate::facts::Fact]) -> Concept {
+    use crate::facts::Fact;
+    let theirs: Vec<Fact> = facts
+        .iter()
+        .filter(|f| {
+            matches!(
+                f,
+                Fact::AllowsMate { .. } | Fact::HangingPiece { .. } | Fact::AllowsFork { .. } | Fact::LosesMaterial { .. }
+            )
+        })
+        .cloned()
+        .collect();
+    concept(&theirs)
 }
 
 // ---------- measuring mistakes ----------
@@ -540,12 +572,13 @@ pub struct RateTally {
 impl RateTally {
     /// Count one side's moves in a game. `white_chances[i]` is White's
     /// winning chances (-1 to 1) after ply `i`; `start` is before the first
-    /// ply. `white` picks the side counted.
-    pub fn add_game(&mut self, start: f32, white_chances: &[f32], white: bool) {
+    /// ply. `white` picks the side counted; `white_first` is false for a
+    /// game set up with Black to move.
+    pub fn add_game(&mut self, start: f32, white_chances: &[f32], white: bool, white_first: bool) {
         self.games += 1;
         let seq: Vec<f32> = std::iter::once(start).chain(white_chances.iter().copied()).collect();
         for ply in 0..white_chances.len() {
-            let mover_white = ply % 2 == 0;
+            let mover_white = (ply % 2 == 0) == white_first;
             if mover_white != white {
                 continue;
             }
@@ -856,12 +889,46 @@ mod tests {
         // and Black keeps it on ply 5.
         let evals = [0.0, 0.0, -0.5, -0.1, -0.6, -0.6];
         let mut white = RateTally::default();
-        white.add_game(0.0, &evals, true);
+        white.add_game(0.0, &evals, true, true);
         assert_eq!((white.moves, white.blunders, white.chances, white.missed), (3, 2, 1, 1));
         let mut black = RateTally::default();
-        black.add_game(0.0, &evals, false);
+        black.add_game(0.0, &evals, false, true);
         assert_eq!((black.moves, black.blunders, black.chances, black.missed), (3, 1, 2, 1));
         assert!((black.rates().miss - 0.5).abs() < 1e-6);
+        // Set up with Black to move, the same evals belong to the other side.
+        let mut black_first = RateTally::default();
+        black_first.add_game(0.0, &evals.map(|e| -e), false, false);
+        assert_eq!(black_first, white);
+    }
+
+    fn piece() -> crate::facts::PieceOn {
+        crate::facts::PieceOn { piece: crate::facts::PieceKind::Knight, square: "d5".into() }
+    }
+
+    #[test]
+    fn mates_count_like_the_lichess_rates() {
+        let mate = chances(Score::Mate(3));
+        assert!((mate - chances(Score::Cp(1000))).abs() < 1e-6 && mate > 0.9 && mate < 0.96);
+        assert_eq!(chances(Score::Cp(5000)), mate);
+        assert_eq!(mated_chances(), -mate);
+        // Going from a forced mate to +6 is not a mistake.
+        assert!(mate - chances(Score::Cp(600)) < MISTAKE);
+    }
+
+    #[test]
+    fn a_slips_concept_is_what_it_leaves_the_opponent() {
+        use crate::facts::Fact;
+        let missed = Fact::MissedFork { attacker: piece(), targets: vec![piece(), piece()], best_move: "Nc7".into() };
+        assert_eq!(punishment(std::slice::from_ref(&missed)), Concept::Positional);
+        let hangs = Fact::HangingPiece {
+            piece: piece(),
+            just_moved: true,
+            already_attacked: false,
+            defended: false,
+            captured_by: crate::facts::PieceKind::Pawn,
+            reply: "exd5".into(),
+        };
+        assert_eq!(punishment(&[missed, hangs]), Concept::HangingPiece);
     }
 
     #[test]
