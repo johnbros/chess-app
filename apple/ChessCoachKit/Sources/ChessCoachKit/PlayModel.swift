@@ -64,6 +64,11 @@ public final class PlayModel {
     /// that failed, a move that wasn't taken).
     public private(set) var notice: String?
     public private(set) var service: CoachService?
+    /// The hint on screen for this move, once the player asked for one.
+    public private(set) var hint: Hint?
+    /// True after the second tap: the hint also points at the pieces.
+    public private(set) var hintShowsWhere = false
+    public private(set) var hintLoading = false
 
     public let library: GameLibrary
     public let skill: SkillStore?
@@ -83,6 +88,9 @@ public final class PlayModel {
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var active = true
     @ObservationIgnored private let explainer: any Explainer
+    @ObservationIgnored private let hintWriter: any HintWriter
+    /// The move (ply) the hint on screen, or being found, is for.
+    @ObservationIgnored private var hintPly: UInt32?
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private let makeService: @Sendable () async throws -> CoachService
 
@@ -95,6 +103,7 @@ public final class PlayModel {
         skill: SkillStore? = nil,
         service: CoachService? = nil,
         explainer: any Explainer = Explainers.best(),
+        hintWriter: any HintWriter = HintWriters.best(),
         defaults: UserDefaults = .standard,
         makeService: @escaping @Sendable () async throws -> CoachService = { try await SharedCoach.service() }
     ) {
@@ -102,6 +111,7 @@ public final class PlayModel {
         self.skill = skill
         self.service = service
         self.explainer = explainer
+        self.hintWriter = hintWriter
         self.defaults = defaults
         self.makeService = makeService
         self.sideChoice = defaults.string(forKey: Self.sideKey).flatMap(SideChoice.init(rawValue:)) ?? .white
@@ -206,6 +216,7 @@ public final class PlayModel {
         review = nil
         recorded = false
         notice = nil
+        clearHint()
     }
 
     private func engine() async throws -> CoachService {
@@ -308,6 +319,8 @@ public final class PlayModel {
         legalMoves = game?.legalMoves() ?? []
         selected = nil
         promotionChoices = []
+        // A hint is for one position: it goes once a move is made.
+        if state.over != nil || hintPly != state.plies { clearHint() }
     }
 
     private func checkSave() {
@@ -316,6 +329,81 @@ public final class PlayModel {
         if game.saveError() != nil {
             notice = "Couldn't save the game just now. It's still here; the next move tries again."
         }
+    }
+
+    // MARK: - Hints
+
+    /// What the Hint button says: "Show where" once the hint is up and can
+    /// point at the pieces, "Hint" otherwise.
+    public var hintButtonTitle: String {
+        guard let hint, hint.deeper != nil, !hintShowsWhere else { return "Hint" }
+        return "Show where"
+    }
+
+    /// Whether tapping Hint does anything now: on the player's turn, until
+    /// the hint has said all it has.
+    public var canAskHint: Bool {
+        guard isPlayersTurn, !hintLoading else { return false }
+        guard let hint else { return true }
+        return hint.deeper != nil && !hintShowsWhere
+    }
+
+    /// The hint card is up: the hint, or the search for it.
+    public var showsHint: Bool { hint != nil || hintLoading }
+
+    /// The first tap says in a sentence what the bot is trying to do; the
+    /// second points at the pieces and squares involved. Neither ever gives
+    /// the player's move. Each move the player asks on counts once
+    /// (`hintsUsed`), however many taps.
+    public func askHint() {
+        guard isPlayersTurn, !hintLoading, let game, let service, let state else { return }
+        if let hint {
+            guard hint.deeper != nil, !hintShowsWhere else { return }
+            hintShowsWhere = true
+            self.state = game.noteDeeperHint()
+            checkSave()
+            return
+        }
+        let ply = state.plies
+        let writer = hintWriter
+        hintPly = ply
+        hintLoading = true
+        Task {
+            defer { if self.game === game, self.hintPly == ply { self.hintLoading = false } }
+            do {
+                // The threat search runs on the engine queue, between the
+                // review's searches.
+                guard let request = try await service.perform({ try game.hint(engine: $0, plies: ply) }),
+                      self.game === game, self.state?.plies == ply
+                else { return }
+                self.state = game.state()
+                checkSave()
+                let written = try await writer.write(request)
+                guard self.game === game, self.hintPly == ply else { return }
+                hint = written
+            } catch is CancellationError {
+                return
+            } catch {
+                guard self.game === game, self.hintPly == ply else { return }
+                notice = "Couldn't find a hint just now."
+            }
+        }
+    }
+
+    /// The squares the second tap marks on the board.
+    public var hintSquares: Set<Square> {
+        guard hintShowsWhere, let hint else { return [] }
+        return Set(hint.squares.compactMap { Square($0) })
+    }
+
+    /// Moves of this game the player asked for a hint on.
+    public var hintsUsed: Int { Int(state?.hintsUsed ?? 0) }
+
+    private func clearHint() {
+        hint = nil
+        hintShowsWhere = false
+        hintLoading = false
+        hintPly = nil
     }
 
     // MARK: - The engine: the bot's moves and the review underneath
@@ -467,7 +555,8 @@ public final class PlayModel {
         do {
             try await skill.record(
                 pgn: game.pgn(), review: review, side: state.player, players: players,
-                opponentRating: state.botLevel, againstBot: true
+                opponentRating: state.botLevel, againstBot: true,
+                hintedPlies: game.hintedPlies()
             )
             try? library.finishRecording(id: state.id, counted: true)
             if self.game === game { recorded = true }

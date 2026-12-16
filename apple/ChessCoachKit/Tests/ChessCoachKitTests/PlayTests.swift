@@ -92,10 +92,70 @@ struct PlayWordsTests {
         #expect(PlayWords.headline(GameOver(reason: .checkmate, winner: .black), player: .black) == "You won!")
         #expect(PlayWords.headline(GameOver(reason: .repetition, winner: nil), player: .white) == "It's a draw")
         #expect(PlayWords.timeClass("rapid") == "Rapid")
+        #expect(PlayWords.hints(0) == nil)
+        #expect(PlayWords.hints(1) == "1 hint used")
+        #expect(PlayWords.hints(3) == "3 hints used")
 
         let now = Date(timeIntervalSince1970: 1_765_900_000)
         #expect(PlayWords.date(1_765_900_000 - 60, now: now) == "Today")
         #expect(PlayWords.date(1_765_900_000 - 86_400, now: now) == "Yesterday")
+    }
+}
+
+/// Hints through the bindings, from a request built by hand: the bot's
+/// knight can take Black's loose e-pawn, and Black's best move is Nc6.
+struct HintTests {
+    static let request = HintRequest(
+        schemaVersion: 1,
+        fen: "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2",
+        player: .black, playerLevel: 750, botLevel: 800, kind: .material,
+        threatMove: "f3e5", threatLine: ["f3e5"], threatWords: nil, chance: 0.4,
+        idea: nil, mateIn: nil, pawns: 1, won: [.pawn],
+        attackers: [PieceOn(piece: .knight, square: "f3")],
+        targets: [PieceOn(piece: .pawn, square: "e5")],
+        avoid: "b8c6"
+    )
+
+    @Test func theTemplateSaysWhatTheBotWantsAndNotTheMove() async throws {
+        let hint = try await TemplateHintWriter().write(Self.request)
+        #expect(hint.text.contains("pawn"))
+        #expect(hint.text.contains("knight"))
+        #expect(hint.deeper != nil)
+        #expect(Set(hint.squares) == ["e5", "f3"])
+        #expect(!hint.squares.contains("c6"), "never the best move's square")
+        #expect(checkHint(request: Self.request, text: hint.text).isEmpty)
+        #expect(!checkHint(request: Self.request, text: "Play Nc6 to look after it.").isEmpty)
+        #expect(!checkHint(request: Self.request, text: "Your best move protects the pawn.").isEmpty)
+
+        let prompt = hintPrompt(request: Self.request)
+        #expect(prompt.useModel)
+        #expect(!prompt.prompt.contains("c6"), "the model is never told the best move")
+    }
+
+    @Test func aWriterThatFailsFallsBackToTheTemplate() async throws {
+        struct Broken: HintWriter {
+            var name: String { "broken" }
+            func write(_ request: HintRequest) async throws -> Hint { throw Failure() }
+            struct Failure: Error {}
+        }
+        let hint = try await FallbackHintWriter(primary: Broken()).write(Self.request)
+        #expect(hint == templateHint(request: Self.request))
+    }
+
+    @Test func nothingToReport() {
+        var quiet = Self.request
+        quiet.kind = .nothing
+        quiet.threatMove = nil
+        quiet.threatLine = []
+        quiet.pawns = 0
+        quiet.won = []
+        quiet.attackers = []
+        quiet.targets = []
+        let hint = templateHint(request: quiet)
+        #expect(hint.text.hasPrefix("Nothing's threatened"))
+        #expect(hint.deeper == nil)
+        #expect(hint.squares.isEmpty)
+        #expect(!hintPrompt(request: quiet).useModel)
     }
 }
 
@@ -183,7 +243,10 @@ struct PlayModelTests {
         shallow.deepen = nil
 
         func makeModel() -> PlayModel {
-            let m = PlayModel(library: library, skill: skill, service: service, explainer: TemplateExplainer(), defaults: defaults)
+            let m = PlayModel(
+                library: library, skill: skill, service: service, explainer: TemplateExplainer(),
+                hintWriter: TemplateHintWriter(), defaults: defaults
+            )
             m.reviewOptions = shallow
             m.minimumThinking = .zero
             return m
@@ -209,6 +272,23 @@ struct PlayModelTests {
         try await waitUntil { model.state?.plies == 2 && !model.botThinking }
         #expect(model.isPlayersTurn)
         #expect(model.lastMove != nil)
+
+        // A hint: a sentence first, then where to look; one move's worth.
+        #expect(model.hintButtonTitle == "Hint")
+        #expect(model.canAskHint)
+        model.askHint()
+        #expect(model.showsHint)
+        try await waitUntil { model.hint != nil }
+        #expect(model.hintsUsed == 1)
+        #expect(model.hintSquares.isEmpty)
+        if model.hint?.deeper != nil {
+            #expect(model.hintButtonTitle == "Show where")
+            model.askHint()
+            #expect(model.hintShowsWhere)
+            #expect(!model.hintSquares.isEmpty)
+        }
+        #expect(!model.canAskHint)
+        #expect(model.hintsUsed == 1, "one hint per move, however many taps")
         let position = model.state?.fen
         model.disappeared()
 
@@ -223,6 +303,8 @@ struct PlayModelTests {
         again.resume()
         try await waitUntil { again.phase == .playing }
         #expect(again.state?.fen == position)
+        #expect(again.hintsUsed == 1, "the count is saved with the game")
+        #expect(again.hint == nil)
 
         again.resign()
         #expect(again.isOver)
@@ -241,6 +323,8 @@ struct PlayModelTests {
         #expect(row.end == .resigned)
         #expect(row.hasReview)
         #expect(row.recorded)
+        #expect(row.hintsUsed == 1)
+        #expect(row.hintedPlies == [2])
         #expect(PlayWords.opponent(row) == "Bot, about 800")
         let opened = games.open(row)
         opened.load()

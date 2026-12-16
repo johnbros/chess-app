@@ -47,7 +47,10 @@ struct PlayScreenshots {
         shallow.limits = SearchLimits(depth: 8, nodes: nil, movetimeMs: nil)
         shallow.deepen = SearchLimits(depth: 10, nodes: nil, movetimeMs: nil)
         func makeModel() -> PlayModel {
-            let m = PlayModel(library: library, skill: skill, service: service, explainer: TemplateExplainer(), defaults: defaults)
+            let m = PlayModel(
+                library: library, skill: skill, service: service, explainer: TemplateExplainer(),
+                hintWriter: TemplateHintWriter(), defaults: defaults
+            )
             m.reviewOptions = shallow
             m.minimumThinking = .zero
             return m
@@ -178,6 +181,29 @@ struct PlayScreenshots {
                 size: size, dark: dark, as: "\(prefix)-5-import\(suffix)", in: dir
             )
         }
+        // The same game with a hint up, after both taps: what the bot is
+        // up to, where to look, and those squares marked on the board.
+        if let selected = playing.selected { playing.tap(selected) }
+        playing.askHint()
+        try await until("the hint", model: playing) { !playing.hintLoading }
+        #expect(playing.hint != nil, "a hint came: \(describe(playing))")
+        if playing.canAskHint { playing.askHint() }
+        for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
+            try await save(
+                NavigationStack { PlayScreen(model: playing).hidingPhoneBar() }
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: size, dark: dark, as: "\(prefix)-2b-hint\(suffix)", in: dir
+            )
+            #if os(iOS)
+            try await save(
+                NavigationStack { PlayScreen(model: playing).hidingPhoneBar() }
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: CGSize(width: size.height, height: size.width), dark: dark,
+                as: "\(prefix)-2b-hint-sideways\(suffix)", in: dir, safeArea: sidewaysSafeArea
+            )
+            #endif
+        }
         // The whole app on the same games: Home with the unfinished game
         // offered back, and the Learn tab inside the app's tabs or sidebar.
         let app = CoachAppModel(
@@ -211,7 +237,7 @@ struct PlayScreenshots {
             )
             #endif
         }
-        for name in ["1-setup", "2-game", "3-review", "4-games", "5-import", "6-home"] {
+        for name in ["1-setup", "2-game", "2b-hint", "3-review", "4-games", "5-import", "6-home"] {
             let file = dir.appending(path: "\(prefix)-\(name).png")
             #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent) was written")
         }

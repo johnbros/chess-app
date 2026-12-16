@@ -57,6 +57,13 @@ public enum PlayWords {
         return winner == player ? "You won!" : "The bot won"
     }
 
+    /// "1 hint used", "3 hints used", or nil for none: moves the player
+    /// asked for a hint on.
+    public static func hints(_ count: Int) -> String? {
+        guard count > 0 else { return nil }
+        return count == 1 ? "1 hint used" : "\(count) hints used"
+    }
+
     /// "Rapid", "Blitz", "Bullet", "Daily".
     public static func timeClass(_ name: String?) -> String? {
         guard let name, !name.isEmpty else { return nil }

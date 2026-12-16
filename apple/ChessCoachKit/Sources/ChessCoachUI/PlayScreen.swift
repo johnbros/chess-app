@@ -204,9 +204,13 @@ public struct ResumeGameCard: View {
 /// moves fill the space under that. On a wide screen (the Mac window, a
 /// phone or iPad turned sideways) the board is as tall as the screen
 /// allows, with the names, the moves and Resign in a column beside it.
+/// A hint the player asks for goes between the status row and the moves,
+/// and the moves give it the room.
 struct PlayBoardView: View {
     @Bindable var model: PlayModel
     @Environment(\.boardRoom) private var room
+    /// The hint card's height, measured, for the moves to make room.
+    @State private var hintHeight: CGFloat = 0
 
     var body: some View {
         if room?.isWide ?? BoardRoom.wideBeforeMeasuring {
@@ -223,11 +227,15 @@ struct PlayBoardView: View {
             VStack(alignment: .leading, spacing: 12) {
                 PlayerStrip(model: model, side: model.player.other)
                 PlayPanel(model: model, inline: true)
+                if model.showsHint {
+                    HintCard(model: model)
+                }
                 MoveList(moves: model.moves, perRow: 1)
                     .frame(maxHeight: .infinity, alignment: .top)
                 PlayerStrip(model: model, side: model.player)
             }
             .frame(width: 300, height: wideBoardSide)
+            .animation(.easeInOut(duration: 0.2), value: model.showsHint)
         }
         .padding(16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -253,9 +261,16 @@ struct PlayBoardView: View {
                     .padding(.vertical, 10)
                 VStack(spacing: 12) {
                     PlayPanel(model: model, inline: true)
+                    if model.showsHint {
+                        HintCard(model: model)
+                            .onGeometryChange(for: CGFloat.self) { proxy in
+                                proxy.size.height
+                            } action: { hintHeight = $0 }
+                    }
                     MoveList(moves: model.moves)
                         .frame(height: movesHeight)
                 }
+                .animation(.easeInOut(duration: 0.2), value: model.showsHint)
                 .padding(.horizontal)
                 .padding(.bottom)
             }
@@ -273,7 +288,9 @@ struct PlayBoardView: View {
         let side = min(min(room.width, 820) - 32, room.maxSide)
         // Two name strips, the status row, the gaps and the margins.
         let rest = room.height - side - 2 * 40 - 56 - 12 - 22
-        return max(130, rest)
+        // The hint card and its gap, while it's up.
+        let hint = model.showsHint ? hintHeight + 12 : 0
+        return max(130, rest - hint)
     }
 }
 
@@ -294,12 +311,73 @@ struct PlayBoard: View {
             onTap: { square in model.tap(square) }
         )
         .aspectRatio(1, contentMode: .fit)
+        .overlay { HintMarks(squares: model.hintSquares, flipped: model.flipped) }
         .overlay {
             if !model.promotionChoices.isEmpty {
                 PromotionPicker(model: model)
             }
         }
         .boardFrame()
+    }
+}
+
+/// The squares a hint's second tap points at, marked the way lessons mark
+/// theirs. Taps go through to the board.
+struct HintMarks: View {
+    let squares: Set<Square>
+    let flipped: Bool
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        let geometry = BoardGeometry(flipped: flipped)
+        GeometryReader { proxy in
+            let cell = min(proxy.size.width, proxy.size.height) / 8
+            ZStack(alignment: .topLeading) {
+                ForEach(squares.sorted(), id: \.self) { square in
+                    let shape = RoundedRectangle(cornerRadius: cell * 0.14, style: .continuous)
+                    ZStack {
+                        shape.fill(theme.selected.opacity(0.35))
+                        shape.strokeBorder(theme.selected, lineWidth: cell * 0.07)
+                    }
+                    .frame(width: cell, height: cell)
+                    .position(
+                        x: (CGFloat(geometry.column(of: square)) + 0.5) * cell,
+                        y: (CGFloat(geometry.row(of: square)) + 0.5) * cell
+                    )
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The hint the player asked for: what the bot is trying to do and, after
+/// the second tap, where to look. Never the player's own move.
+struct HintCard: View {
+    let model: PlayModel
+
+    var body: some View {
+        CoachSays(avatar: 32) {
+            if let hint = model.hint {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(hint.text)
+                    if model.hintShowsWhere, let deeper = hint.deeper {
+                        Text(deeper).foregroundStyle(.secondary)
+                    }
+                }
+                .font(.subheadline)
+            } else {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text("Looking at what the bot is up to…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .transition(.opacity)
     }
 }
 
@@ -450,9 +528,9 @@ struct TakenPieces: View {
     }
 }
 
-/// What's happening, and resigning; once the game is over, the review's
-/// progress. Under the board on a phone it's one row (`inline`), beside
-/// the board it's a card.
+/// What's happening, a hint and resigning; once the game is over, the
+/// review's progress. As one row (`inline`) Resign is just its flag, to
+/// leave room for Hint; otherwise it's a card.
 struct PlayPanel: View {
     let model: PlayModel
     var inline = false
@@ -494,7 +572,11 @@ struct PlayPanel: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 8)
                 if inline && canResign {
-                    resignButton.fixedSize()
+                    hintButton.fixedSize()
+                    resignButton
+                        .labelStyle(.iconOnly)
+                        .help("Resign")
+                        .fixedSize()
                 }
             }
             if let notice = model.notice {
@@ -518,9 +600,24 @@ struct PlayPanel: View {
                     }
                 }
             } else if !inline && canResign {
-                resignButton
+                HStack(spacing: 12) {
+                    hintButton
+                    resignButton
+                }
             }
         }
+    }
+
+    /// What the bot is up to, never the player's move: the first tap says
+    /// it in a sentence, the second marks the squares.
+    private var hintButton: some View {
+        Button {
+            model.askHint()
+        } label: {
+            Label(model.hintButtonTitle, systemImage: "lightbulb.fill")
+        }
+        .buttonStyle(.chunkyQuiet)
+        .disabled(!model.canAskHint)
     }
 
     private var resignButton: some View {
@@ -642,7 +739,9 @@ struct PlayResultCard: View {
             if let state = model.state, let over = state.over {
                 Text(PlayWords.headline(over, player: state.player))
                     .font(theme.titleFont(.title2))
-                Text("\(model.opponentWords) · \(PlayWords.moves(plies: state.plies))")
+                Text([model.opponentWords, PlayWords.moves(plies: state.plies), PlayWords.hints(model.hintsUsed)]
+                        .compactMap { $0 }
+                        .joined(separator: " · "))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }

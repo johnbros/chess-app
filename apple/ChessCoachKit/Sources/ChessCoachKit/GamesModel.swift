@@ -261,7 +261,8 @@ public final class SavedGameModel {
         do {
             try await skill.record(
                 pgn: pgn, review: review, side: side, players: players,
-                opponentRating: game.botLevel, againstBot: game.botLevel != nil
+                opponentRating: game.botLevel, againstBot: game.botLevel != nil,
+                hintedPlies: game.hintedPlies
             )
             try? library.finishRecording(id: game.id, counted: true)
         } catch {

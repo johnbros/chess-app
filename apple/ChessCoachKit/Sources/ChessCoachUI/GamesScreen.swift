@@ -289,7 +289,8 @@ struct SavedGameHeader: View {
             ResultBadge(result: game.result)
             VStack(alignment: .leading, spacing: 3) {
                 Text(PlayWords.opponent(game)).font(theme.titleFont(.headline))
-                Text([PlayWords.date(game.date), PlayWords.moves(plies: game.plies), PlayWords.ending(game.end, result: game.result)]
+                Text([PlayWords.date(game.date), PlayWords.moves(plies: game.plies), PlayWords.ending(game.end, result: game.result),
+                      PlayWords.hints(Int(game.hintsUsed))]
                         .compactMap { $0 }
                         .joined(separator: " · "))
                     .font(.subheadline)

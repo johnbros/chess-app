@@ -23,6 +23,54 @@ at once; there is no claim to make.
 A finished game counts toward the skill profile (as a game against the bot,
 the bot's level as the opponent's rating) once its review is done.
 
+## Hints
+
+Code: `coach_core::hint`, `coach_ffi::hint`, `PlayGame.hint`, `PlayModel`.
+
+On the player's turn the Hint button, next to Resign, tells them what the
+bot is trying to do. It never tells them what to play: finding the move is
+the point. Two taps:
+
+1. A sentence about the threat: "Your queen is in danger: their knight can
+   take it, and your queen is worth more.", "Careful: they're threatening
+   checkmate next move with their queen.", or "Nothing's threatened right
+   now. Think about what you want to improve." In check, it says so.
+2. "Show where": a second sentence naming the pieces involved ("Look at
+   your pawn and their knight."), and those squares marked on the board.
+
+The hint goes once the player moves.
+
+**Finding the threat.** The position is turned round as if the bot were to
+move now (a null move). Its likely moves come from Maia at the bot's level
+(the top five with at least a 2% chance), plus any move that takes one of the
+player's pieces in danger and any checkmate in one, eight at most; without
+Maia, the engine's top three. Each is checked with a shallow search (depth
+10) of the position after it: a threat is real when it mates, wins a pawn or
+more along the search's line, or raises the bot's chances to win by a
+quarter. The likeliest threat counts most, with checkmate weighed above
+winning a piece, and winning a piece above a pawn. It's then put in one of
+four kinds: checkmate, a fork (one piece attacking two), winning material,
+or a strong move. The search runs on the engine's queue, off the main thread,
+between the review's searches.
+
+**Never the move.** The player's best move (from the engine, in the real
+position) goes along with the request only so the hint can be checked
+against it. `check_hint` turns down any words with notation, numbers, the
+best move, its square, or the best move in the words the app would use
+for it, advice such as "you should" or "the best move", checkmate when
+there isn't one, or a piece that isn't involved. The second tap's squares
+never include the square the best move goes to. The templates pass the
+check; with Apple's on-device model (`AppleHintWriter`) the model writes the
+first sentence from `hint_prompt`, which holds the threat and never the best
+move, and the template's sentence is shown if the check finds anything. The
+second sentence and the squares always come from the templates.
+
+**Counting.** Hints are counted per move: asking on a move counts once
+however many taps (the second tap is kept as a mark on that move). The count
+is saved with the game, so it survives closing the app and resuming, and
+the finished game shows "2 hints used" on the result card and at the top of
+the saved game. How hints touch the level is in [SKILL.md](SKILL.md#hints).
+
 ## Saving and resuming
 
 Code: `coach_core::play`, `coach_core::games`, `coach_ffi::play`.
@@ -30,8 +78,8 @@ Code: `coach_core::play`, `coach_core::games`, `coach_ffi::play`.
 The game is saved after every move, the bot's included, and after each
 position the review analyses. A save holds:
 
-- the moves (UCI), the side the player has, the bot's level and the start
-  position (`PlayRecord`);
+- the moves (UCI), the side the player has, the bot's level, the start
+  position and the moves the player asked for a hint on (`PlayRecord`);
 - the bot's own state (`HumanBot`), so it carries on with the same plan;
 - the review's options and every analysis done so far (`LiveProgress`), so
   resuming doesn't analyse the game again.
@@ -104,3 +152,8 @@ connection", and "chess.com didn't answer".
   the opponent's chess.com rating (it could be passed as the opponent's
   rating).
 - Two months of chess.com games per import.
+- A hint counts once a move, whatever the taps; a hint on the bot's move
+  isn't offered.
+- The threat search is a null move: it misses threats that only exist
+  because of the player's own move, and zugzwang-like positions where
+  passing helps the bot.
