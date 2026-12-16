@@ -219,8 +219,9 @@ It is JSON with a version (`LearnProgress.toJson()`); records for lessons a
 build doesn't have are kept. The Swift `LearnProgressStore` saves it to
 Application Support/ChessCoach/learn-progress.json, written atomically, and
 moves an unreadable file aside rather than overwrite it. Opening a lesson
-records the step; going on from a step marks it done; reaching the end marks
-the lesson finished, and a finished lesson opens from the top again.
+saves nothing; going on from a step marks it done (going back records the
+step); reaching the end marks the lesson finished, and a finished lesson
+opens from the top again.
 
 **Screens** (`apple/ChessCoachKit`). `LearnModel` holds the path, progress
 and the suggestion; `LessonModel` steps through one lesson and saves as it

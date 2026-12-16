@@ -72,25 +72,35 @@ struct LessonRoute: Hashable, Identifiable {
     let step: Int?
 }
 
-/// Owns the lesson's model for as long as its screen is up.
+/// Owns the lesson's model for as long as its screen is up. The model is
+/// made once, when the screen first appears: this view's init runs again
+/// every time the Learn screen redraws (and it redraws whenever progress is
+/// saved), so making it there would start the lesson over each time.
 struct LessonDestination<PlayOut: View>: View {
-    @State private var model: LessonModel?
+    let learn: LearnModel
+    let route: LessonRoute
     let playOut: PlayOutBuilder<PlayOut>?
-
-    init(learn: LearnModel, route: LessonRoute, playOut: PlayOutBuilder<PlayOut>?) {
-        _model = State(initialValue: learn.lessonModel(for: route.id, step: route.step))
-        self.playOut = playOut
-    }
+    @State private var model: LessonModel?
+    @State private var missing = false
 
     var body: some View {
-        if let model {
-            if let playOut {
-                LessonScreen(model: model, playOut: playOut)
+        Group {
+            if let model {
+                if let playOut {
+                    LessonScreen(model: model, playOut: playOut)
+                } else {
+                    LessonScreen(model: model)
+                }
+            } else if missing {
+                ContentUnavailableView("Lesson not found", systemImage: "book.closed")
             } else {
-                LessonScreen(model: model)
+                Color.clear
             }
-        } else {
-            ContentUnavailableView("Lesson not found", systemImage: "book.closed")
+        }
+        .onAppear {
+            guard model == nil, !missing else { return }
+            model = learn.lessonModel(for: route.id, step: route.step)
+            missing = model == nil
         }
     }
 }

@@ -92,6 +92,26 @@ struct LearnTests {
         #expect(LearnProgressStore(url: file).finishedCount == 1)
     }
 
+    @Test func openingALessonSavesNothing() throws {
+        // The Learn screen makes lesson models while it draws; making one
+        // must not change the progress it draws from.
+        let learn = model()
+        let lesson = try #require(learn.lessonModel(for: "blunder-check/their-move"))
+        lesson.advance()
+        lesson.advance()
+        let revision = learn.progress.revision
+        let reopened = try #require(learn.lessonModel(for: "blunder-check/their-move"))
+        #expect(reopened.index == 2)
+        let atStepZero = try #require(learn.lessonModel(for: "blunder-check/their-move", step: 0))
+        #expect(atStepZero.index == 0)
+        #expect(learn.progress.revision == revision)
+        #expect(learn.progress.lesson("blunder-check/their-move").atStep == 2)
+        let untouched = try #require(learn.lessonModel(for: "blunder-check/hanging-pieces"))
+        #expect(untouched.index == 0)
+        #expect(learn.status(of: untouched.lesson) == .notStarted)
+        #expect(learn.progress.revision == revision)
+    }
+
     @Test func anUnreadableProgressFileIsMovedAside() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "learn-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

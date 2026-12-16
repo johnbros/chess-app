@@ -24,7 +24,9 @@ public final class LessonModel {
     @ObservationIgnored private let next: @MainActor (String) -> LessonInfo?
 
     /// Opens `lesson` at `step`, or where the player left it (from the start
-    /// once it is finished).
+    /// once it is finished). Opening saves nothing: progress is written when
+    /// the player moves on (`advance()`, `goBack()`, `restart()`), so a view
+    /// can make this model while it draws.
     public init(
         lesson: LessonInfo,
         step: Int? = nil,
@@ -45,7 +47,7 @@ public final class LessonModel {
         self.usesNotation = usesNotation
         self.next = next
         self.index = 0
-        open(at: step ?? Self.resumeStep(lesson, progress))
+        show(clamped(step ?? Self.resumeStep(lesson, progress)))
     }
 
     static func resumeStep(_ lesson: LessonInfo, _ progress: LearnProgressStore) -> Int {
@@ -99,8 +101,11 @@ public final class LessonModel {
         open(at: Self.resumeStep(following, progress))
     }
 
+    private func clamped(_ step: Int) -> Int { min(max(step, 0), stepCount) }
+
+    /// Shows `step` and saves it as where the player is.
     private func open(at step: Int) {
-        let target = min(max(step, 0), stepCount)
+        let target = clamped(step)
         show(target)
         if target < stepCount { progress.setStep(target, of: lesson.id) }
     }
