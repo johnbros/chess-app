@@ -55,25 +55,24 @@ public struct YourMoveView: View {
     private var prompt: some View {
         switch model.state {
         case .choosing:
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 12) {
                 Text("Your turn as \(model.side.name)")
                     .font(theme.titleFont(.title2))
-                Text(choosingHint)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                CoachSays { Text(choosingHint) }
             }
         case .judging:
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Thinking about your move…").font(theme.titleFont(.title3, weight: .semibold))
+                Text("Thinking about your move…").font(theme.titleFont(.title3, weight: .bold))
             }
         case .judged(let j):
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 14) {
                 MoveTag(j.verdict.plainName, verdict: j.verdict)
                 Text(j.headline)
                     .font(theme.titleFont(.title2))
+                    .fixedSize(horizontal: false, vertical: true)
                 if let explanation = model.explanation {
-                    Text(explanation.text).fixedSize(horizontal: false, vertical: true)
+                    CoachSays { Text(explanation.text) }
                 }
                 if j.verdict.isError {
                     StandingChange(before: j.standingBefore, after: j.standingAfter)
@@ -93,34 +92,30 @@ public struct YourMoveView: View {
     }
 
     private func actions(_ j: MoveJudgement) -> some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             if j.verdict.isError && !j.bestLine.isEmpty {
                 if model.showingBetterLine {
-                    Button("Back to my move") { model.showOwnLine() }
-                        .buttonStyle(.bordered)
-                        .controlSize(.large)
-                        .frame(maxWidth: .infinity)
+                    Button {
+                        model.showOwnLine()
+                    } label: {
+                        Label("Back to my move", systemImage: "arrow.uturn.backward")
+                    }
+                    .buttonStyle(.chunkyQuiet)
                 } else {
                     Button {
                         model.showBetterLine()
                     } label: {
                         Label("Show me a better move", systemImage: "lightbulb")
-                            .frame(maxWidth: .infinity)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.large)
+                    .buttonStyle(.chunkyQuiet)
                 }
             }
             Button {
                 model.reset()
             } label: {
                 Label("Try another move", systemImage: "arrow.counterclockwise")
-                    .font(.headline)
-                    .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.roundedRectangle(radius: theme.cornerRadius))
-            .controlSize(.large)
+            .buttonStyle(.chunky)
         }
     }
 }

@@ -94,50 +94,50 @@ struct Screenshots {
                     NavigationStack { detail.navigationTitle("Key moment") }
                 }
                 .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                size: CGSize(width: 1280, height: 860), dark: false, as: "\(t)-mac-review", in: dir
+                size: CGSize(width: 1280, height: 860), dark: theme.scheme == .dark, as: "\(t)-mac-review", in: dir
             )
             #else
+            // Inline navigation titles don't draw in a view snapshot (they
+            // come out blank), so the detail screens are shown without their
+            // bar. A look that is always dark is drawn dark.
             let phone = CGSize(width: 393, height: 852)
+            let forced = theme.scheme == .dark
             try await save(
                 NavigationStack { ReviewSidebar(model: fresh).navigationTitle("Review") }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                size: phone, dark: false, as: "\(t)-1-start", in: dir
+                size: phone, dark: forced, as: "\(t)-1-start", in: dir
             )
             try await save(
                 NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                size: phone, dark: false, as: "\(t)-2-moments", in: dir
+                size: phone, dark: forced, as: "\(t)-2-moments", in: dir
             )
-            for dark in [false, true] {
+            for dark in forced ? [true] : [false, true] {
                 try await save(
                     NavigationStack {
-                        detail
-                            .navigationTitle("Key moment")
-                            .navigationBarTitleDisplayMode(.inline)
+                        detail.toolbar(.hidden, for: .navigationBar)
                     }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                    size: phone, dark: dark, as: "\(t)-3-moment\(dark ? "-dark" : "")", in: dir
+                    size: phone, dark: dark, as: "\(t)-3-moment\(dark && !forced ? "-dark" : "")", in: dir
                 )
             }
             try await save(
                 NavigationStack {
                     ScrollView { YourMoveView(model: choosing).padding() }
                         .themedScreen(theme)
-                        .navigationTitle("Your move")
-                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(.hidden, for: .navigationBar)
                 }
                 .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                size: phone, dark: false, as: "\(t)-4-try-choosing", in: dir
+                size: phone, dark: forced, as: "\(t)-4-try-choosing", in: dir
             )
             try await save(
                 NavigationStack {
                     ScrollView { YourMoveView(model: yourMove).padding() }
                         .themedScreen(theme)
-                        .navigationTitle("Your move")
-                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar(.hidden, for: .navigationBar)
                 }
                 .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
-                size: phone, dark: false, as: "\(t)-5-try-judged", in: dir
+                size: phone, dark: forced, as: "\(t)-5-try-judged", in: dir
             )
             #endif
         }

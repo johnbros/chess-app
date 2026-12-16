@@ -1,7 +1,7 @@
 import SwiftUI
 import ChessCoachKit
 
-/// A rounded panel in the board style's card colour.
+/// A panel in the look's card colour, with its outline and shadow.
 struct CardModifier: ViewModifier {
     @Environment(\.chessTheme) private var theme
     var padding: CGFloat = 16
@@ -10,20 +10,162 @@ struct CardModifier: ViewModifier {
         content
             .padding(padding)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(theme.card, in: RoundedRectangle(cornerRadius: theme.cornerRadius, style: .continuous))
-            .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
+            .panel(theme, radius: theme.cornerRadius)
     }
 }
 
 extension View {
     func card(padding: CGFloat = 16) -> some View { modifier(CardModifier(padding: padding)) }
 
-    /// The board style's background behind a whole screen, and its fonts.
+    /// A filled shape behind the view in the look's style: outlined, with a
+    /// solid shadow or a soft glow. Pressed, it sinks toward its shadow.
+    func panel(_ theme: ChessTheme, radius: CGFloat, fill: Color? = nil, pressed: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shift = pressed ? theme.hardShadow * 0.65 : 0
+        return self
+            .background {
+                ZStack {
+                    shape.fill(fill ?? theme.card)
+                    if theme.border > 0 {
+                        shape.strokeBorder(theme.edge, lineWidth: theme.border)
+                    }
+                }
+            }
+            .offset(x: shift, y: shift)
+            .background {
+                if theme.hardShadow > 0 {
+                    shape.fill(theme.edge).offset(x: theme.hardShadow, y: theme.hardShadow)
+                }
+            }
+            .padding(.trailing, theme.hardShadow)
+            .padding(.bottom, theme.hardShadow)
+            .shadow(color: theme.hardShadow > 0 ? .clear : theme.glow, radius: 14, y: 4)
+    }
+
+    /// The look's background behind a whole screen, and its type.
     func themedScreen(_ theme: ChessTheme) -> some View {
         self
             .fontDesign(theme.bodyDesign)
             .tint(theme.accent)
             .background(theme.canvas.ignoresSafeArea())
+            .forcedScheme(theme.scheme)
+    }
+
+    /// Light or dark whatever the device says, for a look that is always one.
+    @ViewBuilder
+    func forcedScheme(_ scheme: ColorScheme?) -> some View {
+        if let scheme { environment(\.colorScheme, scheme) } else { self }
+    }
+}
+
+/// The app's buttons: filled with the accent colour (or the card colour for
+/// a quieter one), in the look's outline and shadow, sinking when pressed.
+struct ChunkyButtonStyle: ButtonStyle {
+    var prominent = true
+    @Environment(\.chessTheme) private var theme
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(theme.titleFont(.headline, weight: .heavy))
+            .labelStyle(.titleAndIcon)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .foregroundStyle(prominent ? theme.onAccent : Color.primary)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 14)
+            .frame(maxWidth: .infinity)
+            .panel(theme, radius: theme.cornerRadius * 0.75, fill: prominent ? theme.accent : theme.card,
+                   pressed: configuration.isPressed)
+            .opacity(isEnabled ? 1 : 0.5)
+            .scaleEffect(configuration.isPressed && theme.hardShadow == 0 ? 0.97 : 1)
+            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+extension ButtonStyle where Self == ChunkyButtonStyle {
+    static var chunky: ChunkyButtonStyle { ChunkyButtonStyle() }
+    static var chunkyQuiet: ChunkyButtonStyle { ChunkyButtonStyle(prominent: false) }
+}
+
+/// The coach: the look's own white knight on a coloured badge.
+struct CoachAvatar: View {
+    var size: CGFloat
+    @Environment(\.chessTheme) private var theme
+
+    init(size: CGFloat = 44) {
+        self.size = size
+    }
+
+    var body: some View {
+        PieceImage(piece: .knight, side: .white, size: size * 0.86)
+            .offset(y: size * 0.03)
+            .frame(width: size, height: size)
+            .background(theme.coach, in: Circle())
+            .overlay {
+                Circle().strokeBorder(theme.border > 0 ? theme.edge : .clear, lineWidth: max(theme.border, 1.5))
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// A speech bubble with its tail on the left, near the top.
+struct BubbleShape: InsettableShape {
+    var radius: CGFloat
+    var tail: CGFloat = 9
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        let body = CGRect(x: r.minX + tail, y: r.minY, width: r.width - tail, height: r.height)
+        var p = Path(roundedRect: body, cornerRadius: min(radius, body.height / 2), style: .continuous)
+        let y = r.minY + min(22, body.height / 2)
+        var t = Path()
+        t.move(to: CGPoint(x: body.minX + 1, y: y - tail))
+        t.addLine(to: CGPoint(x: r.minX, y: y + 1))
+        t.addLine(to: CGPoint(x: body.minX + 1, y: y + tail * 0.6))
+        t.closeSubpath()
+        p.addPath(t)
+        return p
+    }
+
+    func inset(by amount: CGFloat) -> BubbleShape {
+        var copy = self
+        copy.inset += amount
+        return copy
+    }
+}
+
+/// The coach saying something: the knight, and the words in a bubble.
+struct CoachSays<Content: View>: View {
+    var avatar: CGFloat
+    var content: Content
+    @Environment(\.chessTheme) private var theme
+
+    init(avatar: CGFloat = 40, @ViewBuilder content: () -> Content) {
+        self.avatar = avatar
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            CoachAvatar(size: avatar)
+            content
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 12)
+                .padding(.trailing, 14)
+                .padding(.leading, 14 + 9)
+                .background {
+                    let shape = BubbleShape(radius: theme.cornerRadius * 0.7)
+                    shape.fill(theme.bubble)
+                        .overlay {
+                            if theme.border > 0 {
+                                shape.stroke(theme.edge, lineWidth: theme.border * 0.8)
+                            }
+                        }
+                }
+        }
     }
 }
 
@@ -32,6 +174,7 @@ public struct MoveTag: View {
     public let text: String
     /// nil for a great find.
     public let verdict: Verdict?
+    @Environment(\.chessTheme) private var theme
 
     public init(_ text: String, verdict: Verdict?) {
         self.text = text
@@ -40,12 +183,17 @@ public struct MoveTag: View {
 
     public var body: some View {
         Label(text, systemImage: TagColors.symbol(for: verdict))
-            .font(.caption.weight(.bold))
+            .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
             .labelStyle(.titleAndIcon)
             .padding(.horizontal, 10)
-            .padding(.vertical, 4)
+            .padding(.vertical, 5)
             .foregroundStyle(.white)
             .background(TagColors.color(for: verdict), in: Capsule())
+            .overlay {
+                if theme.border > 0 {
+                    Capsule().strokeBorder(theme.edge, lineWidth: theme.border * 0.8)
+                }
+            }
     }
 }
 
@@ -76,10 +224,18 @@ struct PlaybackControls: View {
                     playing.toggle()
                 } label: {
                     Image(systemName: playing ? "pause.fill" : "play.fill")
-                        .font(.title2.weight(.semibold))
+                        .font(.title2.weight(.heavy))
                         .frame(width: 56, height: 56)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(theme.onAccent)
                         .background(theme.accent, in: Circle())
+                        .overlay {
+                            if theme.border > 0 { Circle().strokeBorder(theme.edge, lineWidth: theme.border) }
+                        }
+                        .background {
+                            if theme.hardShadow > 0 {
+                                Circle().fill(theme.edge).offset(x: theme.hardShadow * 0.75, y: theme.hardShadow * 0.75)
+                            }
+                        }
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(playing ? "Pause" : "Play the moves")
@@ -104,12 +260,12 @@ struct PlaybackControls: View {
         VStack(alignment: .leading, spacing: 4) {
             if !playback.steps.isEmpty {
                 Text("Move \(playback.index) of \(playback.steps.count)")
-                    .font(.caption.weight(.semibold))
+                    .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
             }
             Text(playback.currentStep?.words ?? startHint)
-                .font(.body.weight(.medium))
+                .font(.body.weight(.semibold))
                 .fixedSize(horizontal: false, vertical: true)
                 .contentTransition(.opacity)
             if showsNotation, !playback.steps.isEmpty {
@@ -155,7 +311,7 @@ struct StandingChange: View {
     var body: some View {
         HStack(spacing: 10) {
             pill("Before", before)
-            Image(systemName: "arrow.right").foregroundStyle(.secondary)
+            Image(systemName: "arrow.right").font(.headline.weight(.heavy)).foregroundStyle(theme.accent)
             pill("After", after)
         }
         .accessibilityElement(children: .ignore)
@@ -164,13 +320,14 @@ struct StandingChange: View {
 
     private func pill(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
-            Text(String(value.prefix(1)).uppercased() + String(value.dropFirst())).font(.subheadline.weight(.semibold))
+            Text(label).font(.system(.caption2, design: theme.titleDesign, weight: .heavy)).foregroundStyle(.secondary).textCase(.uppercase)
+            Text(String(value.prefix(1)).uppercased() + String(value.dropFirst()))
+                .font(theme.titleFont(.subheadline, weight: .bold))
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(theme.canvas, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.6, style: .continuous))
+        .background(theme.inset, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.6, style: .continuous))
     }
 }
 
@@ -191,7 +348,7 @@ struct AdvantageChart: View {
             let w = proxy.size.width, h = proxy.size.height
             let step = chances.count > 1 ? w / CGFloat(chances.count - 1) : w
             ZStack {
-                Rectangle().fill(Color(white: 0.22))
+                Rectangle().fill(theme.blackSide)
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: h))
                     for (i, c) in chances.enumerated() {
@@ -200,7 +357,7 @@ struct AdvantageChart: View {
                     p.addLine(to: CGPoint(x: CGFloat(max(chances.count - 1, 0)) * step, y: h))
                     p.closeSubpath()
                 }
-                .fill(Color(white: 0.96))
+                .fill(theme.whiteSide)
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: h / 2))
                     p.addLine(to: CGPoint(x: w, y: h / 2))
@@ -210,8 +367,8 @@ struct AdvantageChart: View {
                     if i < chances.count {
                         Circle()
                             .fill(theme.accent)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
-                            .frame(width: 9, height: 9)
+                            .overlay(Circle().stroke(theme.border > 0 ? theme.edge : theme.card, lineWidth: 2))
+                            .frame(width: 11, height: 11)
                             .position(x: CGFloat(i) * step, y: h * (1 - CGFloat(chances[i])))
                     }
                 }
@@ -219,6 +376,12 @@ struct AdvantageChart: View {
         }
         .frame(height: 64)
         .clipShape(RoundedRectangle(cornerRadius: theme.cornerRadius * 0.5, style: .continuous))
+        .overlay {
+            if theme.border > 0 {
+                RoundedRectangle(cornerRadius: theme.cornerRadius * 0.5, style: .continuous)
+                    .strokeBorder(theme.edge, lineWidth: theme.border * 0.8)
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Chart of who was ahead during the game")
     }
