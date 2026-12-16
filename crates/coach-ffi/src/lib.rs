@@ -25,6 +25,7 @@ use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move, Position};
 
+mod bot;
 mod profile;
 mod types;
 pub use profile::*;

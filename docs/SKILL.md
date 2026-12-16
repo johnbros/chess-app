@@ -122,16 +122,19 @@ more". Real players will be noisier, and there are known limits:
 - **Practice** (`profile::practice_window`, `rank_practice`): positions rated
   from 100 below to 200 above the player, nearest to just above them first,
   weak areas earlier.
-- **The bot** (`profile::bot_for`, `bot_level`): 100 above the player by
-  default. Inside and below Maia's range it plays like a person, sampling
-  from the Maia network (softened below 1100); above 1900 it is Stockfish
-  held to the rating with `UCI_LimitStrength`/`UCI_Elo` (up to 3190), then
-  full strength. Reviewing a game against it, pass its level as
-  `opponent_level`.
+- **The bot** (`profile::bot_challenge`, `bot_for`): set where the player
+  scores a bit under half (about 35 above their level), nudged by recent
+  results against it and eased after 3 losses in a row. Up to 1900 it is
+  `bot::HumanBot`: likely human moves from Maia, with blunders and missed
+  chances at the rates measured for real Lichess players at its level, and
+  slips that leave the chances the player is working on; see
+  [BOT.md](BOT.md). Above 1900 it is Stockfish held to the rating with
+  `UCI_LimitStrength`/`UCI_Elo` (up to 3190), then full strength. Reviewing
+  a game against it, pass its level as `opponent_level`.
 
 The apps have no lesson, practice or play screens yet, so lessons, practice
-and the bot are exposed (core, CLI, and `SkillTracker.bot`/`practiceWindow`
-for the bot and practice) for those screens to use when they come.
+and the bot are exposed (core, CLI, and `SkillTracker.challenge`/`bot`,
+`BotOpponent` and `practiceWindow` for the bot and practice) for those screens to use when they come.
 
 ## Maia-2 and lower ratings
 

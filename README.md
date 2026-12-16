@@ -7,8 +7,9 @@ what you missed and what would have happened, or why your move was good.
 See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals,
 [docs/CURRICULUM.md](docs/CURRICULUM.md) for the lesson plan,
 [docs/EXPLANATIONS.md](docs/EXPLANATIONS.md) for how moves are put into words,
-[docs/SKILL.md](docs/SKILL.md) for how the app tracks the player's level
-[docs/DOWNLOADS.md](docs/DOWNLOADS.md) for what the app downloads and how big it is
+[docs/SKILL.md](docs/SKILL.md) for how the app tracks the player's level,
+[docs/DOWNLOADS.md](docs/DOWNLOADS.md) for what the app downloads and how big it is,
+[docs/BOT.md](docs/BOT.md) for the bot and the real mistake rates it plays to
 and [docs/apple-apps-plan.md](docs/apple-apps-plan.md) for the iOS and Mac apps.
 iPhone and Mac come first; Windows, Linux and Android later, on the same core.
 
@@ -103,6 +104,21 @@ cargo run --release -p coach-cli -- practice --file lichess_db_puzzle.csv --limi
 come along for checking the difficulty estimate. `--pgn` takes the positions
 just before the player's mistakes, so their own games turn into "your move"
 practice. Positions with nothing to play for are skipped.
+
+## The bot
+
+The bot plays like a person a little better than you: moves people actually
+play, with the blunders and missed chances real Lichess players at its level
+make, leaning toward the chances you're working on
+([docs/BOT.md](docs/BOT.md)). `coach bot-games` plays it against itself (or
+the old Maia sampling, or Stockfish) and `coach mistake-rates` counts
+mistakes the way they were measured on Lichess.
+
+```sh
+cargo run --release -p coach-cli -- bot-games --white bot:750 --black bot:750 --games 10 > games.pgn
+cargo run --release -p coach-cli -- bot-games --white bot:800 --black bot:800 --teach tactics --games 10 > games.pgn
+cargo run --release -p coach-cli -- mistake-rates games.pgn --depth 12
+```
 
 ## Lessons
 

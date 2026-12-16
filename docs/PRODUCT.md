@@ -51,8 +51,10 @@ with no stated goal. You play 3 to 7 moves against a bot at a difficulty tier.
 
 ### Play
 
-Full games against an adaptive bot, using Maia for human-like play at low
-levels. Your last N games and chess.com imports live here as game history.
+Full games against an adaptive bot that plays like a person a little better
+than you: likely human moves, with the blunders and missed chances real
+players at its level make, leaning toward the chances you're learning to
+take, and set so you win a bit under half (see [BOT.md](BOT.md)). Your last N games and chess.com imports live here as game history.
 
 ## Review: the layer under all three modes
 

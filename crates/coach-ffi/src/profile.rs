@@ -8,6 +8,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use coach_core::bot as cb;
 use coach_core::game::Game;
 use coach_core::human as ch;
 use coach_core::profile as cp;
@@ -37,6 +38,18 @@ impl SkillArea {
             Focus::Tactics => SkillArea::Tactics,
             Focus::Converting => SkillArea::Converting,
             Focus::Endgames => SkillArea::Endgames,
+        }
+    }
+}
+
+impl From<SkillArea> for Focus {
+    fn from(a: SkillArea) -> Focus {
+        match a {
+            SkillArea::BlunderCheck => Focus::BlunderCheck,
+            SkillArea::Openings => Focus::OpeningPrinciples,
+            SkillArea::Tactics => Focus::Tactics,
+            SkillArea::Converting => Focus::Converting,
+            SkillArea::Endgames => Focus::Endgames,
         }
     }
 }
@@ -147,12 +160,28 @@ impl From<cp::SkillSummary> for SkillSummary {
     }
 }
 
+/// How often a person at a level goes wrong: blunders and mistakes per
+/// move, missed chances per chance (the opponent's last move a blunder).
+#[derive(Copy, Clone, Debug, PartialEq, uniffi::Record)]
+pub struct MistakeRates {
+    pub blunder: f32,
+    pub mistake: f32,
+    pub miss: f32,
+}
+
+impl From<cb::MistakeRates> for MistakeRates {
+    fn from(r: cb::MistakeRates) -> Self {
+        MistakeRates { blunder: r.blunder, mistake: r.mistake, miss: r.miss }
+    }
+}
+
 /// How the bot plays at a level.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum BotPlayer {
-    /// Sample moves from this Maia network: plays like a person, mistakes
-    /// included.
-    Maia { network: u16, temperature: f32 },
+    /// `BotOpponent`: moves a person would play (this Maia network's likely
+    /// moves), slipping and missing chances at the rates real players at its
+    /// level do (measured on Lichess).
+    Human { network: u16, rates: MistakeRates },
     /// Stockfish held to `elo` (UCI_LimitStrength), or at full strength.
     Stockfish { elo: Option<u16> },
 }
@@ -171,10 +200,40 @@ impl From<cp::BotSettings> for BotSettings {
         BotSettings {
             rating: b.rating,
             player: match b.player {
-                cp::BotPlayer::Maia { network, temperature } => BotPlayer::Maia { network, temperature },
+                cp::BotPlayer::Human { network, rates } => BotPlayer::Human { network, rates: rates.into() },
                 cp::BotPlayer::Stockfish { elo } => BotPlayer::Stockfish { elo },
             },
             band: b.band.into(),
+        }
+    }
+}
+
+/// Where the bot sits against the player, and why: `stretch` above them for
+/// a score of a bit under half, `nudge` from recent results against it, less
+/// `ease` after a run of losses.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Challenge {
+    pub level: u16,
+    pub player: u16,
+    pub stretch: i32,
+    pub nudge: i32,
+    pub ease: i32,
+    pub losing_streak: u32,
+    pub recent_games: u32,
+    pub recent_score: f32,
+}
+
+impl From<cb::Challenge> for Challenge {
+    fn from(c: cb::Challenge) -> Self {
+        Challenge {
+            level: c.level,
+            player: c.player,
+            stretch: c.stretch,
+            nudge: c.nudge,
+            ease: c.ease,
+            losing_streak: c.losing_streak as u32,
+            recent_games: c.recent_games as u32,
+            recent_score: c.recent_score,
         }
     }
 }
@@ -257,10 +316,23 @@ impl SkillTracker {
         lock(&self.inner).summary().level()
     }
 
-    /// The bot to play against: a little above the player's level.
+    /// Where the bot should play for this player: just above them, nudged
+    /// by recent results against it, eased after a run of losses.
+    pub fn challenge(&self) -> Challenge {
+        let profile = lock(&self.inner);
+        cp::bot_challenge(&profile, &profile.summary()).into()
+    }
+
+    /// The bot to play against, at `challenge().level`.
     pub fn bot(&self, players: Arc<HumanPlayers>) -> Option<BotSettings> {
-        let level = cp::bot_level(&lock(&self.inner).summary());
+        let level = self.challenge().level;
         cp::bot_for(level, &players.inner).map(Into::into)
+    }
+
+    /// What the bot's slips should leave chances in: the areas that need
+    /// work (or the weakest one).
+    pub fn teaching_areas(&self) -> Vec<SkillArea> {
+        cb::Teaching::from_summary(&lock(&self.inner).summary()).areas.into_iter().map(SkillArea::from_focus).collect()
     }
 
     /// The rating range practice positions are drawn from (a little below to

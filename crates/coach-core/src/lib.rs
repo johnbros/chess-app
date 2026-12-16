@@ -5,6 +5,7 @@
 //! stays pure Rust and testable; `coach-stockfish` links Stockfish in and
 //! `coach-uci` drives any UCI engine binary.
 
+pub mod bot;
 pub mod engine;
 pub mod explain;
 pub mod facts;
