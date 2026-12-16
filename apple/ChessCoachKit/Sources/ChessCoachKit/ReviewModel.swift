@@ -30,6 +30,10 @@ public final class ReviewModel {
     /// Explanations name moves in chess notation ("Nf6") instead of words
     /// ("your knight"). Off by default: most players learning don't read it.
     public private(set) var usesNotation = false
+    /// The side the player was in this game. The coach then talks about the
+    /// other side's moves as "they" ("their knight") instead of "you". Nil:
+    /// whoever moved is "you".
+    public private(set) var player: Side?
     public private(set) var service: CoachService?
 
     private let makeService: @Sendable () async throws -> CoachService
@@ -78,6 +82,17 @@ public final class ReviewModel {
     public func setUsesNotation(_ on: Bool) {
         guard on != usesNotation else { return }
         usesNotation = on
+        rewriteExplanations()
+    }
+
+    /// Sets the side the player was, and rewords the explanations to match.
+    public func setPlayer(_ side: Side?) {
+        guard side != player else { return }
+        player = side
+        rewriteExplanations()
+    }
+
+    private func rewriteExplanations() {
         guard phase == .done else { return }
         task?.cancel()
         // A new generation, so explanations still being written in the old
@@ -118,6 +133,7 @@ public final class ReviewModel {
     public func clear() {
         cancel()
         pgnText = ""
+        player = nil
         explanations = [:]
         moments = []
         review = nil
@@ -209,7 +225,7 @@ public final class ReviewModel {
         let explainer = self.explainer
         for moment in moments {
             if Task.isCancelled || !current() { return }
-            var request = moment.judgement.explainRequest()
+            var request = moment.judgement.explainRequest(player: player)
             request.notation = usesNotation
             let text = try? await explainer.explain(request)
             guard current() else { return }

@@ -405,7 +405,7 @@ pub fn material(pos: &Chess, color: Color) -> i32 {
         + 9 * i32::from(m.queen)
 }
 
-fn value(role: Role) -> i32 {
+pub(crate) fn value(role: Role) -> i32 {
     match role {
         Role::Pawn => 1,
         Role::Knight | Role::Bishop => 3,

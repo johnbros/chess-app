@@ -142,6 +142,8 @@ public struct ReviewSidebar: View {
                 GameSummaryView(review: review) { model.clear() }
                     .card()
                     .row()
+                WhoWereYou(player: Binding(get: { model.player }, set: { model.setPlayer($0) }))
+                    .row()
                 Text(model.moments.isEmpty ? "No big mistakes in this game. Nice!" : "Moments to look at")
                     .font(theme.titleFont(.title3))
                     .padding(.top, 8)
@@ -347,6 +349,30 @@ struct PlayersLine: View {
 }
 
 /// Players, result, opening, who was ahead, and each side's mistakes.
+/// Which side the player was, so the coach can talk about the other side's
+/// moves as "they".
+struct WhoWereYou: View {
+    @Binding var player: Side?
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("You played")
+                .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+            Picker("You played", selection: $player) {
+                Text("White").tag(Side?.some(.white))
+                Text("Black").tag(Side?.some(.black))
+                Text("Both").tag(Side?.none)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+        }
+        .padding(.horizontal, 4)
+    }
+}
+
 public struct GameSummaryView: View {
     public let review: GameReview
     public var onNewGame: (() -> Void)?

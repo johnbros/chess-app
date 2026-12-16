@@ -43,6 +43,10 @@ enum Command {
         /// Analyse the key moments again at this depth before printing.
         #[arg(long)]
         deepen: Option<u32>,
+        /// The side you played: the coach then talks about your opponent's
+        /// moves as "they" instead of "you".
+        #[arg(long, value_enum)]
+        you: Option<SideArg>,
         /// Print the full review as JSON instead of text.
         #[arg(long)]
         json: bool,
@@ -230,7 +234,7 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Review { pgn, side, moments, deepen, json, engine } => {
+        Command::Review { pgn, side, moments, deepen, you, json, engine } => {
             let text = if pgn.as_os_str() == "-" {
                 std::io::read_to_string(std::io::stdin())?
             } else {
@@ -262,7 +266,7 @@ fn run(cli: Cli) -> Result<()> {
                 .chain(&review.great_moves)
                 .map(|&i| {
                     let m = &review.moves[i];
-                    explain(m, level(m.mover)).map(|e| (i, e))
+                    explain(m, level(you.map_or(m.mover, Side::from)), you.map(Side::from)).map(|e| (i, e))
                 })
                 .collect::<Result<_>>()?;
             if json {
@@ -293,7 +297,7 @@ fn run(cli: Cli) -> Result<()> {
             let options = ReviewOptions { limits: engine.limits(), multipv: engine.multipv(), ..Default::default() };
             let mut eng = engine.open()?;
             let j = review::judge_move(eng.as_mut(), &pos, mv, &options)?;
-            let e = explain(&j, engine.level)?;
+            let e = explain(&j, engine.level, None)?;
             if json {
                 print_json(&JudgeOutput { judgement: &j, explanation: &e })?;
             } else {
@@ -936,8 +940,15 @@ fn player_side(game: &Game, name: &str) -> Option<Side> {
     }
 }
 
-fn explain(m: &MoveJudgement, level: Option<u16>) -> Result<Explanation> {
-    Ok(TemplateExplainer.explain(&ExplainRequest::from_judgement(m, level))?)
+fn explain(m: &MoveJudgement, level: Option<u16>, you: Option<Side>) -> Result<Explanation> {
+    let request = ExplainRequest::from_judgement(m, level).for_player(you);
+    let mut e = TemplateExplainer.explain(&request)?;
+    // The templates must pass the same check a model's words get.
+    let problems = coach_core::check_plain(&request, &e.text);
+    if !problems.is_empty() {
+        e.text.push_str(&format!("  [check: {}]", problems.join("; ")));
+    }
+    Ok(e)
 }
 
 fn parse_move(pos: &Chess, s: &str) -> Result<Move> {
@@ -1065,8 +1076,20 @@ fn print_moment(m: &MoveJudgement, explanation: Option<&Explanation>) {
     for f in &m.facts {
         println!("    - {}", describe(f));
     }
+    // Ideas are worded from the mover's side ("your" = whoever moved).
+    let phrase = |i: &coach_core::MoveIdea| i.phrase(true, coach_core::ideas::VerbForm::Base);
+    if let Some(i) = &m.played_idea {
+        println!("    Idea of the move: {}", phrase(i));
+    }
+    let best_idea = m.best.as_ref().and_then(|b| m.candidates.iter().find(|c| c.uci == b.uci)).and_then(|c| c.idea.as_ref());
+    if let Some(i) = best_idea {
+        println!("    Idea of the better move: {}", phrase(i));
+    }
     if let Some(e) = explanation {
         println!("    Coach: {}", e.text);
+        if let Some(tip) = &e.tip {
+            println!("    Tip: {tip}");
+        }
     }
 }
 

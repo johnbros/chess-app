@@ -403,11 +403,39 @@ pub fn import_pgn_games(pgn: String) -> PgnImport {
 // ---------- explanations ----------
 
 /// The request an explainer works from, for one judged move.
-/// `player_level` is the player's rating, if known.
+/// `player_level` is the player's rating, if known. `player` is the side the
+/// reader played: the opponent's moves are then told as "they". None talks to
+/// whoever moved as "you".
 #[uniffi::export]
-pub fn explain_request(judgement: MoveJudgement, player_level: Option<u16>) -> ExplainRequest {
+pub fn explain_request(judgement: MoveJudgement, player_level: Option<u16>, player: Option<Side>) -> ExplainRequest {
     let j: cr::MoveJudgement = judgement.into();
-    CoreRequest::from_judgement(&j, player_level).into()
+    CoreRequest::from_judgement(&j, player_level).for_player(player.map(Into::into)).into()
+}
+
+/// What a language-model explainer (Apple's on-device model, or a small
+/// open model later) sends to its model for this request. The model only
+/// rewords the draft; every fact comes from the request.
+#[uniffi::export]
+pub fn model_prompt(request: ExplainRequest) -> ModelPrompt {
+    let r: CoreRequest = request.into();
+    coach_core::model_prompt(&r).into()
+}
+
+/// Problems with a model's wording for this request: chess notation,
+/// numbers or pieces the facts don't back, engine symbols. Empty means the
+/// text can be shown; otherwise show the template draft instead.
+#[uniffi::export]
+pub fn check_explanation(request: ExplainRequest, text: String) -> Vec<String> {
+    let r: CoreRequest = request.into();
+    coach_core::check_plain(&r, &text)
+}
+
+/// A move idea in plain words, as a "to ..." phrase: "castle and get your
+/// king safe". `mine` is false for the opponent's move ("their knight").
+#[uniffi::export]
+pub fn move_idea_words(idea: MoveIdea, mine: bool) -> String {
+    let i: coach_core::MoveIdea = idea.into();
+    i.phrase(mine, coach_core::ideas::VerbForm::Base)
 }
 
 /// The request as JSON, in the shape documented in `coach-core`'s

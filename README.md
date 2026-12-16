@@ -6,7 +6,9 @@ what you missed and what would have happened, or why your move was good.
 
 See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals,
 [docs/CURRICULUM.md](docs/CURRICULUM.md) for the lesson plan and
-[docs/apple-apps-plan.md](docs/apple-apps-plan.md) for the iOS and Mac apps.
+[docs/EXPLANATIONS.md](docs/EXPLANATIONS.md) for how moves are put into words
+and [docs/apple-apps-plan.md](docs/apple-apps-plan.md) for the iOS and Mac apps.
+iPhone and Mac come first; Windows, Linux and Android later, on the same core.
 
 ## What's here
 
@@ -129,10 +131,13 @@ cargo run --release -p coach-cli -- lessons show lessons/01-blunder-check.toml
    a hung piece, an allowed fork or mate, material lost along the refutation,
    the tactic the best move had, an only move, and for good moves why the
    alternatives fail.
-4. The facts go into one structured `ExplainRequest`. Any explainer can turn
-   it into words: the built-in templates now, Apple's on-device model in the
-   apps, a small open model later. Explainers only phrase the facts; they never
-   add chess of their own.
+4. The facts go into one structured `ExplainRequest`, with the full lines,
+   the idea behind each move and the engine's other good moves. Any explainer
+   can turn it into words: the built-in templates everywhere, Apple's
+   on-device model where there is one, and later a small open pretrained
+   model for other devices (labelled as less proven). Explainers only phrase
+   the facts; they never add chess of their own. See
+   [docs/EXPLANATIONS.md](docs/EXPLANATIONS.md).
 
 `LiveReview` does the same move by move, so the apps can analyse in the
 background during a game and only deepen the key moments at the end.

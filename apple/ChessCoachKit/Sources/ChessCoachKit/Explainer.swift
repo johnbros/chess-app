@@ -42,6 +42,17 @@ public struct FallbackExplainer: Explainer {
     }
 }
 
+/// Where explainers come from. Every one takes the same `ExplainRequest`
+/// from the shared core, so the same choice exists on every platform:
+///
+/// - Apple's on-device model (Apple Intelligence devices), below.
+/// - Later, a small open pretrained model downloaded to the device, for
+///   phones and computers without one. It must tell the player that its
+///   explanations are less proven than the others.
+/// - The core's templates: always there, and the fallback for both.
+///
+/// Model explainers only reword the template draft from `modelPrompt`, and
+/// their answer is shown only if `checkExplanation` finds nothing wrong.
 public enum Explainers {
     /// Apple's on-device model where this device has it, templates otherwise.
     public static func best() -> any Explainer {
@@ -55,8 +66,10 @@ public enum Explainers {
 }
 
 extension MoveJudgement {
-    /// The request an explainer gets for this move.
-    public func explainRequest(playerLevel: UInt16? = nil) -> ExplainRequest {
-        CoachCore.explainRequest(judgement: self, playerLevel: playerLevel)
+    /// The request an explainer gets for this move. `player` is the side the
+    /// reader played: their opponent's moves are then told as "they". Nil
+    /// talks to whoever made the move as "you".
+    public func explainRequest(playerLevel: UInt16? = nil, player: Side? = nil) -> ExplainRequest {
+        CoachCore.explainRequest(judgement: self, playerLevel: playerLevel, player: player)
     }
 }

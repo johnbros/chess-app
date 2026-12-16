@@ -2,8 +2,17 @@
 import FoundationModels
 
 /// Explains moves with Apple's on-device model (iOS 26 / macOS 26 with Apple
-/// Intelligence). The model only gets the engine's facts as JSON and is told
-/// to explain those and nothing else, so it can't invent chess.
+/// Intelligence), a pretrained model we don't train ourselves.
+///
+/// The shared core writes everything it sends (`modelPrompt`): instructions,
+/// the template draft, both lines move by move in plain words, the ideas
+/// behind the moves, and the request as JSON. The model only rewords the
+/// draft. Its answer is checked by the core (`checkExplanation`: no
+/// notation, no numbers or pieces the facts don't back) and the draft is
+/// shown instead if it fails, or if the model can't run.
+///
+/// Not yet run on a real device: it needs a Mac or iPhone with Apple
+/// Intelligence switched on.
 public struct AppleExplainer: Explainer {
     public init() {}
     public var name: String { "apple-on-device" }
@@ -14,36 +23,22 @@ public struct AppleExplainer: Explainer {
         SystemLanguageModel.default.isAvailable
     }
 
-    static let instructions = """
-        You are a friendly chess coach talking to a player who is still learning. \
-        You get one move as JSON (the position, the move, the engine's verdict and \
-        the facts the engine checked) and a draft explanation that is correct. \
-        Rewrite the draft in two to four short, warm sentences. Keep every fact in \
-        it and add nothing: no moves, threats or ideas that are not in the draft or \
-        the facts. Talk to the player who made the move as "you". If player_level \
-        is set, pitch the words at a player of that rating.
-        """
-
-    static let plainRules = """
-        Write in plain words only: no chess notation (like Nf6 or exd5), no move \
-        symbols (like ?! or !!), no square names, and no numbers for scores, \
-        percentages or pawns. Say "your knight takes their bishop", not "Nxb5".
-        """
-
-    static let notationRules = """
-        The player reads chess notation, so you may name moves in the SAN given.
-        """
-
     public func explain(_ request: ExplainRequest) async throws -> Explanation {
-        let json = try explainRequestJson(request: request)
-        let draft = try templateExplanation(request: request).text
-        let rules = request.notation ? Self.notationRules : Self.plainRules
-        let session = LanguageModelSession(instructions: Self.instructions + "\n\n" + rules)
-        let response = try await session.respond(
-            to: "Explain this move to the player.\n\nDraft: \(draft)\n\nFacts:\n\(json)",
-            generating: CoachNote.self
-        )
-        return Explanation(text: response.content.text, explainer: name)
+        let prompt = modelPrompt(request: request)
+        let session = LanguageModelSession(instructions: prompt.instructions)
+        let response: LanguageModelSession.Response<CoachNote>
+        do {
+            response = try await session.respond(to: prompt.prompt, generating: CoachNote.self)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            return prompt.draft
+        }
+        let text = response.content.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, checkExplanation(request: request, text: text).isEmpty else {
+            return prompt.draft
+        }
+        return Explanation(text: text, explainer: name, tip: prompt.draft.tip)
     }
 }
 

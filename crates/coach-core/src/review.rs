@@ -11,6 +11,7 @@ use shakmaty::{Chess, Color, Move, Position};
 use crate::engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
 use crate::facts::{self, Concept, Fact, MoveContext, Phase};
 use crate::game::{self, Game, GameHeaders, Ply, Side};
+use crate::ideas::{self, MoveIdea};
 use crate::openings::Opening;
 
 /// How many plies of the opponent's reply line we keep for display.
@@ -161,6 +162,21 @@ impl MissKind {
     }
 }
 
+/// One of the engine's top moves in the position before the move, with the
+/// line that follows it. The best move comes first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Candidate {
+    pub san: String,
+    pub uci: String,
+    /// The engine's line starting with this move (SAN).
+    pub line: Vec<String>,
+    /// From the mover's point of view.
+    pub score: Score,
+    pub win_chance: f32,
+    /// What the move is for, from the board.
+    pub idea: Option<MoveIdea>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MoveRef {
     pub san: String,
@@ -198,6 +214,14 @@ pub struct MoveJudgement {
     pub facts: Vec<Fact>,
     pub concept: Concept,
     pub phase: Phase,
+    /// The engine's top moves before the move, best first, each with its
+    /// line: the other plans there were. Empty in reviews saved before this
+    /// field existed.
+    #[serde(default)]
+    pub candidates: Vec<Candidate>,
+    /// What the move played is for, from the board and their reply.
+    #[serde(default)]
+    pub played_idea: Option<MoveIdea>,
 }
 
 impl MoveJudgement {
@@ -249,6 +273,7 @@ pub fn judge(ply: &Ply, before: &Analysis, after: &Analysis) -> MoveJudgement {
         after_lines: &after.lines,
     });
 
+    let reply_pv: Vec<String> = after.best().map(|l| l.pv.clone()).unwrap_or_default();
     let refutation = after
         .best()
         .map(|l| facts::san_line(&ply.after, &l.pv, REFUTATION_PLIES))
@@ -280,7 +305,27 @@ pub fn judge(ply: &Ply, before: &Analysis, after: &Analysis) -> MoveJudgement {
         concept: facts::concept(&fact_list),
         facts: fact_list,
         phase: facts::phase(&ply.before),
+        candidates: candidates(&ply.before, before, ply.last),
+        played_idea: Some(ideas::move_idea(&ply.before, ply.mv, &reply_pv, ply.last)),
     }
+}
+
+fn candidates(pos: &Chess, analysis: &Analysis, previous: Option<Move>) -> Vec<Candidate> {
+    analysis
+        .lines
+        .iter()
+        .filter_map(|l| {
+            let m = facts::parse_uci(pos, l.pv.first()?)?;
+            Some(Candidate {
+                san: facts::san_line(pos, &l.pv[..1], 1).into_iter().next()?,
+                uci: UciMove::from_standard(m).to_string(),
+                line: facts::san_line(pos, &l.pv, BEST_LINE_PLIES),
+                score: l.score,
+                win_chance: l.score.win_chance() as f32,
+                idea: Some(ideas::move_idea(pos, m, &l.pv[1..], previous)),
+            })
+        })
+        .collect()
 }
 
 /// Lichess's move accuracy formula: 100 for no loss, falling off quickly.

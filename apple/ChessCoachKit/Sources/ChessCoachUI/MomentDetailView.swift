@@ -110,6 +110,9 @@ public struct MomentDetailView: View {
                     Text("Let me look at this one…").foregroundStyle(.secondary)
                 }
             }
+            if let tip = explanation?.tip {
+                TipLine(text: tip)
+            }
             if moment.kind == .miss {
                 StandingChange(before: moment.judgement.standingBefore, after: moment.judgement.standingAfter)
             }

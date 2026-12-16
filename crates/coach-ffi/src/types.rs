@@ -10,6 +10,7 @@ use coach_core::engine as ce;
 use coach_core::explain as cx;
 use coach_core::facts as cf;
 use coach_core::game as cg;
+use coach_core::ideas as ci;
 use coach_core::openings as co;
 use coach_core::review as cr;
 
@@ -262,6 +263,175 @@ impl From<ExplainFocus> for cx::ExplainFocus {
         match f {
             ExplainFocus::Miss => cx::ExplainFocus::Miss,
             ExplainFocus::GoodMove => cx::ExplainFocus::GoodMove,
+        }
+    }
+}
+
+/// The kind of moment being explained, which picks the explanation's shape.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MomentKind {
+    Blunder,
+    Mistake,
+    /// A small drop: playable, but something was better.
+    Slip,
+    /// The only good move, and it was played.
+    GreatFind,
+    /// A good move with another about as good but a different plan.
+    CloseChoice,
+    GoodMove,
+}
+
+impl From<cx::MomentKind> for MomentKind {
+    fn from(k: cx::MomentKind) -> Self {
+        match k {
+            cx::MomentKind::Blunder => MomentKind::Blunder,
+            cx::MomentKind::Mistake => MomentKind::Mistake,
+            cx::MomentKind::Slip => MomentKind::Slip,
+            cx::MomentKind::GreatFind => MomentKind::GreatFind,
+            cx::MomentKind::CloseChoice => MomentKind::CloseChoice,
+            cx::MomentKind::GoodMove => MomentKind::GoodMove,
+        }
+    }
+}
+
+impl From<MomentKind> for cx::MomentKind {
+    fn from(k: MomentKind) -> Self {
+        match k {
+            MomentKind::Blunder => cx::MomentKind::Blunder,
+            MomentKind::Mistake => cx::MomentKind::Mistake,
+            MomentKind::Slip => cx::MomentKind::Slip,
+            MomentKind::GreatFind => cx::MomentKind::GreatFind,
+            MomentKind::CloseChoice => cx::MomentKind::CloseChoice,
+            MomentKind::GoodMove => cx::MomentKind::GoodMove,
+        }
+    }
+}
+
+// ---------- move ideas ----------
+
+/// The main idea behind one move, from the mover's side.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum MoveIdea {
+    /// Mated: the move gives checkmate.
+    Checkmate,
+    /// A pawn reaches the last row and becomes `to`.
+    Promote { to: PieceKind },
+    Castle,
+    /// Takes back on the square the opponent just captured on.
+    TakeBack { piece: PieceKind },
+    /// Takes a piece and the line shows an even swap.
+    Trade { give: PieceKind, get: PieceKind },
+    /// Takes a cheaper piece and loses the taker: gives up material.
+    GiveUp { give: PieceKind, get: PieceKind },
+    /// Takes a piece and comes out ahead.
+    WinPiece { piece: PieceKind, with: PieceKind },
+    GetOutOfCheck,
+    /// Stops the opponent's checkmate threat.
+    StopMate,
+    /// Moves a piece that was in danger to safety.
+    Escape { piece: PieceKind },
+    /// Protects another piece that was in danger.
+    Protect { piece: PieceKind, with: PieceKind },
+    /// Threatens an enemy piece that is now in danger.
+    Attack { target: PieceKind, with: PieceKind },
+    Check { with: PieceKind },
+    /// Opening: a knight or bishop leaves its starting row.
+    Develop { piece: PieceKind },
+    /// Opening: a pawn takes a square in the middle.
+    Center,
+    /// Pushes a pawn no enemy pawn can stop.
+    PushFreePawn,
+    /// Endgame: the king steps toward the middle.
+    ActivateKing,
+    /// None of the above: a piece goes to a better square.
+    Improve { piece: PieceKind },
+}
+
+impl From<ci::MoveIdea> for MoveIdea {
+    fn from(i: ci::MoveIdea) -> Self {
+        match i {
+            ci::MoveIdea::Checkmate => MoveIdea::Checkmate,
+            ci::MoveIdea::Promote { to } => MoveIdea::Promote { to: to.into() },
+            ci::MoveIdea::Castle => MoveIdea::Castle,
+            ci::MoveIdea::TakeBack { piece } => MoveIdea::TakeBack { piece: piece.into() },
+            ci::MoveIdea::Trade { give, get } => MoveIdea::Trade { give: give.into(), get: get.into() },
+            ci::MoveIdea::GiveUp { give, get } => MoveIdea::GiveUp { give: give.into(), get: get.into() },
+            ci::MoveIdea::WinPiece { piece, with } => MoveIdea::WinPiece { piece: piece.into(), with: with.into() },
+            ci::MoveIdea::GetOutOfCheck => MoveIdea::GetOutOfCheck,
+            ci::MoveIdea::StopMate => MoveIdea::StopMate,
+            ci::MoveIdea::Escape { piece } => MoveIdea::Escape { piece: piece.into() },
+            ci::MoveIdea::Protect { piece, with } => MoveIdea::Protect { piece: piece.into(), with: with.into() },
+            ci::MoveIdea::Attack { target, with } => MoveIdea::Attack { target: target.into(), with: with.into() },
+            ci::MoveIdea::Check { with } => MoveIdea::Check { with: with.into() },
+            ci::MoveIdea::Develop { piece } => MoveIdea::Develop { piece: piece.into() },
+            ci::MoveIdea::Center => MoveIdea::Center,
+            ci::MoveIdea::PushFreePawn => MoveIdea::PushFreePawn,
+            ci::MoveIdea::ActivateKing => MoveIdea::ActivateKing,
+            ci::MoveIdea::Improve { piece } => MoveIdea::Improve { piece: piece.into() },
+        }
+    }
+}
+
+impl From<MoveIdea> for ci::MoveIdea {
+    fn from(i: MoveIdea) -> Self {
+        match i {
+            MoveIdea::Checkmate => ci::MoveIdea::Checkmate,
+            MoveIdea::Promote { to } => ci::MoveIdea::Promote { to: to.into() },
+            MoveIdea::Castle => ci::MoveIdea::Castle,
+            MoveIdea::TakeBack { piece } => ci::MoveIdea::TakeBack { piece: piece.into() },
+            MoveIdea::Trade { give, get } => ci::MoveIdea::Trade { give: give.into(), get: get.into() },
+            MoveIdea::GiveUp { give, get } => ci::MoveIdea::GiveUp { give: give.into(), get: get.into() },
+            MoveIdea::WinPiece { piece, with } => ci::MoveIdea::WinPiece { piece: piece.into(), with: with.into() },
+            MoveIdea::GetOutOfCheck => ci::MoveIdea::GetOutOfCheck,
+            MoveIdea::StopMate => ci::MoveIdea::StopMate,
+            MoveIdea::Escape { piece } => ci::MoveIdea::Escape { piece: piece.into() },
+            MoveIdea::Protect { piece, with } => ci::MoveIdea::Protect { piece: piece.into(), with: with.into() },
+            MoveIdea::Attack { target, with } => ci::MoveIdea::Attack { target: target.into(), with: with.into() },
+            MoveIdea::Check { with } => ci::MoveIdea::Check { with: with.into() },
+            MoveIdea::Develop { piece } => ci::MoveIdea::Develop { piece: piece.into() },
+            MoveIdea::Center => ci::MoveIdea::Center,
+            MoveIdea::PushFreePawn => ci::MoveIdea::PushFreePawn,
+            MoveIdea::ActivateKing => ci::MoveIdea::ActivateKing,
+            MoveIdea::Improve { piece } => ci::MoveIdea::Improve { piece: piece.into() },
+        }
+    }
+}
+
+/// One of the engine's top moves before the move played, with its line.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct Candidate {
+    pub san: String,
+    pub uci: String,
+    /// The engine's line starting with this move (SAN).
+    pub line: Vec<String>,
+    /// From the mover's point of view.
+    pub score: Score,
+    pub win_chance: f32,
+    pub idea: Option<MoveIdea>,
+}
+
+impl From<cr::Candidate> for Candidate {
+    fn from(c: cr::Candidate) -> Self {
+        Candidate {
+            san: c.san,
+            uci: c.uci,
+            line: c.line,
+            score: c.score.into(),
+            win_chance: c.win_chance,
+            idea: c.idea.map(Into::into),
+        }
+    }
+}
+
+impl From<Candidate> for cr::Candidate {
+    fn from(c: Candidate) -> Self {
+        cr::Candidate {
+            san: c.san,
+            uci: c.uci,
+            line: c.line,
+            score: c.score.into(),
+            win_chance: c.win_chance,
+            idea: c.idea.map(Into::into),
         }
     }
 }
@@ -599,6 +769,10 @@ pub struct MoveJudgement {
     pub facts: Vec<Fact>,
     pub concept: Concept,
     pub phase: Phase,
+    /// The engine's top moves before the move, best first: the plans there were.
+    pub candidates: Vec<Candidate>,
+    /// What the move played is for.
+    pub played_idea: Option<MoveIdea>,
 }
 
 impl From<cr::MoveJudgement> for MoveJudgement {
@@ -623,6 +797,8 @@ impl From<cr::MoveJudgement> for MoveJudgement {
             facts: map(j.facts),
             concept: j.concept.into(),
             phase: j.phase.into(),
+            candidates: map(j.candidates),
+            played_idea: j.played_idea.map(Into::into),
         }
     }
 }
@@ -649,6 +825,8 @@ impl From<MoveJudgement> for cr::MoveJudgement {
             facts: map(j.facts),
             concept: j.concept.into(),
             phase: j.phase.into(),
+            candidates: map(j.candidates),
+            played_idea: j.played_idea.map(Into::into),
         }
     }
 }
@@ -871,6 +1049,17 @@ pub struct ExplainRequest {
     pub player_level: Option<u16>,
     /// Write moves in chess notation. Off by default: plain words.
     pub notation: bool,
+    pub kind: MomentKind,
+    /// The side the reader played. None: whoever moved is "you".
+    pub player: Option<Side>,
+    pub played_idea: Option<MoveIdea>,
+    pub best_idea: Option<MoveIdea>,
+    /// The engine's top moves before the move, best first.
+    pub candidates: Vec<Candidate>,
+    /// The move played and what follows, one plain sentence per move.
+    pub played_line_words: Vec<String>,
+    /// The better line, the same way.
+    pub best_line_words: Vec<String>,
 }
 
 impl From<cx::ExplainRequest> for ExplainRequest {
@@ -896,6 +1085,13 @@ impl From<cx::ExplainRequest> for ExplainRequest {
             phase: r.phase.into(),
             player_level: r.player_level,
             notation: r.notation,
+            kind: r.kind.into(),
+            player: r.player.map(Into::into),
+            played_idea: r.played_idea.map(Into::into),
+            best_idea: r.best_idea.map(Into::into),
+            candidates: map(r.candidates),
+            played_line_words: r.played_line_words,
+            best_line_words: r.best_line_words,
         }
     }
 }
@@ -923,6 +1119,13 @@ impl From<ExplainRequest> for cx::ExplainRequest {
             phase: r.phase.into(),
             player_level: r.player_level,
             notation: r.notation,
+            kind: r.kind.into(),
+            player: r.player.map(Into::into),
+            played_idea: r.played_idea.map(Into::into),
+            best_idea: r.best_idea.map(Into::into),
+            candidates: map(r.candidates),
+            played_line_words: r.played_line_words,
+            best_line_words: r.best_line_words,
         }
     }
 }
@@ -932,6 +1135,8 @@ pub struct Explanation {
     pub text: String,
     /// Which explainer wrote it, such as "template".
     pub explainer: String,
+    /// A habit to take away, for the moments a habit would have changed.
+    pub tip: Option<String>,
 }
 
 impl From<cx::Explanation> for Explanation {
@@ -939,6 +1144,36 @@ impl From<cx::Explanation> for Explanation {
         Explanation {
             text: e.text,
             explainer: e.explainer,
+            tip: e.tip,
+        }
+    }
+}
+
+impl From<Explanation> for cx::Explanation {
+    fn from(e: Explanation) -> Self {
+        cx::Explanation {
+            text: e.text,
+            explainer: e.explainer,
+            tip: e.tip,
+        }
+    }
+}
+
+/// What a language-model explainer sends to its model: fixed instructions,
+/// the prompt for one moment, and the template's draft to fall back on.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ModelPrompt {
+    pub instructions: String,
+    pub prompt: String,
+    pub draft: Explanation,
+}
+
+impl From<cx::ModelPrompt> for ModelPrompt {
+    fn from(m: cx::ModelPrompt) -> Self {
+        ModelPrompt {
+            instructions: m.instructions,
+            prompt: m.prompt,
+            draft: m.draft.into(),
         }
     }
 }

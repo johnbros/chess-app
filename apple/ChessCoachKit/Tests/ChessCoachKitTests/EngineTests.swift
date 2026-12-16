@@ -42,8 +42,19 @@ struct EngineTests {
         #expect(!nf6.bestLine.steps.isEmpty)
 
         let text = try await TemplateExplainer().explain(nf6.judgement.explainRequest())
-        #expect(!text.text.isEmpty)
+        #expect(text.text.hasPrefix("This lets them checkmate you."))
         #expect(text.explainer == "template")
+        #expect(text.tip != nil)
+        #expect(checkExplanation(request: nf6.judgement.explainRequest(), text: text.text).isEmpty)
+
+        // Black's blunder, read by the player who had White.
+        let theirs = try await TemplateExplainer().explain(nf6.judgement.explainRequest(player: .white))
+        #expect(theirs.text.hasPrefix("This lets you checkmate them."))
+
+        // A model explainer gets the same draft to reword.
+        let prompt = modelPrompt(request: nf6.judgement.explainRequest())
+        #expect(prompt.draft == text)
+        #expect(prompt.prompt.contains(text.text))
     }
 
     @Test func judgesAMoveInAPosition() async throws {
@@ -68,6 +79,14 @@ struct EngineTests {
         await model.reviewNow()
         #expect(model.phase == .done)
         #expect(model.selectedMoment != nil)
+        #expect(model.moments.allSatisfy { model.explanation(for: $0) != nil })
+
+        // Saying which side you were rewords the explanations.
+        model.setPlayer(.white)
+        for _ in 0..<200 where model.moments.contains(where: { model.explanation(for: $0) == nil }) {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        #expect(model.player == .white)
         #expect(model.moments.allSatisfy { model.explanation(for: $0) != nil })
 
         model.pgnText = "this is not a game"
