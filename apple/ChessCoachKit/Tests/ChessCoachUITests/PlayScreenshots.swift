@@ -156,7 +156,31 @@ struct PlayScreenshots {
                 size: size, dark: dark, as: "\(prefix)-5-import\(suffix)", in: dir
             )
         }
-        for name in ["1-setup", "2-game", "3-review", "4-games", "5-import"] {
+        // The whole app on the same games: Home with the unfinished game
+        // offered back, and the Learn tab inside the app's tabs or sidebar.
+        let app = CoachAppModel(
+            skill: skill, library: library,
+            learnProgress: LearnProgressStore(url: nil),
+            practiceHistory: PracticeHistoryStore(url: nil),
+            importer: ChessComImporter(fetcher: ShotFetcher()),
+            explainer: TemplateExplainer(), defaults: defaults,
+            makeService: { throw CancellationError() }
+        )
+        #expect(app.play.resumable != nil, "Home offers the unfinished game back")
+        for dark in [false, true] {
+            let suffix = dark ? "-dark" : ""
+            app.section = .home
+            try await save(
+                CoachAppView(model: app).environment(\.animatesMoves, false),
+                size: size, dark: dark, as: "\(prefix)-6-home\(suffix)", in: dir
+            )
+            app.section = .learn
+            try await save(
+                CoachAppView(model: app).environment(\.animatesMoves, false),
+                size: size, dark: dark, as: "\(prefix)-7-learn-tab\(suffix)", in: dir
+            )
+        }
+        for name in ["1-setup", "2-game", "3-review", "4-games", "5-import", "6-home", "7-learn-tab"] {
             let file = dir.appending(path: "\(prefix)-\(name).png")
             #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent) was written")
         }

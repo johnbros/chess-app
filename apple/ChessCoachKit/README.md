@@ -27,8 +27,10 @@ aren't committed. Run it again after changing the Rust side.
 
 Open `Package.swift` in Xcode to work on it, and pick the `ChessCoachMac`
 scheme to run the app. For the iPhone app, make an iOS app project in Xcode,
-add this package as a local dependency, and show `ReviewScreen(model:
-ReviewModel())` in its window. Either app needs Stockfish's network file
+add this package as a local dependency, and show
+`CoachAppView(model: CoachAppModel.openDefault())` in its window, as
+`ChessCoachMac/ChessCoachApp.swift` does: Home, Learn, Practice, Play and
+the game list, as tabs on iPhone and a sidebar on the Mac. Either app needs Stockfish's network file
 (`NetworkLocator.fileName`): as a bundle resource, in Application Support, at
 `$CHESS_COACH_NET`, or (for `swift run`) in `nets/` at the repository root.
 

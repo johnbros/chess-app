@@ -191,10 +191,8 @@ plays an unlikely move just to set up a lesson.
   blunders per game read higher than real players'. Per move is the
   comparison that counts.
 - **Ratings are Lichess's.** chess.com ratings at this level run lower.
-- **There's no play screen in the apps yet.** The bot is in the core, the
-  CLI (`coach bot-games`), and the Swift bindings (`BotOpponent`, which
-  can be saved with a game and restored, and `SkillTracker.challenge`) for
-  that screen to use.
+- **The play screen is new** ([PLAY.md](PLAY.md)): it has run on the Mac
+  and in the iPhone simulator, not yet on a phone.
 
 ## Reproducing
 

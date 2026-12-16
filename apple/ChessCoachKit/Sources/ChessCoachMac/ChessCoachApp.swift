@@ -10,7 +10,7 @@ import AppKit
 /// scripts/fetch-net.sh puts it in nets/, or set CHESS_COACH_NET.
 @main
 struct ChessCoachApp: App {
-    @State private var model = ReviewModel(skill: SkillStore())
+    @State private var model = CoachAppModel.openDefault()
 
     init() {
         #if os(macOS)
@@ -22,7 +22,7 @@ struct ChessCoachApp: App {
 
     var body: some Scene {
         WindowGroup("Chess Coach") {
-            ReviewScreen(model: model)
+            CoachAppView(model: model)
                 #if os(macOS)
                 .frame(minWidth: 900, minHeight: 640)
                 #endif

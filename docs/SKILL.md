@@ -132,9 +132,11 @@ more". Real players will be noisier, and there are known limits:
   `UCI_LimitStrength`/`UCI_Elo` (up to 3190), then full strength. Reviewing
   a game against it, pass its level as `opponent_level`.
 
-The apps have no lesson, practice or play screens yet, so lessons, practice
-and the bot are exposed (core, CLI, and `SkillTracker.challenge`/`bot`,
-`BotOpponent` and `practiceWindow` for the bot and practice) for those screens to use when they come.
+The apps' Learn, Practice and Play screens all follow the level: Learn
+orders the lessons by it ([LESSONS.md](LESSONS.md)), Practice picks
+stretches and the bot's level from it ([PRACTICE.md](PRACTICE.md)), and Play
+starts the bot at `SkillTracker.challenge` ([PLAY.md](PLAY.md)). Home shows
+the level.
 
 ## Maia-2 and lower ratings
 
