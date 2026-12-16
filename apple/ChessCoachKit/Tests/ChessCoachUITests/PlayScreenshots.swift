@@ -173,18 +173,23 @@ struct PlayScreenshots {
         defer { UserDefaults.standard.set(storedTheme, forKey: ChessSettings.themeKey) }
         for dark in [false, true] {
             let suffix = dark ? "-dark" : ""
-            app.section = .home
+            // Home on its own: on the iOS simulator a snapshot of the whole
+            // tab view comes out blank, so the tabs are shot on the Mac only.
             try await save(
-                CoachAppView(model: app).environment(\.animatesMoves, false),
-                size: size, dark: dark, as: "\(prefix)-6-home\(suffix)", in: dir, settle: .seconds(3)
+                NavigationStack { HomeScreen(model: app) }
+                    .environment(\.chessTheme, theme).tint(theme.accent)
+                    .environment(\.animatesMoves, false),
+                size: size, dark: dark, as: "\(prefix)-6-home\(suffix)", in: dir
             )
+            #if os(macOS)
             app.section = .learn
             try await save(
                 CoachAppView(model: app).environment(\.animatesMoves, false),
                 size: size, dark: dark, as: "\(prefix)-7-learn-tab\(suffix)", in: dir, settle: .seconds(3)
             )
+            #endif
         }
-        for name in ["1-setup", "2-game", "3-review", "4-games", "5-import", "6-home", "7-learn-tab"] {
+        for name in ["1-setup", "2-game", "3-review", "4-games", "5-import", "6-home"] {
             let file = dir.appending(path: "\(prefix)-\(name).png")
             #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent) was written")
         }

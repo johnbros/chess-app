@@ -69,6 +69,10 @@ struct HomeScreen: View {
     @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
+    init(model: CoachAppModel) {
+        self.model = model
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
