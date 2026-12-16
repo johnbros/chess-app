@@ -167,6 +167,10 @@ struct PlayScreenshots {
             makeService: { throw CancellationError() }
         )
         #expect(app.play.resumable != nil, "Home offers the unfinished game back")
+        // The app view takes its look from the stored setting.
+        let storedTheme = UserDefaults.standard.string(forKey: ChessSettings.themeKey)
+        UserDefaults.standard.set(theme.id, forKey: ChessSettings.themeKey)
+        defer { UserDefaults.standard.set(storedTheme, forKey: ChessSettings.themeKey) }
         for dark in [false, true] {
             let suffix = dark ? "-dark" : ""
             app.section = .home
@@ -179,6 +183,13 @@ struct PlayScreenshots {
                 CoachAppView(model: app).environment(\.animatesMoves, false),
                 size: size, dark: dark, as: "\(prefix)-7-learn-tab\(suffix)", in: dir
             )
+            #if os(macOS)
+            app.section = .review
+            try await save(
+                CoachAppView(model: app).environment(\.animatesMoves, false),
+                size: size, dark: dark, as: "\(prefix)-8-review-tab\(suffix)", in: dir
+            )
+            #endif
         }
         for name in ["1-setup", "2-game", "3-review", "4-games", "5-import", "6-home", "7-learn-tab"] {
             let file = dir.appending(path: "\(prefix)-\(name).png")

@@ -30,7 +30,7 @@ public struct CoachAppView: View {
             }
             Tab(CoachSection.games.title, systemImage: CoachSection.games.systemImage, value: CoachSection.games) {
                 NavigationStack {
-                    GamesScreen(model: model.games) { model.section = .play }
+                    GamesScreen(model: model.games) { model.resumeGame() }
                 }
             }
             #if os(macOS)
@@ -48,7 +48,10 @@ public struct CoachAppView: View {
         .onChange(of: model.section) { _, section in
             // A game finished or imported elsewhere shows up straight away.
             switch section {
-            case .home, .play: model.play.refresh()
+            case .home:
+                model.play.refresh()
+                model.games.refresh()
+            case .play: model.play.refresh()
             case .games: model.games.refresh()
             default: break
             }
@@ -71,7 +74,7 @@ struct HomeScreen: View {
                 level
                 gameCard
                 if let next = model.learn.suggested {
-                    NextLessonCard(next: next) { model.section = .learn }
+                    NextLessonCard(next: next) { model.openLesson(next) }
                 }
                 tiles
             }
@@ -86,7 +89,10 @@ struct HomeScreen: View {
                 SettingsMenu(themeID: $themeID, showsNotation: $showsNotation)
             }
         }
-        .onAppear { model.play.refresh() }
+        .onAppear {
+            model.play.refresh()
+            model.games.refresh()
+        }
         #if os(iOS)
         .sheet(isPresented: $reviewing) {
             ReviewScreen(model: model.review)
@@ -117,7 +123,13 @@ struct HomeScreen: View {
     @ViewBuilder
     private var gameCard: some View {
         switch model.play.phase {
-        case .playing, .reviewing, .starting:
+        case .reviewing, .reviewed:
+            HomeTile(
+                title: "Your last game",
+                detail: "See its review: the moments that mattered",
+                systemImage: CoachSection.play.systemImage
+            ) { model.section = .play }
+        case .playing, .starting:
             HStack(spacing: 14) {
                 if let fen = model.play.board?.fen {
                     MiniBoard(fen: fen, flipped: model.play.player == .black)

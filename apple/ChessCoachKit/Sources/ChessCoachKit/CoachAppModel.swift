@@ -96,10 +96,20 @@ public final class CoachAppModel {
         }
     }
 
-    /// Shows the play screen with the unfinished game on the board.
+    /// Shows the play screen with the unfinished game on the board. A game
+    /// already on the board is left as it is.
     public func resumeGame() {
-        play.resume()
+        switch play.phase {
+        case .playing, .starting, .reviewing: break
+        default: if play.resumable != nil { play.resume() }
+        }
         section = .play
+    }
+
+    /// Shows the Learn tab with this lesson open.
+    public func openLesson(_ next: SuggestedNext) {
+        learn.requestedLesson = LessonRequest(id: next.lesson.id, step: next.step)
+        section = .learn
     }
 
     /// Words for Home's play tile: "the bot at about 750".

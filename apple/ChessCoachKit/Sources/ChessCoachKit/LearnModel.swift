@@ -20,6 +20,18 @@ public struct SuggestedNext: Equatable, Sendable {
     public let reason: String
 }
 
+/// A lesson another screen asked the Learn screen to open.
+public struct LessonRequest: Equatable, Sendable {
+    public let id: String
+    /// The step to open it at; nil for where they left it.
+    public let step: Int?
+
+    public init(id: String, step: Int?) {
+        self.id = id
+        self.step = step
+    }
+}
+
 /// The Learn path: every unit and lesson (built into the core), ordered for
 /// the player by their skill profile, with their progress, and the lesson to
 /// take next. The profile orders the path; it never hides any of it.
@@ -35,6 +47,9 @@ public final class LearnModel {
     public var options: ReviewOptions
     /// Explanations of unlisted moves name moves in notation.
     public var usesNotation = false
+    /// A lesson to open next time the Learn screen shows (Home's "Start
+    /// lesson"). The screen opens it and clears this.
+    public var requestedLesson: LessonRequest?
     public private(set) var service: CoachService?
 
     @ObservationIgnored private let explainer: any Explainer

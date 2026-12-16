@@ -34,5 +34,16 @@ struct AppTests {
         #expect(app.botWords.hasPrefix("Play the bot at about "))
         #expect(app.play.service == nil && app.learn.service == nil, "no engine yet")
         #expect(CoachSection.allCases.first == .home)
+
+        // Home's "Start lesson" opens that lesson on the Learn tab.
+        let next = try #require(app.learn.suggested)
+        app.openLesson(next)
+        #expect(app.section == .learn)
+        #expect(app.learn.requestedLesson == LessonRequest(id: next.lesson.id, step: next.step))
+
+        // With no unfinished game, resuming just shows Play's setup.
+        app.resumeGame()
+        #expect(app.section == .play)
+        #expect(app.play.phase == .setup)
     }
 }
