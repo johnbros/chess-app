@@ -17,14 +17,18 @@ use shakmaty::{CastlingMode, Chess, Color, Position, Role};
 use crate::engine::Score;
 use crate::facts::{Concept, Fact, PieceKind, PieceOn, Phase};
 use crate::game::Side;
+use crate::human::{HumanView, chance_words};
 use crate::ideas::{MoveIdea, VerbForm};
+use crate::story::{LineStory, outcome_words};
 use crate::review::{Candidate, MissKind, MoveJudgement, MoveRef, Verdict};
 use crate::words::{self, Form};
 
 /// Bumped whenever the request shape changes in a way explainers must know.
 /// 2: moment kind, the reader's side, move ideas, engine candidates and the
 /// lines in plain words.
-pub const EXPLAIN_SCHEMA_VERSION: u32 = 2;
+/// 3: lines followed until they settle, what they come to in material,
+/// and how players at the reader's level play the moment.
+pub const EXPLAIN_SCHEMA_VERSION: u32 = 3;
 
 /// The kind of moment being explained, which picks the explanation's shape.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,6 +122,26 @@ pub struct ExplainRequest {
     /// The better line, the same way. Empty when the move played was best.
     #[serde(default)]
     pub best_line_words: Vec<String>,
+    /// The move played and what follows, until something concrete settles,
+    /// with what it comes to in material (mover's side).
+    #[serde(default)]
+    pub played_story: Option<LineStory>,
+    /// The engine's line, the same way.
+    #[serde(default)]
+    pub best_story: Option<LineStory>,
+    /// What the move gave away compared with the engine's line, in pawns
+    /// (100 for a checkmate).
+    #[serde(default)]
+    pub stake: i32,
+    /// How players at the reader's level play this moment, when known.
+    #[serde(default)]
+    pub human: Option<HumanView>,
+    /// What happened next in the game (SAN), and whether a move that gave
+    /// something away was punished there.
+    #[serde(default)]
+    pub game_next: Vec<String>,
+    #[serde(default)]
+    pub punished_in_game: Option<bool>,
 }
 
 impl ExplainRequest {
@@ -154,6 +178,12 @@ impl ExplainRequest {
             candidates: j.candidates.clone(),
             played_line_words: Vec::new(),
             best_line_words: Vec::new(),
+            played_story: j.played_story.clone(),
+            best_story: j.best_story.clone(),
+            stake: j.stake,
+            human: j.human.clone(),
+            game_next: j.game_next.clone(),
+            punished_in_game: j.punished_in_game,
         }
         .with_kind(j)
         .for_player(None)
@@ -287,6 +317,14 @@ fn move_words(pos: &Chess, reader: Color, mv: &str, form: Form) -> Option<String
 }
 
 fn plain_miss(r: &ExplainRequest) -> String {
+    let text = plain_miss_core(r);
+    match human_sentence(r, &Voice::of(r)) {
+        Some(h) => format!("{text} {h}"),
+        None => text,
+    }
+}
+
+fn plain_miss_core(r: &ExplainRequest) -> String {
     let ctx = plain_context(r);
     let v = Voice::of(r);
     let mut out: Vec<String> = Vec::new();
@@ -336,6 +374,13 @@ fn plain_miss(r: &ExplainRequest) -> String {
         })
     };
     let loses = || {
+        // The line followed until it settles says what is really lost.
+        if let Some(p) = r.played_story.as_ref().filter(|p| p.mated.is_none() && p.value() < 0) {
+            return Some(v.fill(&format!(
+                "Play the moves on the board: a few moves later {{you}}'ve lost {}.",
+                material(-p.value())
+            )));
+        }
         r.facts.iter().find_map(|f| match f {
             Fact::LosesMaterial { pawns, .. } => Some(v.fill(&format!(
                 "Play the moves on the board: a few moves later {{you}}'ve lost {}.",
@@ -631,12 +676,12 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
     let instructions = format!("{MODEL_INSTRUCTIONS}\n\n{rules}\n\n{who}{level}");
 
     let mut p = format!("{}\n", kind_words(r, &v));
-    let (b, a) = (band(r.win_chance_before), band(r.win_chance_after));
-    p.push_str(&v.fill(&if b == a {
-        format!("{{Your}} position was {b} before the move and is still {a} after it.\n")
-    } else {
-        format!("{{Your}} position was {b} before the move and is {a} after it.\n")
-    }));
+    // Material, not the engine's winning chances: "winning" means little
+    // to a beginner, a knight up means something.
+    if let Some(standing) = standing_words(r, &v) {
+        p.push_str(&standing);
+        p.push('\n');
+    }
 
     let lines = |title: &str, words: &[String], san: &[String], p: &mut String| {
         if !words.is_empty() {
@@ -658,8 +703,26 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
         (Some((_, reader)), Some([played, best])) => (line_story(&played, reader), line_story(&best, reader)),
         _ => (r.played_line_words.clone(), if better(r) { r.best_line_words.clone() } else { Vec::new() }),
     };
+    let ends = |story: Option<&LineStory>, p: &mut String| {
+        if let Some(e) = story.and_then(|s| end_words(s, &v)) {
+            p.push_str(&format!("How it ends up: {e}\n"));
+        }
+    };
     lines("What happens after the move played:", &played_story, &played_san, &mut p);
+    if !played_story.is_empty() {
+        ends(r.played_story.as_ref(), &mut p);
+    }
     lines(&format!("What happens after {top}:"), &best_story, &r.best_line, &mut p);
+    if !best_story.is_empty() {
+        ends(r.best_story.as_ref(), &mut p);
+    }
+    let human = human_lines(r, &v);
+    if !human.is_empty() {
+        p.push_str("\nHow players at about this level play it:\n");
+        for h in human {
+            p.push_str(&format!("- {h}\n"));
+        }
+    }
 
     let mut ideas = String::new();
     // Vague ideas ("move your knight to a better square") would only mislead.
@@ -688,6 +751,97 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
         }
     }
     ModelPrompt { instructions, prompt: p, draft }
+}
+
+/// How the material stood before the move, from the reader's side.
+fn standing_words(r: &ExplainRequest, v: &Voice) -> Option<String> {
+    let (pos, _) = plain_context(r)?;
+    let mover = pos.turn();
+    let diff = crate::facts::material(&pos, mover) - crate::facts::material(&pos, !mover);
+    Some(v.fill(&match diff {
+        0 => "Before the move, material was even.".to_owned(),
+        d if d > 0 => format!("Before the move, {{you}} were up {}.", material(d)),
+        d => format!("Before the move, {{you}} were down {}.", material(-d)),
+    }))
+}
+
+/// What a line comes to, as a sentence from the reader's side, or None for
+/// a quiet line where nothing is won or lost.
+fn end_words(s: &LineStory, v: &Voice) -> Option<String> {
+    if s.mated.is_none() && s.won.is_empty() && s.lost.is_empty() {
+        return None;
+    }
+    let words = outcome_words(s);
+    let mut text = v.fill(&words);
+    if !s.settled() {
+        text.push_str(" so far, and the fight goes on");
+    }
+    Some(format!("{}.", words::capitalize(&text)))
+}
+
+/// Sentences on how players at the reader's level handle this moment, and
+/// what happened in the game, from the reader's side.
+fn human_lines(r: &ExplainRequest, v: &Voice) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Some(h) = &r.human {
+        if let Some(p) = h.punish_chance.filter(|_| r.stake > 0) {
+            out.push(v.fill(&format!(
+                "Opponents at about this level {} spot how to take advantage of this move.",
+                chance_words(p)
+            )));
+        }
+        if let Some(p) = h.find_chance.filter(|_| r.best.is_some() && r.verdict.is_error()) {
+            out.push(format!("Players at about this level {} find the better move here.", chance_words(p)));
+        }
+        if let (Some(line), Some((pos, reader))) = (&h.likely_line, plain_context(r)) {
+            let mut after = pos.clone();
+            if let Some(m) = words::parse_any(&pos, &r.played.uci) {
+                after.play_unchecked(m);
+                let said = words::describe_line(&after, &line.uci, reader);
+                if !said.is_empty() {
+                    let mut text = format!("What players at about this level would most likely play next: {}", said.join(" "));
+                    if let Some(e) = end_words(line, v) {
+                        text.push_str(&format!(" {e}"));
+                    }
+                    out.push(text);
+                }
+            }
+        }
+    }
+    match r.punished_in_game {
+        Some(true) => out.push(v.fill("In the game, {they} took advantage of it right away.")),
+        Some(false) => out.push(v.fill("In the game, {they} didn't take advantage of it.")),
+        None => {}
+    }
+    out
+}
+
+/// One sentence for the templates: how often players at the reader's level
+/// punish the move (or find the better one), and whether it was punished in
+/// the game.
+fn human_sentence(r: &ExplainRequest, v: &Voice) -> Option<String> {
+    let punish = r.human.as_ref().and_then(|h| h.punish_chance).filter(|_| r.stake > 0);
+    let find = r
+        .human
+        .as_ref()
+        .and_then(|h| h.find_chance)
+        .filter(|_| matches!(r.miss, Some(MissKind::MissedTactic | MissKind::MissedMate)));
+    match (punish, r.punished_in_game, find) {
+        (Some(p), Some(false), _) => Some(v.fill(&format!(
+            "{{They}} missed it in the game, {} opponents at about this level {} spot it.",
+            if p >= 0.4 { "but" } else { "and" },
+            chance_words(p)
+        ))),
+        (Some(p), Some(true), _) => Some(v.fill(&format!(
+            "{{They}} spotted it in the game, and opponents at about this level {} do.",
+            chance_words(p)
+        ))),
+        (Some(p), None, _) => {
+            Some(format!("Opponents at about this level {} spot how to take advantage of it.", chance_words(p)))
+        }
+        (None, _, Some(p)) => Some(format!("Players at about this level {} find this.", chance_words(p))),
+        _ => None,
+    }
 }
 
 /// What kind of moment this is, in a sentence.

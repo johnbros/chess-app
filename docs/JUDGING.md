@@ -1,0 +1,79 @@
+# Judging moves the way beginner games play out
+
+Engines judge a move by how much it changes the best player's winning
+chances. For players rated 400 to 1600 that misleads in two ways: a game
+that is "completely winning" isn't won until someone actually takes the
+material, and a mistake only matters if the opponent sees it. So the review
+judges moves by what concretely happens on the board, and asks how players at
+the reader's level would really play it.
+
+## Lines run until the story ends
+
+`coach_core::story` follows a line of moves until something concrete
+settles, instead of cutting every line at six moves:
+
+- a checkmate ends it;
+- once something is captured, it ends at the first calm point: nobody is in
+  check and the next three moves aren't captures, so a trade stops at the
+  recapture and a fork stops once the piece falls;
+- with nothing captured in the first ten moves, it is a quiet line, shown six
+  moves deep;
+- a long line that comes back to even material is cut back to its first calm
+  moves, since the trades add nothing;
+- a line that runs out mid-exchange is searched on from its end (up to two
+  more searches per line, sixty per game) and followed again.
+
+Each line becomes a `LineStory`: the moves, how it ended, the material won and
+lost, and who is mated. `outcome_words` puts it in plain words ("you win a
+pawn, after trading queens").
+
+## Verdicts by material, not winning chances
+
+`review::concrete_verdict` decides the verdict from the two stories. The
+stake is what the better line gets minus what the played line gets, in
+pawns (a mate counts as 100):
+
+- allowing a mate is a blunder; missing a short mate (five moves or fewer in
+  the line) is a blunder, a longer one at least a mistake;
+- a stake of a piece or more (3+) is a blunder, the exchange (2) a mistake, a
+  pawn (1) an inaccuracy or mistake;
+- nothing concrete at stake: at most an inaccuracy, and fine when the engine
+  loss is under 60 centipawns.
+
+So hanging a queen while already losing is a blunder (winning chances barely
+move, but the queen is gone), and a quiet positional slip no longer gets the
+same weight as giving away a piece. A better line that gives material back on
+purpose (a sacrifice the engine likes) counts as even, not as a loss.
+
+Key moments are picked by stake first, then engine loss.
+
+## Realistic replies with Maia
+
+Maia-1 (CSSLab, [maia-chess](https://github.com/CSSLab/maia-chess),
+GPL-3.0, the same licence as this project) is a small network trained to
+predict the move a human of a given rating plays. `coach_core::maia` runs its
+policy head in plain Rust (no ML runtime), about 7 ms a position, so it works
+the same on every platform. `scripts/fetch-maia.sh` downloads the 1100, 1500
+and 1900 networks (about 1.3 MB each) from the official repository and checks
+their SHA-256.
+
+With a level (`ReviewOptions::level`, `coach review --level`) and the
+networks (`LiveReview::set_human`, `coach review --maia nets`), each mistake
+and key moment gets a `HumanView`:
+
+- how often players at that level play the move, and find the better one;
+- for a move that gives something away, how often the opponent takes
+  advantage: the likely replies (most of Maia's probability) each followed
+  the way players at that level go on, counted when they win back at least
+  half of what was given;
+- for key moments, the line players at that level would most likely play.
+
+"Most players at your level would miss this" (`find_chance`) and "your
+opponent will almost always punish this" (`punish_chance`) are separate
+numbers, and the explanation says which one it means. The review also notes
+what actually happened next in the game and whether the opponent cashed in.
+
+Maia-1 starts at 1100. Below that the 1100 network is used with a higher
+temperature (more random, up to twice as random at 300) and the view is
+marked `approximate`. Maia-2 covers lower ratings but needs a transformer
+runtime; it is a later upgrade.

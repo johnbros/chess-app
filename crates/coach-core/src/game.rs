@@ -23,6 +23,13 @@ impl Side {
             Side::Black => "Black",
         }
     }
+
+    pub fn other(self) -> Side {
+        match self {
+            Side::White => Side::Black,
+            Side::Black => Side::White,
+        }
+    }
 }
 
 impl From<Color> for Side {
@@ -179,6 +186,11 @@ impl Game {
 /// FEN of a position, with an en passant square only when a capture is legal.
 pub fn fen(pos: &Chess) -> String {
     Fen::from_position(pos, EnPassantMode::Legal).to_string()
+}
+
+/// The position in a FEN, or None if it isn't a legal standard position.
+pub fn parse_fen(fen: &str) -> Option<Chess> {
+    fen.parse::<Fen>().ok()?.into_position(shakmaty::CastlingMode::Standard).ok()
 }
 
 #[derive(Debug, thiserror::Error)]

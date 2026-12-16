@@ -5,7 +5,7 @@ work out what happened; an explainer only puts that into words.
 
 ## The request
 
-`coach_core::ExplainRequest` (schema version 2, in `crates/coach-core/src/explain.rs`)
+`coach_core::ExplainRequest` (schema version 3, in `crates/coach-core/src/explain.rs`)
 holds everything an explainer may say, and nothing else:
 
 - **The moment:** the position before the move, the move played, the better
@@ -15,6 +15,14 @@ holds everything an explainer may say, and nothing else:
 - **Full move sequences:** the engine's line after the move played (what
   happens next) and after the better move, as notation and as one plain
   sentence per move ("They take your knight with their pawn.").
+- **What each line comes to:** both lines are followed until something
+  concrete settles (see [JUDGING.md](JUDGING.md)), with the pieces won and
+  lost along the way (`played_story`, `best_story`) and how much the move
+  gave away compared with the better one (`stake`, in pawns).
+- **How players at the reader's level play it:** from Maia, how often they'd
+  find the better move, how often the opponent takes advantage of a mistake,
+  and the line they'd most likely play (`human`); plus what actually
+  happened next in the game (`game_next`, `punished_in_game`).
 - **Engine facts:** a hung piece, an allowed fork or checkmate, material that
   changes hands along a line, an only move, why the tempting alternative
   fails, and so on.

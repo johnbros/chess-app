@@ -174,6 +174,10 @@ public final class ReviewModel {
             let service = try await engine()
             guard current() else { return }
             phase = .reviewing(ReviewProgress(analysed: 0, total: game.moves.count + 1))
+            // How players at about this level would play each mistake:
+            // the players' ratings when the game has them.
+            var options = self.options
+            if options.level == nil { options.level = Self.level(of: game.headers) }
             let review = try await service.review(pgn: pgn, options: options) { progress in
                 Task { @MainActor [weak self] in
                     guard let self, mine == self.generation,
@@ -190,6 +194,14 @@ public final class ReviewModel {
             if current(), isBusy { phase = .idle }
         } catch {
             if current() { phase = .failed(userMessage(for: error)) }
+        }
+    }
+
+    /// The players' average rating, or the one rating the game has.
+    static func level(of headers: GameHeaders) -> UInt16? {
+        switch (headers.whiteElo, headers.blackElo) {
+        case let (white?, black?): return UInt16((UInt32(white) + UInt32(black)) / 2)
+        case let (white, black): return white ?? black
         }
     }
 

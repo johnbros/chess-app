@@ -405,6 +405,17 @@ pub fn material(pos: &Chess, color: Color) -> i32 {
         + 9 * i32::from(m.queen)
 }
 
+/// What a piece kind is worth, in pawns (the king counts as 100).
+pub fn kind_value(kind: PieceKind) -> i32 {
+    match kind {
+        PieceKind::Pawn => 1,
+        PieceKind::Knight | PieceKind::Bishop => 3,
+        PieceKind::Rook => 5,
+        PieceKind::Queen => 9,
+        PieceKind::King => 100,
+    }
+}
+
 pub(crate) fn value(role: Role) -> i32 {
     match role {
         Role::Pawn => 1,

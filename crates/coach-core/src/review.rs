@@ -4,6 +4,9 @@
 //! and why (or what did it miss, and what happens next)? [`review_game`] runs
 //! the same judgement over every move of a game and picks the key moments.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use serde::{Deserialize, Serialize};
 use shakmaty::uci::UciMove;
 use shakmaty::{Chess, Color, Move, Position};
@@ -12,12 +15,18 @@ use crate::engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimi
 use crate::facts::{self, Concept, Fact, MoveContext, Phase};
 use crate::game::{self, Game, GameHeaders, Ply, Side};
 use crate::ideas::{self, MoveIdea};
+use crate::human::{HumanModel, HumanView};
 use crate::openings::Opening;
+use crate::story::{self, LineStory};
 
-/// How many plies of the opponent's reply line we keep for display.
-const REFUTATION_PLIES: usize = 6;
-/// How many plies of the best line we keep for display.
-const BEST_LINE_PLIES: usize = 6;
+/// Lines whose story isn't finished when the engine's line runs out are
+/// searched on from their end at most this many times.
+const LINE_EXTENSIONS: usize = 2;
+/// At most this many extra searches per game to finish lines.
+const MAX_EXTENSION_SEARCHES: usize = 60;
+/// Below this loss in centipawns the engine's view stands: the move is fine
+/// whatever the lines show (a sound sacrifice gets its material back later).
+const CONCRETE_CP: i32 = 60;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReviewOptions {
@@ -32,6 +41,11 @@ pub struct ReviewOptions {
     /// When set, the key moments found with `limits` are analysed again with
     /// these (deeper) limits before the review is finished.
     pub deepen: Option<SearchLimits>,
+    /// The reader's rating. With a [`HumanModel`] set on the review, each
+    /// mistake also says how likely players at this level are to find the
+    /// better move and to punish the one played.
+    #[serde(default)]
+    pub level: Option<u16>,
 }
 
 impl Default for ReviewOptions {
@@ -42,11 +56,13 @@ impl Default for ReviewOptions {
             key_moments: 5,
             side: None,
             deepen: None,
+            level: None,
         }
     }
 }
 
-/// How good a move was, from the drop in winning chances.
+/// How good a move was. In a review this is judged in beginner terms (see
+/// [`concrete_verdict`]); [`Verdict::from_loss`] is the engine's view alone.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Verdict {
@@ -222,6 +238,34 @@ pub struct MoveJudgement {
     /// What the move played is for, from the board and their reply.
     #[serde(default)]
     pub played_idea: Option<MoveIdea>,
+    /// The move played and the engine's best answers, followed until
+    /// something concrete settles, counted from the mover's side.
+    /// `refutation` is this line without its first move.
+    #[serde(default)]
+    pub played_story: Option<LineStory>,
+    /// The engine's line from the position before the move, followed the
+    /// same way. `best_line` is its moves.
+    #[serde(default)]
+    pub best_story: Option<LineStory>,
+    /// What the move played gives away compared with the engine's line, in
+    /// pawns of material (100 for a checkmate). 0 when nothing concrete
+    /// separates them.
+    #[serde(default)]
+    pub stake: i32,
+    /// The engine's loss in centipawns (mates count as 10000).
+    #[serde(default)]
+    pub cp_loss: i32,
+    /// What actually happened next in the game, followed until it settled
+    /// (SAN, starting with the opponent's reply).
+    #[serde(default)]
+    pub game_next: Vec<String>,
+    /// For a move that gave something away: whether the opponent's actual
+    /// reply in the game took advantage of it.
+    #[serde(default)]
+    pub punished_in_game: Option<bool>,
+    /// How players at the reader's level would have played it.
+    #[serde(default)]
+    pub human: Option<HumanView>,
 }
 
 impl MoveJudgement {
@@ -246,6 +290,18 @@ fn position_eval(pos: &Chess, analysis: &Analysis) -> Option<Score> {
 /// Judge one move from the engine's analysis of the positions before and
 /// after it. Pure: no engine calls, so it can be tested with fixed lines.
 pub fn judge(ply: &Ply, before: &Analysis, after: &Analysis) -> MoveJudgement {
+    judge_with(ply, before, after, &|_| None)
+}
+
+/// [`judge`], with more moves for lines that end before their story does:
+/// `more` gets the position at the end of such a line and returns the
+/// engine's line from there (UCI), if it has one.
+pub fn judge_with(
+    ply: &Ply,
+    before: &Analysis,
+    after: &Analysis,
+    more: &dyn Fn(&Chess) -> Option<Vec<String>>,
+) -> MoveJudgement {
     let mover = ply.mover();
     let best_line_uci: &[String] = before.best().map(|l| l.pv.as_slice()).unwrap_or(&[]);
     let best_move: Option<Move> = best_line_uci.first().and_then(|u| facts::parse_uci(&ply.before, u));
@@ -262,7 +318,7 @@ pub fn judge(ply: &Ply, before: &Analysis, after: &Analysis) -> MoveJudgement {
     let chance_before = eval_before.win_chance();
     // Two separate searches can disagree slightly; the best move loses nothing.
     let loss = if played_best { 0.0 } else { (chance_before - chance_after).max(0.0) };
-    let verdict = Verdict::from_loss(loss, played_best);
+    let cp_loss = if played_best { 0 } else { (centipawns(eval_before) - centipawns(eval_after)).max(0) };
 
     let fact_list = facts::find_facts(&MoveContext {
         before: &ply.before,
@@ -274,10 +330,27 @@ pub fn judge(ply: &Ply, before: &Analysis, after: &Analysis) -> MoveJudgement {
     });
 
     let reply_pv: Vec<String> = after.best().map(|l| l.pv.clone()).unwrap_or_default();
-    let refutation = after
-        .best()
-        .map(|l| facts::san_line(&ply.after, &l.pv, REFUTATION_PLIES))
-        .unwrap_or_default();
+    let mut played_line = vec![ply.uci()];
+    played_line.extend(reply_pv.iter().cloned());
+    let played_story = told(&ply.before, &played_line, mover, more);
+    let best_story = told(&ply.before, best_line_uci, mover, more);
+    // A best line that gives material back on purpose (a sacrifice the
+    // engine likes) is worth what the engine says, not what it gives away.
+    let best_value = if best_story.mated.is_none() && best_story.value() < 0 {
+        (centipawns(eval_before) / 100).clamp(best_story.value(), 0)
+    } else {
+        best_story.value()
+    };
+    let mate_at_stake = (best_story.value() == 100 && played_story.value() < 100)
+        || (played_story.value() == -100 && best_story.value() > -100);
+    let stake = if played_best {
+        0
+    } else if mate_at_stake {
+        100
+    } else {
+        (best_value - played_story.value()).max(0)
+    };
+    let verdict = concrete_verdict(loss, cp_loss, stake, played_best, &played_story, &best_story);
 
     MoveJudgement {
         ply: ply.index,
@@ -292,8 +365,8 @@ pub fn judge(ply: &Ply, before: &Analysis, after: &Analysis) -> MoveJudgement {
             }),
             _ => None,
         },
-        best_line: facts::san_line(&ply.before, best_line_uci, BEST_LINE_PLIES),
-        refutation,
+        best_line: best_story.san.clone(),
+        refutation: played_story.san_from(1),
         eval_before,
         eval_after,
         win_chance_before: chance_before as f32,
@@ -305,12 +378,125 @@ pub fn judge(ply: &Ply, before: &Analysis, after: &Analysis) -> MoveJudgement {
         concept: facts::concept(&fact_list),
         facts: fact_list,
         phase: facts::phase(&ply.before),
-        candidates: candidates(&ply.before, before, ply.last),
+        candidates: candidates(&ply.before, before, ply.last, more),
         played_idea: Some(ideas::move_idea(&ply.before, ply.mv, &reply_pv, ply.last)),
+        played_story: Some(played_story),
+        best_story: (!best_line_uci.is_empty()).then_some(best_story),
+        stake,
+        cp_loss,
+        game_next: Vec::new(),
+        punished_in_game: None,
+        human: None,
     }
 }
 
-fn candidates(pos: &Chess, analysis: &Analysis, previous: Option<Move>) -> Vec<Candidate> {
+/// A line followed until it settles, searched on (through `more`) when the
+/// engine's own line stops first.
+fn told(start: &Chess, line: &[String], side: Color, more: &dyn Fn(&Chess) -> Option<Vec<String>>) -> LineStory {
+    let mut line = line.to_vec();
+    let mut s = story::settle_line(start, &line, side);
+    for _ in 0..LINE_EXTENSIONS {
+        if s.settled() || s.uci.len() >= story::MAX_LINE_PLIES {
+            break;
+        }
+        let Some(end) = line_end(start, &s.uci) else { break };
+        match more(&end) {
+            Some(ext) if !ext.is_empty() => {
+                line = s.uci.clone();
+                line.extend(ext);
+                s = story::settle_line(start, &line, side);
+            }
+            _ => break,
+        }
+    }
+    s
+}
+
+/// The position after playing `line` (UCI) from `start`.
+fn line_end(start: &Chess, line: &[String]) -> Option<Chess> {
+    let mut pos = start.clone();
+    for u in line {
+        let m = facts::parse_uci(&pos, u)?;
+        pos.play_unchecked(m);
+    }
+    Some(pos)
+}
+
+/// The end positions of a judgement's lines that stopped before their story
+/// did: searching there lets [`judge_with`] finish them.
+fn unfinished_ends(j: &MoveJudgement) -> Vec<Chess> {
+    let Some(start) = game::parse_fen(&j.fen_before) else { return Vec::new() };
+    let stories = j.played_story.iter().chain(&j.best_story);
+    stories
+        .filter(|s| !s.settled() && s.uci.len() < story::MAX_LINE_PLIES)
+        .filter_map(|s| line_end(&start, &s.uci))
+        .filter(|p| !p.is_game_over())
+        .collect()
+}
+
+/// Centipawns from a score, with mates as ±10000 (nearer mates larger).
+fn centipawns(s: Score) -> i32 {
+    match s {
+        Score::Cp(cp) => cp.clamp(-5000, 5000),
+        Score::Mate(m) if m > 0 => 10000 - m,
+        Score::Mate(m) => -10000 - m,
+    }
+}
+
+/// The verdict in beginner terms: what the move gives away on the board,
+/// followed until things settle, rather than how far the engine's winning
+/// chances drop.
+///
+/// - Allowing a checkmate, missing a short one, or giving away a piece or
+///   more (3+ pawns of material) is a blunder.
+/// - Giving away the exchange (2) is a mistake, a pawn an inaccuracy.
+/// - When nothing concrete separates the move from the engine's choice, the
+///   engine's view counts but stops at "inaccuracy": a positional slip is
+///   worth knowing about, not the lesson of the game at this level.
+/// - When the engine sees almost no loss (under 60 centipawns), the move is
+///   fine even if a line shows material going: that is a sacrifice that pays
+///   off later.
+///
+/// Unlike winning chances, material keeps counting when a game is already
+/// decided: hanging the queen while up a rook is still a blunder.
+pub fn concrete_verdict(
+    loss: f64,
+    cp_loss: i32,
+    stake: i32,
+    played_best: bool,
+    played: &LineStory,
+    best: &LineStory,
+) -> Verdict {
+    let engine = Verdict::from_loss(loss, played_best);
+    if played_best {
+        return engine;
+    }
+    let allows_mate = played.value() == -100 && best.value() > -100;
+    let misses_mate = best.value() == 100 && played.value() < 100;
+    if allows_mate {
+        return Verdict::Blunder;
+    }
+    if misses_mate {
+        // A mate the player could see: the line to it is short.
+        return if best.san.len() <= 5 { Verdict::Blunder } else { Verdict::Mistake.max(engine.min(Verdict::Blunder)) };
+    }
+    if cp_loss < CONCRETE_CP {
+        return engine.min(Verdict::Good);
+    }
+    match stake {
+        s if s >= 3 => Verdict::Blunder,
+        2 => Verdict::Mistake,
+        1 => Verdict::Inaccuracy.max(engine.min(Verdict::Mistake)),
+        _ => engine.min(Verdict::Inaccuracy),
+    }
+}
+
+fn candidates(
+    pos: &Chess,
+    analysis: &Analysis,
+    previous: Option<Move>,
+    more: &dyn Fn(&Chess) -> Option<Vec<String>>,
+) -> Vec<Candidate> {
     analysis
         .lines
         .iter()
@@ -319,7 +505,11 @@ fn candidates(pos: &Chess, analysis: &Analysis, previous: Option<Move>) -> Vec<C
             Some(Candidate {
                 san: facts::san_line(pos, &l.pv[..1], 1).into_iter().next()?,
                 uci: UciMove::from_standard(m).to_string(),
-                line: facts::san_line(pos, &l.pv, BEST_LINE_PLIES),
+                line: if l.rank == 1 {
+                    told(pos, &l.pv, pos.turn(), more).san
+                } else {
+                    story::settle_line(pos, &l.pv, pos.turn()).san
+                },
                 score: l.score,
                 win_chance: l.score.win_chance() as f32,
                 idea: Some(ideas::move_idea(pos, m, &l.pv[1..], previous)),
@@ -366,7 +556,23 @@ pub fn judge_move(
     let ply = Ply { index: 0, before: pos.clone(), mv, after, last: None };
     let before_analysis = analyse(engine, &ply.before, options)?;
     let after_analysis = analyse(engine, &ply.after, options)?;
-    Ok(judge(&ply, &before_analysis, &after_analysis))
+    // Search on from lines that stop mid-exchange, as a full review does,
+    // so the verdict is the same as the review's for this move.
+    let mut extra: HashMap<String, Vec<String>> = HashMap::new();
+    let mut j = judge(&ply, &before_analysis, &after_analysis);
+    for _ in 0..LINE_EXTENSIONS {
+        let todo: Vec<Chess> =
+            unfinished_ends(&j).into_iter().filter(|p| !extra.contains_key(&position_key(p))).collect();
+        if todo.is_empty() {
+            break;
+        }
+        for pos in todo {
+            let a = analyse_with(engine, &pos, &options.limits, 1)?;
+            extra.insert(position_key(&pos), a.best().map(|l| l.pv.clone()).unwrap_or_default());
+        }
+        j = judge_with(&ply, &before_analysis, &after_analysis, &|p| extra.get(&position_key(p)).cloned());
+    }
+    Ok(j)
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -426,6 +632,10 @@ pub struct LiveReview {
     analyses: Vec<Option<Analysis>>,
     judgements: Vec<Option<MoveJudgement>>,
     started: bool,
+    /// Engine lines from the ends of lines that stopped too soon, by
+    /// position (first four FEN fields).
+    extra: HashMap<String, Vec<String>>,
+    human: Option<Arc<HumanModel>>,
 }
 
 impl LiveReview {
@@ -438,7 +648,15 @@ impl LiveReview {
             analyses: vec![None],
             judgements: Vec::new(),
             started: false,
+            extra: HashMap::new(),
+            human: None,
         }
+    }
+
+    /// Use these Maia networks to say how players at
+    /// [`ReviewOptions::level`] would have played each mistake.
+    pub fn set_human(&mut self, model: Arc<HumanModel>) {
+        self.human = Some(model);
     }
 
     /// A review of a finished game, with every move already pushed.
@@ -538,7 +756,9 @@ impl LiveReview {
                     after: self.positions[ply + 1].clone(),
                     last: ply.checked_sub(1).map(|i| self.moves[i]),
                 };
-                self.judgements[ply] = Some(judge(&p, before, after));
+                let extra = &self.extra;
+                let more = |pos: &Chess| extra.get(&position_key(pos)).cloned();
+                self.judgements[ply] = Some(judge_with(&p, before, after, &more));
                 judged.push(ply);
             }
         }
@@ -549,7 +769,11 @@ impl LiveReview {
         let wanted = |m: &MoveJudgement| self.options.side.is_none_or(|s| s == m.mover);
         let mut errors: Vec<usize> =
             (0..moves.len()).filter(|&i| wanted(&moves[i]) && moves[i].verdict.is_error()).collect();
-        errors.sort_by(|&a, &b| moves[b].win_chance_loss.total_cmp(&moves[a].win_chance_loss));
+        // What was given away on the board first, then the engine's loss.
+        errors.sort_by(|&a, &b| {
+            (moves[b].stake, moves[b].cp_loss, moves[b].win_chance_loss.to_bits())
+                .cmp(&(moves[a].stake, moves[a].cp_loss, moves[a].win_chance_loss.to_bits()))
+        });
         let mut key = Vec::new();
         for side in [Side::White, Side::Black] {
             key.extend(errors.iter().copied().filter(|&i| moves[i].mover == side).take(self.options.key_moments));
@@ -576,6 +800,12 @@ impl LiveReview {
                 self.rejudge_around(index);
             }
         }
+
+        self.finish_lines(engine)?;
+        self.add_game_continuations();
+        let current: Vec<MoveJudgement> = self.judgements.iter().flatten().cloned().collect();
+        let key = self.key_moments(&current);
+        self.add_human_views(&key);
 
         let moves: Vec<MoveJudgement> = self.judgements.iter().flatten().cloned().collect();
         let evals_white = self
@@ -612,6 +842,179 @@ impl LiveReview {
             opening: crate::openings::name_game(&self.positions),
         })
     }
+}
+
+impl LiveReview {
+    /// Search on from the ends of lines that stopped before their story
+    /// did (an exchange still going when the engine's line ran out), and
+    /// judge those moves again with the longer lines.
+    fn finish_lines(&mut self, engine: &mut dyn Engine) -> Result<(), EngineError> {
+        let mut searches = 0;
+        for _ in 0..LINE_EXTENSIONS {
+            let mut todo: Vec<(String, Chess)> = Vec::new();
+            for j in self.judgements.iter().flatten() {
+                for end in unfinished_ends(j) {
+                    let key = position_key(&end);
+                    if !self.extra.contains_key(&key) && !todo.iter().any(|(k, _)| *k == key) {
+                        todo.push((key, end));
+                    }
+                }
+            }
+            if todo.is_empty() || searches >= MAX_EXTENSION_SEARCHES {
+                break;
+            }
+            for (key, pos) in todo.into_iter().take(MAX_EXTENSION_SEARCHES - searches) {
+                let a = analyse_with(engine, &pos, &self.options.limits, 1)?;
+                searches += 1;
+                self.extra.insert(key, a.best().map(|l| l.pv.clone()).unwrap_or_default());
+            }
+            for ply in 0..self.moves.len() {
+                self.rejudge_around(ply);
+            }
+        }
+        Ok(())
+    }
+
+    /// What happened next in the game after each move, and whether a move
+    /// that gave something away was punished.
+    fn add_game_continuations(&mut self) {
+        for ply in 0..self.moves.len() {
+            let Some(j) = self.judgements[ply].as_mut() else { continue };
+            let after = &self.positions[ply + 1];
+            let rest: Vec<String> =
+                self.moves[ply + 1..].iter().map(|m| UciMove::from_standard(*m).to_string()).collect();
+            if rest.is_empty() {
+                continue;
+            }
+            j.game_next = story::settle_line(after, &rest, after.turn()).san;
+        }
+        for ply in 0..self.moves.len() {
+            let punished = self.punished_in_game(ply);
+            if let Some(j) = self.judgements[ply].as_mut() {
+                j.punished_in_game = punished;
+            }
+        }
+    }
+
+    /// Did the opponent actually cash in a move that gave something away?
+    /// Follows the game for as long as the move's own line: yes once the
+    /// mover is down what the line says they lose (or is mated), no as soon
+    /// as the opponent makes a move that lets at least half of it go. Only
+    /// for moves that give material away themselves, not missed chances.
+    fn punished_in_game(&self, ply: usize) -> Option<bool> {
+        let j = self.judgements[ply].as_ref()?;
+        let played = j.played_story.as_ref()?;
+        if j.stake <= 0 || played.value() >= 0 {
+            return None;
+        }
+        let mover: Color = j.mover.into();
+        let balance = |p: &Chess| facts::material(p, mover) - facts::material(p, !mover);
+        let base = balance(&self.positions[ply]);
+        let half = (j.stake + 1) / 2;
+        let last = (ply + played.san.len() + 2).min(self.moves.len() - 1);
+        let mut delta = balance(&self.positions[ply + 1]) - base;
+        for k in ply + 1..=last {
+            let pos = &self.positions[k + 1];
+            if pos.is_checkmate() {
+                return Some(pos.turn() == mover);
+            }
+            let theirs = (k - ply) % 2 == 1;
+            if theirs && self.judgements[k].as_ref().is_some_and(|o| o.stake >= half) {
+                return Some(false);
+            }
+            delta = balance(pos) - base;
+            if !theirs && delta <= played.value() {
+                return Some(true);
+            }
+        }
+        if played.mated.is_some() {
+            return Some(false);
+        }
+        Some(delta < played.value() + half)
+    }
+
+    /// With a human model and a level: how likely players at that level
+    /// were to play each mistake, find the better move and punish it, and
+    /// (for the key moments) what they would most likely play next.
+    fn add_human_views(&mut self, key: &[usize]) {
+        let (Some(model), Some(level)) = (self.human.clone(), self.options.level) else { return };
+        let Some(pick) = model.pick(level) else { return };
+        let side = self.options.side;
+        for ply in 0..self.moves.len() {
+            let Some(j) = self.judgements[ply].as_ref() else { continue };
+            let wanted = side.is_none_or(|s| s == j.mover);
+            let is_key = key.contains(&ply);
+            let missed_chance = j.best.is_some() && j.stake == 0 && j.best_story.as_ref().is_some_and(|b| b.value() > 0);
+            if !(wanted && (j.verdict.is_error() || is_key || missed_chance)) {
+                continue;
+            }
+            let before_history = &self.positions[..=ply];
+            let after_history = &self.positions[..=ply + 1];
+            let probs = model.move_probs(before_history, level);
+            let chance = |uci: &str| -> f32 {
+                let pos = &self.positions[ply];
+                facts::parse_uci(pos, uci)
+                    .and_then(|m| probs.iter().find(|(p, _)| *p == m).map(|(_, c)| *c))
+                    .unwrap_or(0.0)
+            };
+            let played_chance = chance(&j.played.uci);
+            let find_chance = j.best.as_ref().map(|b| chance(&b.uci));
+            let after = &self.positions[ply + 1];
+            let gives_away = j.played_story.as_ref().is_some_and(|p| p.value() < 0);
+            let punish_chance = (j.stake > 0 && gives_away).then(|| {
+                let mover: Color = j.mover.into();
+                let best_value = j.stake + j.played_story.as_ref().map_or(0, LineStory::value);
+                let mut probs = model.move_probs(after_history, level);
+                probs.sort_by(|a, b| b.1.total_cmp(&a.1));
+                let mut total = 0.0f32;
+                let mut seen = 0.0f32;
+                for (reply, chance) in probs {
+                    // The likely replies, most of the probability mass: does
+                    // each one (followed the way players at this level
+                    // would go on) win back at least half of what was given?
+                    if seen >= 0.95 || chance < 0.02 {
+                        break;
+                    }
+                    seen += chance;
+                    let hits = {
+                        let mut history = after_history.to_vec();
+                        let mut next = after.clone();
+                        next.play_unchecked(reply);
+                        history.push(next);
+                        let rest = story::settle_with(&history, mover, &mut |h| model.likely_move(h, level));
+                        // Counted from before the move, like the stake: a
+                        // capture made by the move itself counts too.
+                        let mut line = vec![j.played.uci.clone(), UciMove::from_standard(reply).to_string()];
+                        line.extend(rest.uci);
+                        let s = story::settle_line(&self.positions[ply], &line, mover);
+                        s.value() <= best_value - (j.stake + 1) / 2
+                    };
+                    if hits {
+                        total += chance;
+                    }
+                }
+                total.min(1.0)
+            });
+            let likely_line = (is_key && !after.is_game_over()).then(|| {
+                let mover: Color = j.mover.into();
+                let rest = story::settle_with(after_history, mover, &mut |h| model.likely_move(h, level));
+                // The moves start after the move played; the material counts
+                // from before it, so a capture made by the move is included.
+                let mut line = vec![j.played.uci.clone()];
+                line.extend(rest.uci);
+                story::settle_line(&self.positions[ply], &line, mover).without_first_move()
+            });
+            let view = HumanView { pick, played_chance, find_chance, punish_chance, likely_line };
+            if let Some(j) = self.judgements[ply].as_mut() {
+                j.human = Some(view);
+            }
+        }
+    }
+}
+
+/// The first four FEN fields: what makes two positions the same.
+fn position_key(pos: &Chess) -> String {
+    game::fen(pos).split_whitespace().take(4).collect::<Vec<_>>().join(" ")
 }
 
 /// Review a whole finished game: the batch form of [`LiveReview`].
@@ -664,6 +1067,7 @@ pub fn analysis(lines: Vec<(Score, Vec<&str>)>) -> Analysis {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::story::LineEnd;
     use std::collections::HashMap;
 
     /// An engine that answers from a fixed table keyed by FEN.
@@ -676,6 +1080,35 @@ mod tests {
         fn analyse(&mut self, fen: &str, _: &SearchLimits, _: u32) -> Result<Analysis, EngineError> {
             Ok(self.0.get(fen).cloned().unwrap_or_default())
         }
+    }
+
+    fn story(material: i32, mated: Option<Side>, plies: usize) -> LineStory {
+        LineStory {
+            side: Side::Black,
+            san: vec!["x".into(); plies],
+            uci: vec![],
+            end: LineEnd::MaterialChanged,
+            material,
+            won: vec![],
+            lost: vec![],
+            mated,
+        }
+    }
+
+    #[test]
+    fn material_decides_the_verdict_even_in_a_lost_game() {
+        // Hanging the queen while already losing: winning chances barely
+        // move, but the queen is gone. That's a blunder.
+        let v = concrete_verdict(0.12, 330, 9, false, &story(-9, None, 2), &story(0, None, 2));
+        assert_eq!(v, Verdict::Blunder);
+        // Giving away the exchange is a mistake, a pawn at most a mistake.
+        assert_eq!(concrete_verdict(0.3, 250, 2, false, &story(-2, None, 3), &story(0, None, 2)), Verdict::Mistake);
+        assert_eq!(concrete_verdict(0.05, 90, 1, false, &story(-1, None, 3), &story(0, None, 2)), Verdict::Inaccuracy);
+        // Nothing concrete and a small engine loss: fine.
+        assert_eq!(concrete_verdict(0.02, 40, 0, false, &story(0, None, 6), &story(0, None, 6)), Verdict::Good);
+        // Allowing mate is always a blunder; missing a long mate is not.
+        assert_eq!(concrete_verdict(0.0, 0, 100, false, &story(0, Some(Side::Black), 4), &story(0, None, 2)), Verdict::Blunder);
+        assert_eq!(concrete_verdict(0.06, 300, 99, false, &story(1, None, 4), &story(0, Some(Side::White), 25)), Verdict::Mistake);
     }
 
     #[test]
