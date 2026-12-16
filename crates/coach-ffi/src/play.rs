@@ -235,16 +235,23 @@ impl PlayGame {
     /// What the bot is trying to do, for a hint: a short search for the
     /// player's best move (only so nothing shown gives it away), then the
     /// bot's likely moves as if it were its turn, checked by the engine.
-    /// Counts as a hint for the player's next move, and is saved. Nil when
-    /// it isn't the player's turn (or they moved while it looked). Call it
-    /// off the main thread; word it with `template_hint` or a model.
-    pub fn hint(&self, engine: Arc<CoachEngine>) -> Result<Option<HintRequest>, CoachError> {
-        let (history, plies, bot_level) = {
+    /// Counts as a hint for the player's next move, and is saved. `plies` is
+    /// the number of moves on the board when the player asked. Nil when
+    /// it isn't the player's turn, or the game has moved on from there
+    /// (before or while it looked). Call it off the main thread; word it
+    /// with `template_hint` or a model.
+    pub fn hint(
+        &self,
+        engine: Arc<CoachEngine>,
+        plies: u32,
+    ) -> Result<Option<HintRequest>, CoachError> {
+        let plies = plies as usize;
+        let (history, bot_level) = {
             let s = lock(&self.session);
-            if s.over().is_some() || s.side_to_move() != s.player {
+            if s.over().is_some() || s.side_to_move() != s.player || s.moves().len() != plies {
                 return Ok(None);
             }
-            (s.positions().to_vec(), s.moves().len(), s.bot_level)
+            (s.positions().to_vec(), s.bot_level)
         };
         let model = self.players.inner.clone();
         let level = self.review_options.level;
@@ -803,8 +810,12 @@ mod tests {
         );
         assert!(game.play_move("e7e5".into()).is_err());
         // A hint: nothing is threatened at the start, and it counts.
+        assert!(
+            game.hint(engine.clone(), 1).unwrap().is_none(),
+            "not that position"
+        );
         let hint = game
-            .hint(engine.clone())
+            .hint(engine.clone(), 0)
             .unwrap()
             .expect("the player's turn");
         assert_eq!(hint.kind, crate::hint::ThreatKind::Nothing);
@@ -814,7 +825,7 @@ mod tests {
         assert_eq!(game.state().hints_used, 1);
         game.play_move("e2e4".into()).unwrap();
         assert!(
-            game.hint(engine.clone()).unwrap().is_none(),
+            game.hint(engine.clone(), 1).unwrap().is_none(),
             "the bot's turn"
         );
         assert!(game.legal_moves().is_empty(), "the bot's turn");
