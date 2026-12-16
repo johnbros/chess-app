@@ -16,6 +16,7 @@ use coach_core::games as cgs;
 use coach_core::play as cp;
 use coach_core::review as cr;
 use shakmaty::Chess;
+use shakmaty::san::SanPlus;
 
 use crate::bot::BotMove;
 use crate::games::{GameLibrary, GameOver};
@@ -55,6 +56,9 @@ pub struct PlayState {
     pub last_move: Option<String>,
     /// Half-moves played.
     pub plies: u32,
+    /// The moves so far in short notation (SAN), White's first, for the
+    /// move list under the board.
+    pub moves: Vec<String>,
     /// Set once the game is over.
     pub over: Option<GameOver>,
     /// Positions the review hasn't analysed yet.
@@ -401,6 +405,12 @@ impl PlayGame {
             side_to_move: s.side_to_move().into(),
             last_move: s.moves_uci().pop(),
             plies: s.moves().len() as u32,
+            moves: s
+                .positions()
+                .iter()
+                .zip(s.moves())
+                .map(|(pos, &m)| SanPlus::from_move(pos.clone(), m).to_string())
+                .collect(),
             over: s.over().map(Into::into),
             review_pending: s.positions().len().saturating_sub(analysed) as u32,
         }
@@ -710,6 +720,9 @@ mod tests {
         game.play_move("g1f3".into()).unwrap();
         let state = game.state();
         assert_eq!(state.plies, 3);
+        assert_eq!(state.moves.len(), 3);
+        assert_eq!(state.moves[0], "e4");
+        assert_eq!(state.moves[2], "Nf3");
         assert_eq!(state.review_pending, 2);
         let bot = lock(&game.bot_saved).clone();
         drop(game);

@@ -49,6 +49,7 @@ extension View {
             .tint(theme.accent)
             .background(theme.canvas.ignoresSafeArea())
             .forcedScheme(theme.scheme)
+            .modifier(BoardRoomReader())
     }
 
     /// Light or dark whatever the device says, for a look that is always one.

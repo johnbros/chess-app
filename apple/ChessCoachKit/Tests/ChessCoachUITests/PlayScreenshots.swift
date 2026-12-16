@@ -91,14 +91,26 @@ struct PlayScreenshots {
             Issue.record("the finished game has no review: \(describe(finished))")
         }
 
-        // A game in progress, as Black, with a piece picked up.
-        let playing = makeModel()
-        playing.sideChoice = .black
-        playing.chosenLevel = nil
-        playing.startNewGame()
-        try await until("the second game starts", model: playing) { playing.phase == .playing }
-        try await until("the bot's first move as White", model: playing) { playing.isPlayersTurn }
-        try await play(["e7e5", "b8c6", "g8f6"], on: playing)
+        // A game in progress, as Black, with a piece picked up. It takes
+        // whatever's on offer, so the strips show taken pieces and the move
+        // list fills up; if that ends the game (a mate either way), it
+        // tries again, and the last try plays just three quiet moves.
+        var playing = makeModel()
+        for attempt in 1...3 {
+            if attempt > 1 { playing.disappeared(); playing = makeModel() }
+            playing.sideChoice = .black
+            playing.chosenLevel = nil
+            playing.startNewGame()
+            try await until("game \(attempt) starts", model: playing) { playing.phase == .playing }
+            try await until("the bot's first move as White", model: playing) { playing.isPlayersTurn }
+            if attempt < 3 {
+                try await play(["e7e5", "b8c6", "g8f6", "f8c5", "d7d6", "c8g4", "e8g8"], on: playing, takes: true)
+            } else {
+                try await play(["e7e5", "b8c6", "g8f6"], on: playing)
+            }
+            if !playing.isOver { break }
+            print("The game in progress ended (\(playing.status)) after \(playing.moves.count) moves; trying again")
+        }
         if let from = playing.movable.sorted().first(where: { $0.name == "f8" }) ?? playing.movable.sorted().first {
             playing.tap(from)
         }
@@ -140,6 +152,16 @@ struct PlayScreenshots {
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: size, dark: dark, as: "\(prefix)-2-game\(suffix)", in: dir
             )
+            #if os(iOS)
+            // The phone turned sideways: the board fits the height, the
+            // moves sit beside it.
+            try await save(
+                NavigationStack { PlayScreen(model: playing).hidingPhoneBar() }
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: CGSize(width: size.height, height: size.width), dark: dark,
+                as: "\(prefix)-2-game-sideways\(suffix)", in: dir
+            )
+            #endif
             try await save(
                 NavigationStack { PlayScreen(model: finished).hidingPhoneBar() }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
@@ -202,12 +224,14 @@ struct PlayScreenshots {
     }
 
     /// Plays each move in turn when it's legal (else the first legal move),
-    /// waiting for the bot's reply after each.
-    private func play(_ moves: [String], on model: PlayModel) async throws {
+    /// waiting for the bot's reply after each. With `takes`, a move that
+    /// takes a piece comes first, the most valuable piece first.
+    private func play(_ moves: [String], on model: PlayModel, takes: Bool = false) async throws {
         for uci in moves {
             try await until("the player's turn before \(uci)", model: model) { model.isPlayersTurn || model.isOver }
             if model.isOver { return }
-            let move = model.legalMoves.first { $0.uci == uci } ?? model.legalMoves.first
+            let move = (takes ? capture(on: model) : nil)
+                ?? model.legalMoves.first { $0.uci == uci } ?? model.legalMoves.first
             guard let move else {
                 Issue.record("no legal move for the player: \(describe(model))")
                 return
@@ -219,6 +243,18 @@ struct PlayScreenshots {
             }
         }
         try await until("the bot stops thinking", model: model) { !model.botThinking }
+    }
+
+    /// The legal move that takes the most valuable piece, if any.
+    private func capture(on model: PlayModel) -> BoardMove? {
+        let value: [PieceKind: Int] = [.pawn: 1, .knight: 3, .bishop: 3, .rook: 5, .queen: 9]
+        let theirs = Dictionary(
+            (model.board?.pieces ?? []).filter { $0.side != model.player }.map { ($0.square, $0.piece) },
+            uniquingKeysWith: { a, _ in a }
+        )
+        return model.legalMoves
+            .filter { theirs[$0.to] != nil && $0.promotion == nil }
+            .max { (value[theirs[$0.to]!] ?? 0) < (value[theirs[$1.to]!] ?? 0) }
     }
 
     /// Waits for `done`, for at most `seconds`. Gives up at once, saying

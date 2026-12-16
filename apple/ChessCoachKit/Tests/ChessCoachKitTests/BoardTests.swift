@@ -104,3 +104,30 @@ func sample(_ name: String) throws -> String {
         #expect(Side.white.other == .black)
     }
 }
+
+@Suite struct MaterialTests {
+    @Test func startHasNothingTaken() throws {
+        let m = Material(board: try boardState(fen: startFen))
+        #expect(m.takenByWhite.isEmpty && m.takenByBlack.isEmpty)
+        #expect(m.lead(of: .white) == nil && m.lead(of: .black) == nil)
+    }
+
+    @Test func countsTakenPiecesAndTheLead() throws {
+        // White has taken a knight and a pawn, Black a pawn.
+        let fen = "r1bqkb1r/pppp1ppp/5n2/8/4P3/8/PPP2PPP/RNBQKBNR b KQkq - 0 5"
+        let m = Material(board: try boardState(fen: fen))
+        #expect(m.takenByWhite == [.pawn, .knight])
+        #expect(m.takenByBlack == [.pawn])
+        #expect(m.lead(of: .white) == 3)
+        #expect(m.lead(of: .black) == nil)
+        #expect(m.taken(by: .black) == [.pawn])
+    }
+
+    @Test func aPromotedPawnIsNotANegativeCapture() throws {
+        // White promoted to a second queen; Black lost its queen.
+        let fen = "4k3/8/8/8/8/8/PPPPPPP1/QN1QKBNR w K - 0 40"
+        let m = Material(board: try boardState(fen: fen))
+        #expect(m.takenByBlack == [.pawn, .bishop, .rook])
+        #expect(!m.takenByBlack.contains(.queen))
+    }
+}

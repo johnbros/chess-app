@@ -189,31 +189,91 @@ public struct ResumeGameCard: View {
 // MARK: - The game
 
 /// The board while playing, and while the finished game's review finishes.
+///
+/// Upright, the board is as big as the screen allows (edge to edge on a
+/// phone), each player's name and what they've taken sit above and below
+/// it, and the moves fill the space under that. On a wide screen (the Mac
+/// window, a phone or iPad turned sideways) the moves sit beside the board.
 struct PlayBoardView: View {
     @Bindable var model: PlayModel
+    @Environment(\.boardRoom) private var room
 
     var body: some View {
-        #if os(macOS)
+        if room?.isWide ?? Self.wideBeforeMeasuring {
+            wide
+        } else {
+            upright
+        }
+    }
+
+    #if os(macOS)
+    private static let wideBeforeMeasuring = true
+    #else
+    private static let wideBeforeMeasuring = false
+    #endif
+
+    private var wide: some View {
         HStack(alignment: .top, spacing: 20) {
-            PlayBoard(model: model)
-                .frame(minWidth: 360, maxWidth: 720)
-            PlayPanel(model: model)
-                .frame(width: 300)
+            VStack(spacing: 8) {
+                PlayerStrip(model: model, side: model.player.other)
+                PlayBoard(model: model)
+                PlayerStrip(model: model, side: model.player)
+            }
+            .frame(width: wideBoardSide)
+            VStack(spacing: 14) {
+                PlayPanel(model: model)
+                MoveList(moves: model.moves, perRow: 1)
+                    .frame(maxHeight: .infinity, alignment: .top)
+            }
+            .frame(width: 300)
         }
         .padding(20)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        #else
-        ScrollView {
-            VStack(spacing: 14) {
-                PlayerStrip(name: model.opponentWords, side: model.player.other, thinking: model.botThinking)
+    }
+
+    /// Beside the moves, the board is as tall as the screen allows after
+    /// the margins and the two name strips.
+    private var wideBoardSide: CGFloat {
+        guard let room else { return 480 }
+        return max(240, min(room.width - 300 - 60, room.height - 40 - 80))
+    }
+
+    private var upright: some View {
+        let bleeds = BoardSection.bleeds(room)
+        return ScrollView {
+            VStack(spacing: 0) {
+                PlayerStrip(model: model, side: model.player.other)
+                    .padding(.horizontal)
+                    .padding(.vertical, 10)
                 PlayBoard(model: model)
-                PlayerStrip(name: "You", side: model.player, thinking: false)
-                PlayPanel(model: model)
+                    .environment(\.boardBleeds, bleeds)
+                    .padding(.horizontal, bleeds ? 0 : 16)
+                PlayerStrip(model: model, side: model.player)
+                    .padding(.horizontal)
+                    .padding(.vertical, 10)
+                VStack(spacing: 12) {
+                    PlayPanel(model: model, inline: true)
+                    MoveList(moves: model.moves)
+                        .frame(height: movesHeight(bleeds: bleeds))
+                }
+                .padding(.horizontal)
+                .padding(.bottom)
             }
-            .padding()
+            .frame(maxWidth: 820)
+            .frame(maxWidth: .infinity)
         }
         .scrollContentBackground(.hidden)
-        #endif
+    }
+
+    /// The moves take what's left of the screen under the board, so the
+    /// whole game fits without scrolling where there's room.
+    private func movesHeight(bleeds: Bool) -> CGFloat {
+        guard let room else { return 150 }
+        let column = min(room.width, 820)
+        let side = min(column - (bleeds ? 0 : 32), room.maxSide)
+        // Two name strips, the status row, the gaps and the bottom margin.
+        let rest = room.height - side - 2 * 44 - 56 - 12 - 16
+        return max(130, rest)
     }
 }
 
@@ -239,6 +299,7 @@ struct PlayBoard: View {
                 PromotionPicker(model: model)
             }
         }
+        .boardFrame()
     }
 }
 
@@ -290,51 +351,152 @@ extension PlayBoard {
     }
 }
 
-/// A player's name beside the board, with a quiet note while the bot thinks.
+/// A player's name beside the board, the pieces they've taken and how far
+/// ahead that puts them, with a spinner while the bot thinks.
 struct PlayerStrip: View {
-    let name: String
+    let model: PlayModel
     let side: Side
-    let thinking: Bool
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
+        let isBot = side != model.player
+        let material = model.material
+        let taken = material?.taken(by: side) ?? []
+        let lead = material?.lead(of: side)
         HStack(spacing: 8) {
             Circle()
                 .fill(side == .white ? theme.whiteSide : theme.blackSide)
                 .overlay { Circle().strokeBorder(Color.secondary.opacity(0.5), lineWidth: 1) }
                 .frame(width: 14, height: 14)
-            Text(name).font(theme.titleFont(.subheadline, weight: .bold))
-            Spacer()
-            if thinking {
-                HStack(spacing: 6) {
-                    ProgressView().controlSize(.small)
-                    Text("Bot is thinking…")
-                }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .transition(.opacity)
+            Text(isBot ? model.opponentWords : "You")
+                .font(theme.titleFont(.subheadline, weight: .bold))
+                .lineLimit(1)
+                .layoutPriority(1)
+            // Smaller pieces late in a game, so the strip stays one line.
+            ViewThatFits(in: .horizontal) {
+                TakenPieces(pieces: taken, side: side.other)
+                TakenPieces(pieces: taken, side: side.other, size: 15)
+                TakenPieces(pieces: taken, side: side.other, size: 11)
+            }
+            if let lead {
+                Text("+\(lead)")
+                    .font(.system(.footnote, design: theme.titleDesign, weight: .heavy))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            if isBot && model.botThinking {
+                ProgressView()
+                    .controlSize(.small)
+                    .transition(.opacity)
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: thinking)
+        .frame(minHeight: 24)
+        .animation(.easeInOut(duration: 0.2), value: model.botThinking)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText(isBot: isBot, taken: taken, lead: lead))
+    }
+
+    private func accessibilityText(isBot: Bool, taken: [PieceKind], lead: Int?) -> String {
+        var parts = [isBot ? model.opponentWords : "You", side == .white ? "White" : "Black"]
+        if !taken.isEmpty { parts.append("has taken " + TakenPieces.words(taken)) }
+        if let lead { parts.append("ahead by \(lead)") }
+        if isBot && model.botThinking { parts.append("thinking") }
+        return parts.joined(separator: ", ")
+    }
+}
+
+/// Taken pieces in a row, the same kinds overlapping, cheapest first.
+struct TakenPieces: View {
+    let pieces: [PieceKind]
+    /// The colour of the pieces that were taken.
+    let side: Side
+    var size: CGFloat = 20
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Self.groups(pieces), id: \.kind) { group in
+                HStack(spacing: -size * 0.55) {
+                    ForEach(0..<group.count, id: \.self) { _ in
+                        PieceImage(piece: group.kind, side: side, size: size)
+                    }
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    struct Group: Hashable {
+        var kind: PieceKind
+        var count: Int
+    }
+
+    static func groups(_ pieces: [PieceKind]) -> [Group] {
+        var out: [Group] = []
+        for piece in pieces {
+            if let last = out.last, last.kind == piece {
+                out[out.count - 1].count += 1
+            } else {
+                out.append(Group(kind: piece, count: 1))
+            }
+        }
+        return out
+    }
+
+    /// "2 pawns and a knight".
+    static func words(_ pieces: [PieceKind]) -> String {
+        let parts = groups(pieces).map { g in g.count == 1 ? "a \(g.kind.name)" : "\(g.count) \(g.kind.name)s" }
+        guard parts.count > 1 else { return parts.first ?? "nothing" }
+        return parts.dropLast().joined(separator: ", ") + " and " + parts[parts.count - 1]
     }
 }
 
 /// What's happening, and resigning; once the game is over, the review's
-/// progress.
+/// progress. Under the board on a phone it's one row (`inline`), beside
+/// the board it's a card.
 struct PlayPanel: View {
     let model: PlayModel
+    var inline = false
     @State private var confirmingResign = false
     @Environment(\.chessTheme) private var theme
 
+    private var reviewing: Bool {
+        if case .reviewing = model.phase { return true }
+        return false
+    }
+
+    private var canResign: Bool { !reviewing && !model.isOver }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            #if os(macOS)
-            PlayerStrip(name: model.opponentWords, side: model.player.other, thinking: model.botThinking)
-            Divider()
-            #endif
-            Text(model.status)
-                .font(theme.titleFont(.title3))
-                .contentTransition(.opacity)
+        panel
+            .confirmationDialog("Resign this game?", isPresented: $confirmingResign, titleVisibility: .visible) {
+                Button("Resign", role: .destructive) { model.resign() }
+                Button("Keep playing", role: .cancel) {}
+            } message: {
+                Text("The bot wins, and I'll go through the game with you.")
+            }
+    }
+
+    @ViewBuilder
+    private var panel: some View {
+        if inline {
+            content
+        } else {
+            content.card()
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 12) {
+                Text(model.status)
+                    .font(theme.titleFont(.title3))
+                    .contentTransition(.opacity)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 8)
+                if inline && canResign {
+                    resignButton.fixedSize()
+                }
+            }
             if let notice = model.notice {
                 Label(notice, systemImage: "exclamationmark.triangle")
                     .font(.subheadline)
@@ -355,21 +517,115 @@ struct PlayPanel: View {
                         ProgressView(value: progress.fraction)
                     }
                 }
-            } else if !model.isOver {
-                Button(role: .destructive) {
-                    confirmingResign = true
-                } label: {
-                    Label("Resign", systemImage: "flag.fill")
-                }
-                .buttonStyle(.chunkyQuiet)
+            } else if !inline && canResign {
+                resignButton
             }
         }
-        .card()
-        .confirmationDialog("Resign this game?", isPresented: $confirmingResign, titleVisibility: .visible) {
-            Button("Resign", role: .destructive) { model.resign() }
-            Button("Keep playing", role: .cancel) {}
-        } message: {
-            Text("The bot wins, and I'll go through the game with you.")
+    }
+
+    private var resignButton: some View {
+        Button(role: .destructive) {
+            confirmingResign = true
+        } label: {
+            Label("Resign", systemImage: "flag.fill")
+        }
+        .buttonStyle(.chunkyQuiet)
+    }
+}
+
+/// The game's moves, numbered, two pairs to a row (one in the narrow
+/// column beside the board), with pieces drawn for the
+/// piece letters and the latest move marked. Keeps the latest in view.
+struct MoveList: View {
+    let moves: [String]
+    var perRow: Int = 2
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            CardLabel("Moves", symbol: "list.number")
+            if moves.isEmpty {
+                Text("Your moves and the bot's show up here.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            } else {
+                ScrollView {
+                    LazyVGrid(
+                        columns: Array(
+                            repeating: GridItem(.flexible(), spacing: 10, alignment: .leading),
+                            count: max(1, perRow)
+                        ),
+                        alignment: .leading,
+                        spacing: 6
+                    ) {
+                        ForEach(0..<(moves.count + 1) / 2, id: \.self) { pair in
+                            pairView(pair)
+                        }
+                    }
+                }
+                .defaultScrollAnchor(.top, for: .alignment)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.bottom, for: .sizeChanges)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: 14)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(moves.isEmpty ? "No moves yet" : "\(moves.count) moves, the last \(moves[moves.count - 1])")
+    }
+
+    private func pairView(_ pair: Int) -> some View {
+        HStack(spacing: 4) {
+            Text("\(pair + 1).")
+                .font(.system(.footnote, design: theme.titleDesign, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 26, alignment: .trailing)
+            ForEach([2 * pair, 2 * pair + 1], id: \.self) { i in
+                if i < moves.count {
+                    MoveText(san: moves[i], side: i % 2 == 0 ? .white : .black)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background {
+                            if i == moves.count - 1 {
+                                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(theme.accent.opacity(0.22))
+                            }
+                        }
+                        .frame(minWidth: 58, alignment: .leading)
+                }
+            }
+        }
+    }
+}
+
+/// A move in short notation with the piece drawn in place of its letter:
+/// "Nf3" shows a knight, then "f3".
+struct MoveText: View {
+    let san: String
+    let side: Side
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        HStack(spacing: 1) {
+            if let piece = Self.piece(san) {
+                PieceImage(piece: piece, side: side, size: 18)
+                Text(san.dropFirst())
+            } else {
+                Text(san)
+            }
+        }
+        .font(.system(.subheadline, design: theme.titleDesign, weight: .semibold))
+        .lineLimit(1)
+    }
+
+    static func piece(_ san: String) -> PieceKind? {
+        switch san.first {
+        case "N": .knight
+        case "B": .bishop
+        case "R": .rook
+        case "Q": .queen
+        case "K": .king
+        default: nil
         }
     }
 }

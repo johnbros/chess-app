@@ -152,13 +152,14 @@ public struct StretchView: View {
                     }
                 }
             }
+            .boardFrame()
             if showsNotation, let last = model.lastMove {
                 Text("\(last.from.name)–\(last.to.name)")
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }
         }
-        .card(padding: 14)
+        .boardSection()
     }
 }
 
@@ -364,7 +365,7 @@ struct StretchResultsView: View {
                 showsNotation: showsNotation
             )
         }
-        .card(padding: 14)
+        .boardSection()
         .onAppear { showing = initialLine }
     }
 
