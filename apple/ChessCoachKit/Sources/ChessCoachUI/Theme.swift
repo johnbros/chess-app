@@ -175,8 +175,8 @@ public struct ChessTheme: Identifiable, Hashable, Sendable {
         cornerRadius: 26
     )
 
-    public static let all: [ChessTheme] = [.grape, .pop, .lagoon]
-    public static let standard: ChessTheme = .pop
+    public static let all: [ChessTheme] = [.lagoon, .pop, .grape]
+    public static let standard: ChessTheme = .lagoon
 
     public static func named(_ id: String) -> ChessTheme {
         all.first { $0.id == id } ?? standard

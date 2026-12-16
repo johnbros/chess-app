@@ -68,10 +68,14 @@ public struct ReviewScreen: View {
 public struct SettingsMenu: View {
     @Binding var themeID: String
     @Binding var showsNotation: Bool
+    /// Draws the button as the look's own round badge instead of a toolbar icon.
+    var round: Bool
+    @Environment(\.chessTheme) private var theme
 
-    public init(themeID: Binding<String>, showsNotation: Binding<Bool>) {
+    public init(themeID: Binding<String>, showsNotation: Binding<Bool>, round: Bool = false) {
         self._themeID = themeID
         self._showsNotation = showsNotation
+        self.round = round
     }
 
     public var body: some View {
@@ -86,8 +90,21 @@ public struct SettingsMenu: View {
                 Text(ChessTheme.named(themeID).pieceCredit)
             }
         } label: {
-            Label("Settings", systemImage: "paintpalette.fill")
+            if round {
+                Image(systemName: "paintpalette.fill")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(theme.card, in: Circle())
+                    .overlay {
+                        Circle().strokeBorder(theme.border > 0 ? theme.edge : theme.inset, lineWidth: max(theme.border, 1.5))
+                    }
+                    .accessibilityLabel("Settings")
+            } else {
+                Label("Settings", systemImage: "paintpalette.fill")
+            }
         }
+        .menuIndicator(.hidden)
     }
 }
 
@@ -166,11 +183,7 @@ public struct ReviewSidebar: View {
             Text("Review")
                 .font(theme.titleFont(.largeTitle))
             Spacer()
-            SettingsMenu(themeID: $themeID, showsNotation: $showsNotation)
-                .labelStyle(.iconOnly)
-                .font(.title3.weight(.bold))
-                .frame(width: 44, height: 44)
-                .panel(theme, radius: 22)
+            SettingsMenu(themeID: $themeID, showsNotation: $showsNotation, round: true)
         }
         .padding(.top, 8)
     }
@@ -256,7 +269,7 @@ struct GameInput: View {
             CoachSays(avatar: 48) {
                 Text("Hi! Copy a game from chess.com or Lichess and paste it here. I'll find the moments that mattered and explain them in plain words.")
             }
-            HStack(spacing: 12) {
+            VStack(spacing: 10) {
                 Button {
                     if let text = Clipboard.text, !text.isEmpty {
                         model.pgnText = text
@@ -265,13 +278,13 @@ struct GameInput: View {
                         editing = true
                     }
                 } label: {
-                    Label("Paste game", systemImage: "doc.on.clipboard")
+                    Label("Paste a game", systemImage: "doc.on.clipboard")
                 }
                 .buttonStyle(.chunky)
                 Button {
                     importing = true
                 } label: {
-                    Label("Open file", systemImage: "folder")
+                    Label("Open a file", systemImage: "folder")
                 }
                 .buttonStyle(.chunkyQuiet)
             }

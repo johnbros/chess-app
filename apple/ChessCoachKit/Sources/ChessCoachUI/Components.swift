@@ -69,6 +69,8 @@ struct ChunkyButtonStyle: ButtonStyle {
         configuration.label
             .font(theme.titleFont(.headline, weight: .heavy))
             .labelStyle(.titleAndIcon)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
             .foregroundStyle(prominent ? theme.onAccent : Color.primary)
             .padding(.horizontal, 18)
             .padding(.vertical, 14)
