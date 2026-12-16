@@ -488,13 +488,13 @@ public final class PlayModel {
         return board?.inCheck == true ? "Check! Your move" : "Your move"
     }
 
-    /// "Bot, about 900".
     /// The moves so far in short notation, White's first.
     public var moves: [String] { state?.moves ?? [] }
 
     /// Who has taken what, for the strips beside the board.
     public var material: Material? { board.map(Material.init) }
 
+    /// "Bot, about 900".
     public var opponentWords: String {
         "Bot, \(PlayWords.level(state?.botLevel ?? botLevel))"
     }

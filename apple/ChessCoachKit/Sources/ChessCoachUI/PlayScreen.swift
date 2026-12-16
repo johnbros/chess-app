@@ -269,7 +269,8 @@ struct PlayBoardView: View {
     /// whole game fits without scrolling where there's room.
     private func movesHeight(bleeds: Bool) -> CGFloat {
         guard let room else { return 150 }
-        let side = min(room.width - (bleeds ? 0 : 32), room.maxSide)
+        let column = min(room.width, 820)
+        let side = min(column - (bleeds ? 0 : 32), room.maxSide)
         // Two name strips, the status row, the gaps and the bottom margin.
         let rest = room.height - side - 2 * 44 - 56 - 12 - 16
         return max(130, rest)
@@ -371,7 +372,12 @@ struct PlayerStrip: View {
                 .font(theme.titleFont(.subheadline, weight: .bold))
                 .lineLimit(1)
                 .layoutPriority(1)
-            TakenPieces(pieces: taken, side: side.other)
+            // Smaller pieces late in a game, so the strip stays one line.
+            ViewThatFits(in: .horizontal) {
+                TakenPieces(pieces: taken, side: side.other)
+                TakenPieces(pieces: taken, side: side.other, size: 15)
+                TakenPieces(pieces: taken, side: side.other, size: 11)
+            }
             if let lead {
                 Text("+\(lead)")
                     .font(.system(.footnote, design: theme.titleDesign, weight: .heavy))
@@ -556,7 +562,8 @@ struct MoveList: View {
                         }
                     }
                 }
-                .defaultScrollAnchor(.bottom)
+                .defaultScrollAnchor(.top, for: .alignment)
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
                 .defaultScrollAnchor(.bottom, for: .sizeChanges)
             }
         }

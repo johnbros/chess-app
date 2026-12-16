@@ -21,7 +21,7 @@ extension EnvironmentValues {
     @Entry var boardRoom: BoardRoom? = nil
     /// True where a board is drawn edge to edge: square corners, no shadow,
     /// as wide as the screen.
-    @Entry var boardBleeds = false
+    @Entry var boardBleeds: Bool = false
 }
 
 /// Measures the screen for `boardRoom`.
@@ -69,9 +69,9 @@ struct BoardSection: ViewModifier {
 
     static func bleeds(_ room: BoardRoom?) -> Bool {
         #if os(iOS)
-        room?.isNarrowUpright ?? false
+        return room?.isNarrowUpright ?? false
         #else
-        false
+        return false
         #endif
     }
 }
