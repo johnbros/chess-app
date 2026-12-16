@@ -514,6 +514,16 @@ pub fn learn_lesson(id: String) -> Option<LessonInfo> {
     cl::find(&id).map(|(u, l)| lesson_info(u, l))
 }
 
+/// A topic's name in the lesson files ("fork", "back_rank"), as a
+/// stretch's `teach_topics` takes it.
+#[uniffi::export]
+pub fn lesson_topic_name(topic: LessonTopic) -> String {
+    match serde_json::to_value(ls::Topic::from(topic)) {
+        Ok(serde_json::Value::String(name)) => name,
+        _ => String::new(),
+    }
+}
+
 // ---------- grading ----------
 
 /// Where a lesson's feedback on a move comes from.
@@ -820,6 +830,18 @@ mod tests {
     use coach_core::game::Ply;
     use coach_core::review::{analysis, judge};
     use shakmaty::Position;
+
+    #[test]
+    fn topic_names_are_the_lesson_files_names() {
+        assert_eq!(lesson_topic_name(LessonTopic::BackRank), "back_rank");
+        assert_eq!(lesson_topic_name(LessonTopic::Fork), "fork");
+        // And a stretch takes them back.
+        let name = serde_json::Value::String(lesson_topic_name(LessonTopic::RemovingTheDefender));
+        assert_eq!(
+            serde_json::from_value::<ls::Topic>(name).unwrap(),
+            ls::Topic::RemovingTheDefender
+        );
+    }
 
     #[test]
     fn every_lesson_comes_through() {

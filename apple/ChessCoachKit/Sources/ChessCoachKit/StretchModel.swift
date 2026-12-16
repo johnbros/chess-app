@@ -508,3 +508,74 @@ public final class StretchModel {
         analysis = nil
     }
 }
+
+// MARK: - Lesson play-outs
+
+extension PlayOutGoal {
+    /// The stretch goal for a lesson's play-out goal.
+    public var stretchGoal: StretchGoal {
+        switch self {
+        case .checkmate: .checkmate
+        case .winMaterial: .winMaterial
+        case .convert: .convert
+        case .keepAdvantage: .keepAdvantage
+        case .draw: .draw
+        }
+    }
+}
+
+extension StretchSetup {
+    /// The bot's level when neither the step nor the profile gives one.
+    public static let defaultPlayOutBot: UInt16 = 800
+
+    /// The stretch for a lesson's "play it out" step: its position, lead-in,
+    /// move count and goal. The bot plays at the step's level if it sets
+    /// one, else at the player's challenge level (just above them), and its
+    /// slips leave chances in `teach` and the lesson's `topics`. Moves are
+    /// judged at the player's `level`.
+    public static func playOut(
+        _ step: PlayOutStep,
+        level: UInt16?,
+        challenge: UInt16?,
+        teach: [SkillArea] = [],
+        topics: [LessonTopic] = [],
+        options: ReviewOptions = StretchModel.defaultOptions,
+        seed: UInt64 = UInt64.random(in: 1...UInt64.max)
+    ) -> StretchSetup {
+        var o = options
+        o.level = level
+        let bot = step.bot ?? challenge ?? level ?? defaultPlayOutBot
+        return StretchSetup(
+            fen: step.fen,
+            leadIn: step.leadIn,
+            moves: step.moves,
+            botLevel: min(max(bot, 400), 1900),
+            goal: step.goal.stretchGoal,
+            seed: seed,
+            teach: teach,
+            teachTopics: topics.map { lessonTopicName(topic: $0) },
+            options: o
+        )
+    }
+
+    /// The same, with the level, the bot and the areas to teach from the
+    /// player's skill profile (nil: no profile yet).
+    @MainActor
+    public static func playOut(
+        _ step: PlayOutStep,
+        skill: SkillStore?,
+        topics: [LessonTopic] = [],
+        options: ReviewOptions = StretchModel.defaultOptions,
+        seed: UInt64 = UInt64.random(in: 1...UInt64.max)
+    ) -> StretchSetup {
+        playOut(
+            step,
+            level: skill?.level,
+            challenge: skill?.challenge.level,
+            teach: skill?.teachingAreas ?? [],
+            topics: topics,
+            options: options,
+            seed: seed
+        )
+    }
+}

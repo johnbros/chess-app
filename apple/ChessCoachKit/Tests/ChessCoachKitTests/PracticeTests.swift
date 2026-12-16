@@ -73,6 +73,40 @@ struct PracticeTests {
         }
     }
 
+    @Test func aLessonPlayOutBecomesAStretch() throws {
+        let lesson = try #require(learnUnits().flatMap(\.lessons).first { lesson in
+            lesson.steps.contains { if case .playOut = $0 { true } else { false } }
+        })
+        guard case .playOut(let step)? = lesson.steps.first(where: { if case .playOut = $0 { true } else { false } })
+        else { Issue.record("no play-out step"); return }
+
+        // No profile: the step's bot, or a default one.
+        let plain = StretchSetup.playOut(step, skill: nil, topics: lesson.topics, seed: 3)
+        #expect(plain.fen == step.fen)
+        #expect(plain.leadIn == step.leadIn)
+        #expect(plain.moves == step.moves)
+        #expect(plain.goal == step.goal.stretchGoal)
+        #expect(plain.botLevel == (step.bot ?? StretchSetup.defaultPlayOutBot))
+        #expect(plain.options.level == nil)
+        #expect(plain.teach.isEmpty)
+        #expect(plain.teachTopics.count == lesson.topics.count)
+        #expect(plain.teachTopics.allSatisfy { !$0.isEmpty && $0 == $0.lowercased() })
+
+        // With a profile: judged at the player's level, the bot at their
+        // challenge level unless the step sets one, teaching their areas.
+        let skill = SkillStore(url: nil)
+        skill.setSeed(1200, source: "test")
+        let fitted = StretchSetup.playOut(step, skill: skill, seed: 3)
+        #expect(fitted.options.level == skill.level)
+        #expect(fitted.botLevel == (step.bot ?? skill.challenge.level))
+        #expect(fitted.teach == skill.teachingAreas)
+        var noBot = step
+        noBot.bot = nil
+        #expect(StretchSetup.playOut(noBot, skill: skill).botLevel == skill.challenge.level)
+        #expect(StretchSetup.playOut(noBot, level: nil, challenge: 3000).botLevel == 1900)
+        #expect(lessonTopicName(topic: .backRank) == "back_rank")
+    }
+
     @Test func theHistoryIsSavedAndLoaded() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: "practice-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }

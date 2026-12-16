@@ -117,7 +117,9 @@ A `PlayOut { prompt, fen, lead_in, moves, goal, bot }` maps onto the FFI
 | `teach_topics`, `teach` | the lesson's topics and skill areas, so the bot gives the lesson's ideas chances |
 | `seed`, `options` | any seed; `StretchModel.defaultOptions` (depth 12) |
 
-In Swift:
+In Swift, `StretchSetup.playOut(step, skill: skill, topics: lesson.topics)`
+fills it in, and `LessonPlayOutView(step:skill:topics:done:)` shows it (the
+lesson screens use it). By hand:
 
 ```swift
 let model = StretchModel(setup: setup, service: service) { report in

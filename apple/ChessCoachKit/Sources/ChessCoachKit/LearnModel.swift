@@ -137,11 +137,13 @@ public final class LearnModel {
             explainer: explainer,
             level: skill?.level,
             usesNotation: usesNotation,
+            skill: skill,
             next: { [weak self] in self?.nextLesson(after: $0) }
         )
     }
 
-    /// The engine, started the first time a lesson needs it.
+    /// The engine, started the first time a lesson needs it: the app's
+    /// shared one (`SharedCoach`) unless `makeService` says otherwise.
     public func engine() async throws -> CoachService {
         if let service { return service }
         let starting: Task<CoachService, any Error>

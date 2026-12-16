@@ -231,5 +231,8 @@ that follows, "Try again", "Show me a good move"). `LearnScreen` shows the
 suggested lesson with its reason, the player's level, and the units in path
 order with their progress; `LessonScreen` shows one step at a time with a
 progress bar and ends with the key idea and the next lesson. Play-out steps
-use a screen the app passes in (`playOut:`, the Practice mode's "play a few
-moves, then review"); without one they can be skipped.
+are played against the bot with `LessonPlayOutView` (Practice's stretch:
+"play a few moves, then review"), which `LearnScreen(model:)` and
+`LessonScreen(model:)` use; an app can pass its own screen as `playOut:`.
+The player can skip the step either way. Lessons run on the app's shared
+engine (`SharedCoach`).

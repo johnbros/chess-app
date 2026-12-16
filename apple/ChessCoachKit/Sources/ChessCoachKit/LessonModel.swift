@@ -16,6 +16,9 @@ public final class LessonModel {
     public private(set) var move: LessonMoveModel?
 
     public let progress: LearnProgressStore
+    /// The player's skill profile: the play-out steps' bot and what it
+    /// teaches. Nil: no profile.
+    @ObservationIgnored public let skill: SkillStore?
     @ObservationIgnored private let service: @MainActor () async throws -> CoachService
     @ObservationIgnored private let options: ReviewOptions
     @ObservationIgnored private let explainer: any Explainer
@@ -36,10 +39,12 @@ public final class LessonModel {
         explainer: any Explainer = Explainers.best(),
         level: UInt16? = nil,
         usesNotation: Bool = false,
+        skill: SkillStore? = nil,
         next: @escaping @MainActor (String) -> LessonInfo? = { _ in nil }
     ) {
         self.lesson = lesson
         self.progress = progress
+        self.skill = skill
         self.service = service
         self.options = options
         self.explainer = explainer
@@ -82,6 +87,12 @@ public final class LessonModel {
     public func goBack() {
         guard index > 0 else { return }
         open(at: index - 1)
+    }
+
+    /// The engine the lesson runs on (the app's shared one), for a play-out
+    /// step's stretch.
+    public func engine() async throws -> CoachService {
+        try await service()
     }
 
     /// The play-out step was played (by the Practice screen the app wires

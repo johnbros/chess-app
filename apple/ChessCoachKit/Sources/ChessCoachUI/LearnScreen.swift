@@ -7,7 +7,8 @@ import ChessCoachKit
 ///
 /// Put it in a NavigationStack (on a Mac, the detail column's own stack):
 /// lessons are pushed onto it. `playOut` builds the screen for a lesson's
-/// "play it out" step; see `LessonScreen`.
+/// "play it out" step; `init(model:)` plays it against the bot
+/// (`LessonPlayOutView`). See `LessonScreen`.
 public struct LearnScreen<PlayOut: View>: View {
     @Bindable var model: LearnModel
     let playOut: PlayOutBuilder<PlayOut>?
@@ -17,7 +18,7 @@ public struct LearnScreen<PlayOut: View>: View {
 
     public init(
         model: LearnModel,
-        @ViewBuilder playOut: @escaping (_ step: PlayOutStep, _ done: @escaping () -> Void) -> PlayOut
+        @ViewBuilder playOut: @escaping @MainActor (_ step: PlayOutStep, _ done: @escaping () -> Void) -> PlayOut
     ) {
         self.model = model
         self.playOut = playOut
@@ -57,9 +58,9 @@ public struct LearnScreen<PlayOut: View>: View {
     }
 }
 
-extension LearnScreen where PlayOut == EmptyView {
-    /// The path with no play-out screen wired in: lessons' play-it-out steps
-    /// can be skipped.
+extension LearnScreen where PlayOut == LessonPlayOutView {
+    /// The path, with lessons' play-it-out steps played against the bot
+    /// (`LessonPlayOutView`) on the app's shared engine. What the app uses.
     public init(model: LearnModel) {
         self.model = model
         self.playOut = nil

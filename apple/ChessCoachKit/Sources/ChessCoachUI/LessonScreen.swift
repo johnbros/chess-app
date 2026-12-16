@@ -4,16 +4,16 @@ import ChessCoachKit
 /// Builds the screen that plays a lesson's "play it out" step against the
 /// bot: it gets the step and a `done` to call when the stretch has been
 /// played and reviewed, which counts the step as done and moves on.
-public typealias PlayOutBuilder<Content: View> = (_ step: PlayOutStep, _ done: @escaping () -> Void) -> Content
+public typealias PlayOutBuilder<Content: View> = @MainActor (_ step: PlayOutStep, _ done: @escaping () -> Void) -> Content
 
 /// One lesson, a step at a time, with a progress bar: the idea, an example
 /// played out, "how would you move here?" positions graded by the coach, an
 /// optional stretch against the bot, then the key idea again and the next
 /// lesson. Works pushed in a NavigationStack and as a Mac detail pane.
 ///
-/// The play-it-out step uses the screen `playOut` builds (the Practice
-/// mode's "play a few moves, then review"). Without one, that step can be
-/// skipped.
+/// The play-it-out step uses the screen `playOut` builds; `init(model:)`
+/// uses `LessonPlayOutView`, Practice's "play a few moves against the bot,
+/// then review them". The player can skip the step either way.
 public struct LessonScreen<PlayOut: View>: View {
     @Bindable var model: LessonModel
     let playOut: PlayOutBuilder<PlayOut>?
@@ -22,7 +22,7 @@ public struct LessonScreen<PlayOut: View>: View {
 
     public init(
         model: LessonModel,
-        @ViewBuilder playOut: @escaping (_ step: PlayOutStep, _ done: @escaping () -> Void) -> PlayOut
+        @ViewBuilder playOut: @escaping @MainActor (_ step: PlayOutStep, _ done: @escaping () -> Void) -> PlayOut
     ) {
         self.model = model
         self.playOut = playOut
@@ -98,12 +98,13 @@ public struct LessonScreen<PlayOut: View>: View {
     }
 }
 
-extension LessonScreen where PlayOut == EmptyView {
-    /// A lesson screen with no play-out screen wired in: the play-it-out
-    /// steps can be skipped.
+extension LessonScreen where PlayOut == LessonPlayOutView {
+    /// A lesson screen whose play-it-out steps are played against the bot
+    /// (`LessonPlayOutView`), with the player's profile and the lesson's
+    /// engine.
     public init(model: LessonModel) {
         self.model = model
-        self.playOut = nil
+        self.playOut = { step, done in LessonPlayOutView(step: step, lesson: model, done: done) }
     }
 }
 
