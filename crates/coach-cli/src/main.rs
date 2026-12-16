@@ -50,6 +50,10 @@ enum Command {
         /// Print the full review as JSON instead of text.
         #[arg(long)]
         json: bool,
+        /// Also print what a language model explainer would be given for
+        /// each explained moment, to try the prompt with a model by hand.
+        #[arg(long, conflicts_with = "json")]
+        model_prompt: bool,
         #[command(flatten)]
         engine: EngineArgs,
     },
@@ -234,7 +238,7 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Review { pgn, side, moments, deepen, you, json, engine } => {
+        Command::Review { pgn, side, moments, deepen, you, json, model_prompt, engine } => {
             let text = if pgn.as_os_str() == "-" {
                 std::io::read_to_string(std::io::stdin())?
             } else {
@@ -273,6 +277,9 @@ fn run(cli: Cli) -> Result<()> {
                 print_json(&ReviewOutput { review: &review, explanations: &explained })?;
             } else {
                 print_review(&review, &explained);
+                if model_prompt {
+                    print_model_prompts(&review, &explained, level, you.map(Side::from));
+                }
             }
         }
         Command::Report { pgn, player, side, last, json, engine } => {
@@ -937,6 +944,34 @@ fn player_side(game: &Game, name: &str) -> Option<Side> {
         Some(Side::Black)
     } else {
         None
+    }
+}
+
+fn print_model_prompts(
+    review: &GameReview,
+    explained: &[(usize, Explanation)],
+    level: impl Fn(Side) -> Option<u16>,
+    you: Option<Side>,
+) {
+    let mut last_instructions = String::new();
+    for (i, _) in explained {
+        let m = &review.moves[*i];
+        let request = ExplainRequest::from_judgement(m, level(you.unwrap_or(m.mover))).for_player(you);
+        let mp = coach_core::model_prompt(&request);
+        println!();
+        if mp.instructions != last_instructions {
+            println!("=== Model instructions ===\n{}\n", mp.instructions);
+            last_instructions = mp.instructions.clone();
+        }
+        println!("=== Model prompt for move {} ({}) ===\n{}", m.move_number, m.played.san, mp.prompt.trim_end());
+        // A model that only repeats what it is told must pass the checker.
+        for line in mp.prompt.lines() {
+            let said = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-').trim();
+            let problems = coach_core::check_plain(&request, said);
+            if !problems.is_empty() {
+                println!("  [check: {}: {}]", said, problems.join("; "));
+            }
+        }
     }
 }
 

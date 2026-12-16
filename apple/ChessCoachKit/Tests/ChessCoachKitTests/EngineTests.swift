@@ -51,10 +51,12 @@ struct EngineTests {
         let theirs = try await TemplateExplainer().explain(nf6.judgement.explainRequest(player: .white))
         #expect(theirs.text.hasPrefix("This lets you checkmate them."))
 
-        // A model explainer gets the same draft to reword.
+        // A model explainer writes from the moves; the draft is its fallback.
         let prompt = modelPrompt(request: nf6.judgement.explainRequest())
         #expect(prompt.draft == text)
-        #expect(prompt.prompt.contains(text.text))
+        #expect(!prompt.prompt.contains(text.text))
+        #expect(prompt.prompt.contains("The idea: to"))
+        #expect(prompt.prompt.contains("Checkmate!"))
     }
 
     @Test func judgesAMoveInAPosition() async throws {

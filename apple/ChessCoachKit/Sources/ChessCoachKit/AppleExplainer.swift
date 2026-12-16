@@ -5,11 +5,13 @@ import FoundationModels
 /// Intelligence), a pretrained model we don't train ourselves.
 ///
 /// The shared core writes everything it sends (`modelPrompt`): instructions,
-/// the template draft, both lines move by move in plain words, the ideas
-/// behind the moves, and the request as JSON. The model only rewords the
-/// draft. Its answer is checked by the core (`checkExplanation`: no
-/// notation, no numbers or pieces the facts don't back) and the draft is
-/// shown instead if it fails, or if the model can't run.
+/// what kind of moment it is, both lines move by move in plain words with the
+/// idea of each move, and the engine's facts in sentences. The model writes
+/// the explanation itself from those; it never sees the template draft. Its
+/// answer is checked by the core (`checkExplanation`: no notation, no
+/// numbers or pieces the facts don't back) and the template draft is shown
+/// instead if it fails, or if the model can't run. The tip always comes from
+/// the templates.
 ///
 /// Not yet run on a real device: it needs a Mac or iPhone with Apple
 /// Intelligence switched on.
@@ -44,7 +46,7 @@ public struct AppleExplainer: Explainer {
 
 @Generable
 struct CoachNote {
-    @Guide(description: "Two to four short sentences for the player, using only the given facts and the rules on wording.")
+    @Guide(description: "Two to four short sentences for the player explaining the move from the moves and facts given, following the rules on wording.")
     var text: String
 }
 #endif

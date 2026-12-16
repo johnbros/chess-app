@@ -67,10 +67,11 @@ Swift sees.
 - Swift defines `protocol Explainer { func explain(_ request: ExplainRequest) async throws -> Explanation }`.
 - `AppleExplainer` uses the Foundation Models framework (on-device, offline,
   iOS 26 / macOS 26 on Apple Intelligence devices). It sends what the core's
-  `modelPrompt` builds (instructions, the template draft, both lines in plain
-  words, the ideas, the request as JSON), so the model only rewords the
-  draft. The answer is shown only if the core's `checkExplanation` finds no
-  notation, numbers or pieces the facts don't back; otherwise the draft is.
+  `modelPrompt` builds (instructions, both lines move by move in plain words
+  with the idea of each move, the engine's facts as sentences), and the
+  model writes the explanation itself from them. The answer is shown only if
+  the core's `checkExplanation` finds no notation, numbers or pieces the facts
+  don't back; otherwise the template draft is.
 - Guided generation constrains the output to a small struct (`CoachNote`).
 - `TemplateExplainer` (from Rust) is the fallback on devices without Apple
   Intelligence, and the baseline we compare model output against.

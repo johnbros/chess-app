@@ -51,8 +51,9 @@ public struct FallbackExplainer: Explainer {
 ///   explanations are less proven than the others.
 /// - The core's templates: always there, and the fallback for both.
 ///
-/// Model explainers only reword the template draft from `modelPrompt`, and
-/// their answer is shown only if `checkExplanation` finds nothing wrong.
+/// Model explainers write their own explanation from the moves and facts in
+/// `modelPrompt`; it is shown only if `checkExplanation` finds nothing wrong,
+/// and the template draft is shown otherwise.
 public enum Explainers {
     /// Apple's on-device model where this device has it, templates otherwise.
     public static func best() -> any Explainer {
