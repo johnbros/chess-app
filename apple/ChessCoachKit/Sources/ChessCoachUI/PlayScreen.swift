@@ -222,7 +222,7 @@ struct PlayBoardView: View {
             .frame(width: wideBoardSide)
             VStack(spacing: 14) {
                 PlayPanel(model: model)
-                MoveList(moves: model.moves)
+                MoveList(moves: model.moves, perRow: 1)
                     .frame(maxHeight: .infinity, alignment: .top)
             }
             .frame(width: 300)
@@ -533,10 +533,12 @@ struct PlayPanel: View {
     }
 }
 
-/// The game's moves, two to a row and numbered, with pieces drawn for the
+/// The game's moves, numbered, two pairs to a row (one in the narrow
+/// column beside the board), with pieces drawn for the
 /// piece letters and the latest move marked. Keeps the latest in view.
 struct MoveList: View {
     let moves: [String]
+    var perRow: Int = 2
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
@@ -550,10 +552,10 @@ struct MoveList: View {
             } else {
                 ScrollView {
                     LazyVGrid(
-                        columns: [
-                            GridItem(.flexible(), spacing: 10, alignment: .leading),
-                            GridItem(.flexible(), alignment: .leading),
-                        ],
+                        columns: Array(
+                            repeating: GridItem(.flexible(), spacing: 10, alignment: .leading),
+                            count: max(1, perRow)
+                        ),
                         alignment: .leading,
                         spacing: 6
                     ) {
