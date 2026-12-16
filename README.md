@@ -8,6 +8,7 @@ See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals,
 [docs/CURRICULUM.md](docs/CURRICULUM.md) for the lesson plan,
 [docs/EXPLANATIONS.md](docs/EXPLANATIONS.md) for how moves are put into words,
 [docs/SKILL.md](docs/SKILL.md) for how the app tracks the player's level
+[docs/DOWNLOADS.md](docs/DOWNLOADS.md) for what the app downloads and how big it is
 and [docs/apple-apps-plan.md](docs/apple-apps-plan.md) for the iOS and Mac apps.
 iPhone and Mac come first; Windows, Linux and Android later, on the same core.
 
