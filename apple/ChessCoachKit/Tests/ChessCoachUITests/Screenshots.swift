@@ -35,7 +35,9 @@ let netPath: String? = {
 @Suite(.enabled(if: screenshotDir != nil && netPath != nil, "set SCREENSHOT_DIR and fetch the network"), .serialized)
 struct Screenshots {
     @Test func mainScreens() async throws {
-        let dir = try #require(screenshotDir)
+        await ScreenshotTurn.begin()
+        defer { ScreenshotTurn.end() }
+        let dir = try #require(screenshotDir, "SCREENSHOT_DIR is set")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
         var options = ReviewOptions.standard
@@ -154,8 +156,39 @@ struct Screenshots {
     }
 }
 
-enum ScreenshotError: Error {
+enum ScreenshotError: Error, CustomStringConvertible {
     case noImage(String)
+
+    var description: String {
+        switch self {
+        case .noImage(let name): "couldn't draw \(name).png"
+        }
+    }
+}
+
+/// The screenshot suites take turns (Swift Testing runs suites side by
+/// side): each starts its own engine and Maia networks, and two at once on
+/// a CI simulator were slow enough to time out.
+@MainActor
+enum ScreenshotTurn {
+    private static var busy = false
+    private static var waiting: [CheckedContinuation<Void, Never>] = []
+
+    static func begin() async {
+        guard busy else {
+            busy = true
+            return
+        }
+        await withCheckedContinuation { waiting.append($0) }
+    }
+
+    static func end() {
+        if waiting.isEmpty {
+            busy = false
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
 }
 
 #if os(macOS)
