@@ -505,8 +505,6 @@ fn run_report(
     }
 }
 
-/// The name that appears (as White or Black) in the most games, if it's in
-/// more than one game or there is only one game with a single named player.
 struct ProfileArgs {
     player: Option<String>,
     side: Option<Side>,
@@ -753,6 +751,8 @@ fn run_maia_games(white: u16, black: u16, games: usize, seed: u64, max_moves: us
     Ok(())
 }
 
+/// The name that appears (as White or Black) in the most games, if it's in
+/// more than one game or there is only one game with a single named player.
 fn most_common_player(games: &[Game]) -> Option<String> {
     let mut counts: Vec<(String, usize)> = Vec::new();
     for g in games {

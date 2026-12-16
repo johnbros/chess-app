@@ -27,4 +27,16 @@ struct SkillTests {
         #expect(again.summary.seedSource == "my guess")
         #expect(SkillArea.endgames.name == "Endgames")
     }
+
+    @Test func anUnreadableProfileIsMovedAsideNotOverwritten() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "skill-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appending(path: "skill-profile.json")
+        try "{\"version\": 999}".write(to: file, atomically: true, encoding: .utf8)
+        let skill = SkillStore(url: file)
+        #expect(!skill.hasEvidence)
+        let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        #expect(kept.contains { $0.contains("unreadable") })
+    }
 }

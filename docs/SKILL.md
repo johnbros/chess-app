@@ -66,7 +66,7 @@ from three kinds of evidence:
    of 250. Without one, the prior is centred on 1000 with a spread of 450.
 
 Newer games count more (a game 25 games ago counts half as much) and the
-newest 100 are kept. The summary gives the middle of the belief, to the
+newest 100 are kept. The summary gives the average of the belief, to the
 nearest 10, and an 80% range. When the moves fit the 1900 network best and
 there are no results, the rating reads "1900 or more": only games against a
 strong bot can say how much more.
@@ -108,9 +108,13 @@ more". Real players will be noisier, and there are known limits:
   once it has a game or a seed. The Swift `ReviewModel` does this and adds
   each reviewed game to the profile when the player says which side they
   played.
-- **Explanations** spell out more or less (`explain::Detail`): under 1000 the
-  moves are walked through one by one when the text doesn't already send
-  them to the board; 1600 and up get the point and the better idea without
+- **Profile changes**: picking the other side after a review swaps the
+  game over, and picking "Both" takes it back out. A profile file the app
+  can't read is moved aside, not overwritten.
+- **Explanations** spell out more or less (`explain::Detail`): under 1000, a
+  move that gives something away (a piece, a mate, a tactic) gets its line
+  walked through one move at a time, unless the text already sends them to
+  the board or notation is on; 1600 and up get the point and the better idea without
   the habit tip. The model prompt is told the same.
 - **Lessons** (`profile::lesson_plan`): units whose level range fits the
   player come first, weakest area first; units well below their level are

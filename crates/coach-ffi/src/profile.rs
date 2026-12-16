@@ -237,6 +237,12 @@ impl SkillTracker {
         Ok(())
     }
 
+    /// Takes back the newest game (recorded as the wrong side, say).
+    /// Returns false when there was none.
+    pub fn remove_last_game(&self) -> bool {
+        lock(&self.inner).remove_last_game().is_some()
+    }
+
     /// Games recorded (the newest 100 are kept).
     pub fn game_count(&self) -> u32 {
         lock(&self.inner).games.len() as u32

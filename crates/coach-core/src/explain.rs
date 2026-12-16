@@ -352,12 +352,25 @@ fn move_words(pos: &Chess, reader: Color, mv: &str, form: Form) -> Option<String
     Some(words::describe_move(pos, m, reader, None, form))
 }
 
-/// For newer players: the first moves of what happens after the move, one
-/// by one, unless the text already walks through them.
+/// For newer players: the first moves of what happens after a move that
+/// gave something away, one by one, unless the text already walks through
+/// them. Misses of their own chances are about the better move, so they get
+/// none (the steps would read as the tactic's).
 fn walk_through(r: &ExplainRequest, text: String) -> String {
+    use crate::review::MissKind;
+    if !matches!(
+        r.miss,
+        Some(MissKind::AllowedMate | MissKind::HungPiece | MissKind::IgnoredThreat | MissKind::AllowedTactic)
+    ) {
+        return text;
+    }
     // The text may already send them to the board to play the line through.
     let steps: Vec<&String> = r.played_line_words.iter().take(3).collect();
-    if steps.len() < 2 || text.contains("Play the moves on the board") || text.contains(steps[1].trim_end_matches('.')) {
+    let lower = text.to_lowercase();
+    if steps.len() < 2
+        || lower.contains("play the moves on the board")
+        || lower.contains(&steps[1].trim_end_matches(['.', '!']).to_lowercase())
+    {
         return text;
     }
     let said: Vec<&str> = steps.iter().map(|s| s.as_str()).collect();
@@ -771,7 +784,13 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
     }
     let human = human_lines(r, &v);
     if !human.is_empty() {
-        p.push_str("\nHow players at about this level play it:\n");
+        match r.human.as_ref().and_then(|h| h.opponent.as_ref()) {
+            Some(o) => p.push_str(&format!(
+                "\nHow players at about this level play it (their opponents' replies judged at about {}):\n",
+                o.level
+            )),
+            None => p.push_str("\nHow players at about this level play it:\n"),
+        }
         for h in human {
             p.push_str(&format!("- {h}\n"));
         }
@@ -875,7 +894,13 @@ fn human_lines(r: &ExplainRequest, v: &Voice) -> Vec<String> {
                 after.play_unchecked(m);
                 let said = words::describe_line(&after, &line.uci, reader);
                 if !said.is_empty() {
-                    let mut text = format!("What players at about this level would most likely play next: {}", said.join(" "));
+                    // The replies come from the opponent's level when it differs.
+                    let who = if h.opponent.is_some() {
+                        lower_first(punisher_words(r, v))
+                    } else {
+                        "players at about this level".to_owned()
+                    };
+                    let mut text = format!("What {who} would most likely play next: {}", said.join(" "));
                     if let Some(e) = end_words(line, v) {
                         text.push_str(&format!(" {e}"));
                     }

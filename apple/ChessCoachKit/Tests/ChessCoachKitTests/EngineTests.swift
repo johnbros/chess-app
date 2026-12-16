@@ -125,15 +125,25 @@ struct EngineTests {
         // Pitched at the profile's level, not the game's ratings.
         #expect(model.review?.options.level == skill.level)
         model.setPlayer(.white)
-        #expect(model.recordedSide == .white)
-        for _ in 0..<400 where skill.summary.games == 0 {
+        for _ in 0..<400 where model.recordedSide == nil {
             try await Task.sleep(for: .milliseconds(50))
         }
+        #expect(model.recordedSide == .white)
         #expect(skill.summary.games == 1)
         #expect(skill.summary.moves > 10)
         // Saved, and loaded back.
         let again = SkillStore(url: file)
         #expect(again.summary == skill.summary)
+
+        // Picking the other side swaps the game over; "Both" takes it out.
+        model.setPlayer(.black)
+        for _ in 0..<400 where model.recordedSide != .black {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(skill.summary.games == 1)
+        model.setPlayer(nil)
+        #expect(model.recordedSide == nil)
+        #expect(skill.summary.games == 0)
     }
 
     @MainActor @Test func replacingAReviewKeepsTheNewOne() async throws {

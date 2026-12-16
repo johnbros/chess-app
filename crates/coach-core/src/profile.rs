@@ -10,7 +10,7 @@
 //!
 //! The estimate is a belief over a grid of ratings, updated with every game
 //! (Bayes' rule). Moves within a game are not independent and Maia is only
-//! a model, so each move counts for half ([`MOVE_WEIGHT`]); older games
+//! a model, so each move counts for about a third ([`MOVE_WEIGHT`]); older games
 //! count less ([`HALF_LIFE_GAMES`]), so the profile follows the player as
 //! they improve. The same estimate, run on the moves of one kind of
 //! position, gives the strength in each area (openings, tactics, seeing
@@ -253,6 +253,12 @@ impl SkillProfile {
     }
 
     /// Add a game. The oldest is dropped past [`KEEP_GAMES`].
+    /// Takes back the newest game, e.g. when the player recorded it as the
+    /// wrong side.
+    pub fn remove_last_game(&mut self) -> Option<GameEvidence> {
+        self.games.pop()
+    }
+
     pub fn add_game(&mut self, evidence: GameEvidence) {
         self.games.push(evidence);
         if self.games.len() > KEEP_GAMES {
@@ -265,8 +271,17 @@ impl SkillProfile {
         serde_json::to_string(self).expect("a profile always serializes")
     }
 
+    /// A saved profile. A profile from a newer version of the app is refused
+    /// rather than read wrongly.
     pub fn from_json(json: &str) -> Result<SkillProfile, serde_json::Error> {
-        serde_json::from_str(json)
+        let profile: SkillProfile = serde_json::from_str(json)?;
+        if profile.version > VERSION {
+            return Err(serde::de::Error::custom(format!(
+                "skill profile version {} is newer than this app reads ({VERSION})",
+                profile.version
+            )));
+        }
+        Ok(profile)
     }
 
     /// The estimate and the areas, from the seed and the kept games.
@@ -336,7 +351,10 @@ impl SkillProfile {
 
     /// Log belief over the grid from `games` (oldest first): the prior, then
     /// each game's moves (all of them, or one area's) and result, newer
-    /// games counting more.
+    /// games counting more. The flag says whether something other than the
+    /// moves places the rating above Maia's range: a result against a known
+    /// opponent, or a prior (the seed, or for an area the overall rating)
+    /// above it.
     fn belief(&self, games: &[GameEvidence], area: Option<Focus>, prior: Option<(f32, f32)>) -> (Vec<f32>, bool) {
         let grid = grid();
         let (mean, sd) = prior.unwrap_or_else(|| match &self.seed {
@@ -372,12 +390,13 @@ impl SkillProfile {
             }
         }
         let moves = smooth(&moves, SMOOTHING / f32::from(GRID_STEP));
+        let anchored = any_result || mean > f32::from(MAIA_HIGHEST);
         let log = grid
             .iter()
             .enumerate()
             .map(|(i, &r)| -0.5 * ((f32::from(r) - mean) / sd).powi(2) + moves[i] + results[i])
             .collect();
-        (log, any_result)
+        (log, anchored)
     }
 }
 
@@ -419,11 +438,11 @@ fn mean_of(log: &[f32]) -> f32 {
     probabilities(log).iter().zip(grid()).map(|(p, r)| p * f32::from(r)).sum()
 }
 
-/// The estimate from a log belief. Without results against known
-/// opponents, Maia's evidence is flat above its strongest network, so a
-/// belief that goes past it reads as "that or more" (see
-/// [`RatingEstimate::at_least`]).
-fn estimate((log, results): &(Vec<f32>, bool)) -> RatingEstimate {
+/// The estimate from a log belief. Maia's evidence is flat above its
+/// strongest network, so unless something else places the rating there (see
+/// [`SkillProfile::belief`]), a belief that goes past it reads as "that or
+/// more" (see [`RatingEstimate::at_least`]).
+fn estimate((log, anchored): &(Vec<f32>, bool)) -> RatingEstimate {
     let p = probabilities(log);
     let grid = grid();
     let quantile = |q: f32| -> u16 {
@@ -438,7 +457,7 @@ fn estimate((log, results): &(Vec<f32>, bool)) -> RatingEstimate {
     };
     let mean = mean_of(log);
     let mut rating = ((mean / 10.0).round() * 10.0) as u16;
-    let at_least = !results && rating > MAIA_HIGHEST;
+    let at_least = !anchored && rating > MAIA_HIGHEST;
     if at_least {
         rating = MAIA_HIGHEST;
     }
@@ -865,6 +884,27 @@ mod tests {
         }
         let s = p.summary();
         assert!(!s.overall.at_least && s.overall.rating > 2200, "{:?}", s.overall);
+        // The areas follow the overall rating up, instead of stopping at 1900.
+        let tactics = s.area(Focus::Tactics).unwrap().estimate.clone().unwrap();
+        assert!(!tactics.at_least && tactics.rating > 2100, "{tactics:?}");
+    }
+
+    #[test]
+    fn a_strong_seed_is_taken_as_given() {
+        let s = SkillProfile::with_seed(2200, "lichess").summary();
+        assert!(!s.overall.at_least && (2150..=2250).contains(&s.overall.rating), "{:?}", s.overall);
+        assert_eq!(s.band, Band::AboveMaia);
+    }
+
+    #[test]
+    fn newer_profiles_are_refused_and_the_last_game_can_be_taken_back() {
+        let mut p = SkillProfile::new();
+        p.add_game(game_at(1000));
+        p.add_game(game_at(1500));
+        assert!(p.remove_last_game().is_some());
+        assert_eq!(p.games.len(), 1);
+        let newer = p.to_json().replacen(&format!("\"version\":{VERSION}"), "\"version\":99", 1);
+        assert!(SkillProfile::from_json(&newer).is_err());
     }
 
     #[test]

@@ -38,7 +38,7 @@ struct SkillCard: View {
     }
 
     private func rangeWords(_ s: SkillSummary) -> String {
-        if s.overall.atLeast { return "or more" }
+        if s.overall.atLeast { return "Games against a strong bot will show how much more" }
         return "likely \(s.overall.low) to \(s.overall.high)"
     }
 

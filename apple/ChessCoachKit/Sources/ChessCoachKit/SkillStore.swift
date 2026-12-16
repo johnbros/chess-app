@@ -12,6 +12,8 @@ public final class SkillStore {
 
     @ObservationIgnored private let tracker: SkillTracker
     @ObservationIgnored private let url: URL?
+    /// The newest game this store added, so it can be taken back.
+    @ObservationIgnored private var lastRecorded: UUID?
 
     /// Loads the profile saved at `url` (or starts a new one). A nil `url`
     /// keeps it in memory only, for previews and tests.
@@ -20,6 +22,13 @@ public final class SkillStore {
         var tracker: SkillTracker?
         if let url, let json = try? String(contentsOf: url, encoding: .utf8) {
             tracker = try? SkillTracker(json: json)
+            if tracker == nil {
+                // Unreadable (from a newer app, or cut short): keep it aside
+                // rather than overwrite it with a new profile.
+                let stamp = Int(Date().timeIntervalSince1970)
+                let aside = url.deletingPathExtension().appendingPathExtension("unreadable-\(stamp).json")
+                try? FileManager.default.moveItem(at: url, to: aside)
+            }
         }
         let loaded = tracker ?? (try! SkillTracker(json: nil))
         self.tracker = loaded
@@ -41,7 +50,7 @@ public final class SkillStore {
     /// something to go on.
     public var level: UInt16? { hasEvidence ? summary.overall.rating : nil }
 
-    /// "About 850", "850 to 1100", "1900 or more".
+    /// "about 850", or "1900 or more" when Maia can't say how much more.
     public var levelWords: String {
         let o = summary.overall
         if o.atLeast { return "\(o.rating) or more" }
@@ -57,6 +66,8 @@ public final class SkillStore {
 
     /// Adds a reviewed game, played as `side`. `opponentRating` is the
     /// opponent's rating on the app's scale (or the bot's level), when known.
+    /// Returns a token that `takeBack` accepts while it is still the newest.
+    @discardableResult
     public func record(
         pgn: String,
         review: GameReview,
@@ -64,7 +75,7 @@ public final class SkillStore {
         players: HumanPlayers,
         opponentRating: UInt16? = nil,
         againstBot: Bool = false
-    ) async throws {
+    ) async throws -> UUID {
         let tracker = self.tracker
         let moves = review.moves
         // Runs every Maia network on each of the player's moves: off the
@@ -75,7 +86,20 @@ public final class SkillStore {
                 opponentRating: opponentRating, againstBot: againstBot
             )
         }.value
+        let token = UUID()
+        lastRecorded = token
         refresh()
+        return token
+    }
+
+    /// Takes back the game `record` returned `token` for, if no game was
+    /// added after it. Returns whether it did.
+    @discardableResult
+    public func takeBack(_ token: UUID) -> Bool {
+        guard token == lastRecorded, tracker.removeLastGame() else { return false }
+        lastRecorded = nil
+        refresh()
+        return true
     }
 
     private func refresh() {

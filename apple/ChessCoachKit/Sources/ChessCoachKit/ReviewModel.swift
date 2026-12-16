@@ -40,6 +40,14 @@ public final class ReviewModel {
     public let skill: SkillStore?
     /// The side this game was added to the profile as, once it has been.
     public private(set) var recordedSide: Side?
+    @ObservationIgnored private var recordedToken: UUID?
+    /// Bumped on every side change, so a recording that finishes after the
+    /// player changed their mind is taken back.
+    @ObservationIgnored private var sideChanges = 0
+    /// Bumped for every new game on screen.
+    @ObservationIgnored private var gameRun = 0
+    /// The last change to the profile, so changes land in order.
+    @ObservationIgnored private var recording: Task<Void, Never>?
 
     private let makeService: @Sendable () async throws -> CoachService
     private let explainer: any Explainer
@@ -102,15 +110,36 @@ public final class ReviewModel {
         recordGame()
     }
 
-    /// Adds the game on screen to the skill profile as the player's side,
-    /// once per game.
+    /// Keeps the skill profile in step with the side the player says they
+    /// played: adds the game as that side, takes it back if they pick
+    /// "Both", and swaps it if they change sides.
     private func recordGame() {
-        guard let side = player, recordedSide == nil, phase == .done,
-              let skill, let review, let players = service?.humanPlayers
-        else { return }
-        recordedSide = side
+        guard let skill, phase == .done, let review, let players = service?.humanPlayers else { return }
+        sideChanges += 1
+        let change = sideChanges
+        let run = gameRun
+        if let token = recordedToken {
+            skill.takeBack(token)
+            recordedToken = nil
+            recordedSide = nil
+        }
+        guard let side = player else { return }
         let pgn = reviewedPgn
-        Task { try? await skill.record(pgn: pgn, review: review, side: side, players: players) }
+        let previous = recording
+        recording = Task {
+            await previous?.value
+            guard let token = try? await skill.record(pgn: pgn, review: review, side: side, players: players)
+            else { return }
+            // A new game is on screen: this one stays recorded as picked.
+            guard run == self.gameRun else { return }
+            // The player changed sides while it was being recorded.
+            guard change == self.sideChanges else {
+                skill.takeBack(token)
+                return
+            }
+            self.recordedToken = token
+            self.recordedSide = side
+        }
     }
 
     private func rewriteExplanations() {
@@ -156,6 +185,8 @@ public final class ReviewModel {
         pgnText = ""
         player = nil
         recordedSide = nil
+        recordedToken = nil
+        gameRun += 1
         explanations = [:]
         moments = []
         review = nil
@@ -182,6 +213,8 @@ public final class ReviewModel {
         // A new game: whose side the player was is asked again.
         player = nil
         recordedSide = nil
+        recordedToken = nil
+        gameRun += 1
         reviewedPgn = pgn
         explanations = [:]
         moments = []

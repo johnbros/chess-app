@@ -152,9 +152,6 @@ impl MaiaNet {
         self.move_probs_with_temperature(history, 1.0)
     }
 
-    /// Same, with a softmax temperature (1.0 = as trained; above 1 flatter,
-    /// below 1 sharper). A temperature that is not above zero gives all the
-    /// mass to the most likely move.
     /// Every legal move in the last position of `history` with the
     /// network's raw policy logit (not normalised), in move-generation order.
     pub fn move_logits(&self, history: &[Chess]) -> Vec<(Move, f32)> {
@@ -168,6 +165,9 @@ impl MaiaNet {
         legal.iter().map(|m| (*m, move_index(m, flip).map_or(f32::NEG_INFINITY, |i| logits[i]))).collect()
     }
 
+    /// Same as [`Self::move_probs`], with a softmax temperature (1.0 = as
+    /// trained; above 1 flatter, below 1 sharper). A temperature that is not
+    /// above zero gives all the mass to the most likely move.
     pub fn move_probs_with_temperature(&self, history: &[Chess], temperature: f32) -> Vec<(Move, f32)> {
         let Some(pos) = history.last() else { return Vec::new() };
         let legal = pos.legal_moves();
