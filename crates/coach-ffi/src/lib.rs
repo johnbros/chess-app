@@ -413,8 +413,9 @@ pub fn explain_request(judgement: MoveJudgement, player_level: Option<u16>, play
 }
 
 /// What a language-model explainer (Apple's on-device model, or a small
-/// open model later) sends to its model for this request. The model only
-/// rewords the draft; every fact comes from the request.
+/// open model later) sends to its model for this request. The model writes
+/// from the moves and facts in the prompt, never from the draft, which is
+/// what to show if its answer fails `check_explanation`.
 #[uniffi::export]
 pub fn model_prompt(request: ExplainRequest) -> ModelPrompt {
     let r: CoreRequest = request.into();

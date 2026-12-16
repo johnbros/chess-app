@@ -44,8 +44,9 @@ first, then Windows, Linux and Android.
    go of a piece, ask: can they take it, and what protects it?"). Always
    there, fully offline, on every device. The fallback for everything else.
 2. **Apple's on-device model** (`AppleExplainer`, Swift, Foundation Models).
-   On iPhones and Macs with Apple Intelligence. It rewords the template draft
-   so it reads more naturally.
+   On iPhones and Macs with Apple Intelligence. It writes the explanation
+   itself from the full move sequences and the engine's facts, the way a coach
+   would talk you through the moves.
 3. **A small open pretrained model, later.** Downloaded to the device, for
    phones and computers without an on-device model of their own (older
    iPhones, Windows, Linux, Android). Its explanations are less proven than
@@ -60,14 +61,26 @@ compare against.
 
 The core builds the whole prompt, so every platform sends the same thing:
 
-- `model_prompt(request)` returns the instructions (plain words, no notation,
-  no numbers, only what the draft and facts say, who "you" is, the reader's
-  level), the prompt for this moment (the template draft, both lines in plain
-  words, the ideas, and the request as JSON), and the draft itself.
+- `model_prompt(request)` returns the instructions (explain the move yourself
+  in two to four sentences, plain words, no notation, no numbers, nothing the
+  moves and facts don't support, who "you" is, the reader's level), the
+  prompt for this moment, and the template draft.
+- The prompt is everything the model needs, already in words: what kind of
+  moment it is ("Your move was a blunder"), how the position changed
+  ("slightly better before the move and losing after it"), what happens after
+  the move played and after the better move, move by move, with the idea of
+  each move ("They move their knight. The idea: to go after your queen with
+  their knight."), what the two moves are for, and the engine's facts as
+  sentences ("Following the moves after this one, you end up a piece down.").
+- The model does not see the template draft, so it doesn't just reword it.
+  The draft is kept for when the model is missing or its answer fails the
+  check, and the habit tip always comes from the templates.
 - `check_plain(request, text)` reads the model's answer and lists problems:
   chess notation, engine symbols or percentages, numbers the facts don't give,
   checkmate the engine didn't see, pieces that aren't involved. If it finds
-  any, the app shows the template draft instead.
+  any, the app shows the template draft instead. The prompt's own sentences
+  are written to pass this check, so a model that only repeats what it is
+  told passes too.
 
 Through `coach-ffi` these are `modelPrompt`, `checkExplanation`,
 `templateExplanation` and `explainRequest(judgement:playerLevel:player:)`.
@@ -81,3 +94,7 @@ cargo run --release -p coach-cli -- review samples/club-game.pgn --you black
 `--you` says which side you played. Each key moment prints the idea of the
 move played and of the better move, the coach's words, and the tip. If the
 checker finds a problem in the words, it is printed after them.
+
+`--model-prompt` also prints what a model explainer is given for each
+explained moment, so you can paste it into a model by hand. Any line of the
+prompt that the checker wouldn't accept is flagged under it.

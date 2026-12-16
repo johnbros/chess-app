@@ -69,10 +69,11 @@ fn explanations_from_a_judgement() {
     assert!(check_explanation(req.clone(), text.text.clone()).is_empty(), "{}", text.text);
     assert!(!check_explanation(req.clone(), "Ng5?? loses to Qg5".into()).is_empty());
 
-    // A model explainer gets the same draft to reword.
+    // A model explainer writes from the moves; the draft is its fallback.
     let mp = model_prompt(req.clone());
     assert_eq!(mp.draft, text);
-    assert!(mp.prompt.contains(&text.text));
+    assert!(!mp.prompt.contains(&text.text));
+    assert!(mp.prompt.contains(&req.played_line_words[0]), "{}", mp.prompt);
 
     // Told from the other side: the move is the opponent's.
     let theirs = explain_request(ffi.clone(), Some(750), Some(Side::Black));
