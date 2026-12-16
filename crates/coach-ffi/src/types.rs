@@ -243,6 +243,36 @@ impl From<PieceKind> for cf::PieceKind {
     }
 }
 
+/// How much an explanation spells out, from the reader's level.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Detail {
+    /// Newer players (under 1000): moves walked through, habit tip.
+    Full,
+    Standard,
+    /// 1600 and up: the point and the better idea, no habit tip.
+    Brief,
+}
+
+impl From<cx::Detail> for Detail {
+    fn from(d: cx::Detail) -> Self {
+        match d {
+            cx::Detail::Full => Detail::Full,
+            cx::Detail::Standard => Detail::Standard,
+            cx::Detail::Brief => Detail::Brief,
+        }
+    }
+}
+
+impl From<Detail> for cx::Detail {
+    fn from(d: Detail) -> Self {
+        match d {
+            Detail::Full => cx::Detail::Full,
+            Detail::Standard => cx::Detail::Standard,
+            Detail::Brief => cx::Detail::Brief,
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum ExplainFocus {
     /// "What did I miss, and what happens next?"
@@ -828,7 +858,77 @@ impl From<LineStory> for cs::LineStory {
     }
 }
 
-/// How players at about a rating play a moment, from Maia.
+/// Which part of the rating range a level falls in, and so what judges it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum Band {
+    /// Below the lowest Maia network: that network, softened. A guess.
+    BelowMaia,
+    /// Inside Maia's range: the nearest network.
+    Maia,
+    /// Above the highest network: the top network blended with the engine.
+    AboveMaia,
+}
+
+impl From<ch::Band> for Band {
+    fn from(b: ch::Band) -> Self {
+        match b {
+            ch::Band::BelowMaia => Band::BelowMaia,
+            ch::Band::Maia => Band::Maia,
+            ch::Band::AboveMaia => Band::AboveMaia,
+        }
+    }
+}
+
+impl From<Band> for ch::Band {
+    fn from(b: Band) -> Self {
+        match b {
+            Band::BelowMaia => ch::Band::BelowMaia,
+            Band::Maia => ch::Band::Maia,
+            Band::AboveMaia => ch::Band::AboveMaia,
+        }
+    }
+}
+
+/// Which model plays like a given rating.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct HumanPick {
+    pub level: u16,
+    pub model_rating: u16,
+    pub temperature: f32,
+    pub approximate: bool,
+    pub band: Band,
+    /// Above the networks: how much of the answer is the engine's (0 to 1).
+    pub engine_share: f32,
+}
+
+impl From<ch::HumanPick> for HumanPick {
+    fn from(p: ch::HumanPick) -> Self {
+        HumanPick {
+            level: p.level,
+            model_rating: p.model_rating,
+            temperature: p.temperature,
+            approximate: p.approximate,
+            band: p.band.into(),
+            engine_share: p.engine_share,
+        }
+    }
+}
+
+impl From<HumanPick> for ch::HumanPick {
+    fn from(p: HumanPick) -> Self {
+        ch::HumanPick {
+            level: p.level,
+            model_rating: p.model_rating,
+            temperature: p.temperature,
+            approximate: p.approximate,
+            band: p.band.into(),
+            engine_share: p.engine_share,
+        }
+    }
+}
+
+/// How players at about a rating play a moment, from Maia (and the engine
+/// above Maia's range).
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct HumanView {
     /// The rating asked about.
@@ -837,8 +937,11 @@ pub struct HumanView {
     pub model_rating: u16,
     /// Softmax temperature applied (1.0 = the network as trained).
     pub temperature: f32,
-    /// True when the level is below every network: a guess, not a trained model.
+    /// True when no network was trained at this level: an approximation.
     pub approximate: bool,
+    pub band: Band,
+    /// Above the networks: how much of the answer is the engine's (0 to 1).
+    pub engine_share: f32,
     /// How likely players at this level are to play the move played.
     pub played_chance: f32,
     /// How likely they are to find the better move.
@@ -848,6 +951,9 @@ pub struct HumanView {
     pub punish_chance: Option<f32>,
     /// What players at this level would most likely play next (key moments).
     pub likely_line: Option<LineStory>,
+    /// The opponent's level, when it differs from the reader's: it decides
+    /// `punish_chance`.
+    pub opponent: Option<HumanPick>,
 }
 
 impl From<ch::HumanView> for HumanView {
@@ -857,10 +963,13 @@ impl From<ch::HumanView> for HumanView {
             model_rating: h.pick.model_rating,
             temperature: h.pick.temperature,
             approximate: h.pick.approximate,
+            band: h.pick.band.into(),
+            engine_share: h.pick.engine_share,
             played_chance: h.played_chance,
             find_chance: h.find_chance,
             punish_chance: h.punish_chance,
             likely_line: h.likely_line.map(Into::into),
+            opponent: h.opponent.map(Into::into),
         }
     }
 }
@@ -873,11 +982,14 @@ impl From<HumanView> for ch::HumanView {
                 model_rating: h.model_rating,
                 temperature: h.temperature,
                 approximate: h.approximate,
+                band: h.band.into(),
+                engine_share: h.engine_share,
             },
             played_chance: h.played_chance,
             find_chance: h.find_chance,
             punish_chance: h.punish_chance,
             likely_line: h.likely_line.map(Into::into),
+            opponent: h.opponent.map(Into::into),
         }
     }
 }
@@ -1089,6 +1201,10 @@ pub struct ReviewOptions {
     /// The reader's rating, for how players at that level would play each
     /// mistake (needs `LiveReview::set_human_players`).
     pub level: Option<u16>,
+    /// The opponent's rating (or the bot's strength), when it differs from
+    /// the reader's: it decides how likely a mistake is to be punished.
+    /// Needs `side`.
+    pub opponent_level: Option<u16>,
 }
 
 impl From<cr::ReviewOptions> for ReviewOptions {
@@ -1100,6 +1216,7 @@ impl From<cr::ReviewOptions> for ReviewOptions {
             side: o.side.map(Into::into),
             deepen: o.deepen.map(Into::into),
             level: o.level,
+            opponent_level: o.opponent_level,
         }
     }
 }
@@ -1113,6 +1230,7 @@ impl From<ReviewOptions> for cr::ReviewOptions {
             side: o.side.map(Into::into),
             deepen: o.deepen.map(Into::into),
             level: o.level,
+            opponent_level: o.opponent_level,
         }
     }
 }
@@ -1221,6 +1339,8 @@ pub struct ExplainRequest {
     pub concept: Concept,
     pub phase: Phase,
     pub player_level: Option<u16>,
+    /// How much to spell out, from `player_level`.
+    pub detail: Detail,
     /// Write moves in chess notation. Off by default: plain words.
     pub notation: bool,
     pub kind: MomentKind,
@@ -1264,6 +1384,7 @@ impl From<cx::ExplainRequest> for ExplainRequest {
             concept: r.concept.into(),
             phase: r.phase.into(),
             player_level: r.player_level,
+            detail: r.detail.into(),
             notation: r.notation,
             kind: r.kind.into(),
             player: r.player.map(Into::into),
@@ -1304,6 +1425,7 @@ impl From<ExplainRequest> for cx::ExplainRequest {
             concept: r.concept.into(),
             phase: r.phase.into(),
             player_level: r.player_level,
+            detail: r.detail.into(),
             notation: r.notation,
             kind: r.kind.into(),
             player: r.player.map(Into::into),

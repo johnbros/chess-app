@@ -136,6 +136,9 @@ public struct ReviewSidebar: View {
                 }
                 .card()
                 .row()
+                if let skill = model.skill, skill.hasEvidence {
+                    SkillCard(skill: skill).card().row()
+                }
             }
             status
             if let review = model.review {
@@ -144,6 +147,12 @@ public struct ReviewSidebar: View {
                     .row()
                 WhoWereYou(player: Binding(get: { model.player }, set: { model.setPlayer($0) }))
                     .row()
+                if model.recordedSide != nil {
+                    Label("Added to your level", systemImage: "chart.line.uptrend.xyaxis")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .row()
+                }
                 Text(model.moments.isEmpty ? "No big mistakes in this game. Nice!" : "Moments to look at")
                     .font(theme.titleFont(.title3))
                     .padding(.top, 8)

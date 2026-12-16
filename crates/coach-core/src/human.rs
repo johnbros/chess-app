@@ -4,10 +4,15 @@
 //! 400 to 1600 also needs "what would someone at your level play?": a
 //! blunder that most opponents at 700 never notice teaches something
 //! different from one that everybody punishes. [`HumanModel`] holds one or
-//! more Maia networks (see [`crate::maia`]) and answers for any rating:
-//! the nearest network, made a little more random for ratings below the
-//! lowest one (Maia-1's lowest is 1100), which is an approximation and is
-//! marked as such.
+//! more Maia networks (see [`crate::maia`]) and answers for any rating, in
+//! three bands (see [`Band`] and docs/SKILL.md):
+//!
+//! - below the lowest network (Maia-1's lowest is 1100): that network made
+//!   a little more random. An approximation, marked as such.
+//! - inside the networks' range (1100 to 1900): the nearest network.
+//! - above the highest network: strong players play close to the engine's
+//!   best, so the top network is blended with the engine, all the way to
+//!   the engine alone at [`ENGINE_LEVEL`].
 
 use std::path::Path;
 
@@ -21,6 +26,35 @@ use crate::story::LineStory;
 /// lowest network. 700 against an 1100 network gives temperature 1.5.
 const TEMPERATURE_PER_100: f32 = 0.125;
 const MAX_TEMPERATURE: f32 = 2.0;
+
+/// From this rating up, the realistic opponent is the engine itself: a
+/// strong player or a strong bot finds what the engine finds.
+pub const ENGINE_LEVEL: u16 = 2600;
+
+/// Which kind of model answers for a rating.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Band {
+    /// Below the lowest network: that network made more random. A guess,
+    /// not a trained model.
+    BelowMaia,
+    /// A network trained on games of players at about this rating.
+    #[default]
+    Maia,
+    /// Above the highest network: the top network blended with the engine
+    /// (see [`HumanPick::engine_share`]).
+    AboveMaia,
+}
+
+impl Band {
+    pub fn name(self) -> &'static str {
+        match self {
+            Band::BelowMaia => "below Maia (estimated)",
+            Band::Maia => "Maia",
+            Band::AboveMaia => "above Maia (blended with the engine)",
+        }
+    }
+}
 
 /// Maia networks by rating.
 #[derive(Default)]
@@ -37,9 +71,15 @@ pub struct HumanPick {
     pub model_rating: u16,
     /// Softmax temperature applied (1.0 = the network as trained).
     pub temperature: f32,
-    /// True when the level is below every network, so the answer is the
-    /// lowest network made more random: a guess, not a trained model.
+    /// True when no network was trained at this level (below or above
+    /// them all), so the answer is an approximation.
     pub approximate: bool,
+    #[serde(default)]
+    pub band: Band,
+    /// Above the networks: how much of the answer is the engine's (0 to 1).
+    /// 0 inside and below the networks' range, 1 from [`ENGINE_LEVEL`] up.
+    #[serde(default)]
+    pub engine_share: f32,
 }
 
 impl HumanModel {
@@ -78,24 +118,103 @@ impl HumanModel {
         self.nets.iter().map(|(r, _)| *r).collect()
     }
 
+    /// The lowest and highest network ratings.
+    pub fn range(&self) -> Option<(u16, u16)> {
+        Some((self.nets.first()?.0, self.nets.last()?.0))
+    }
+
     /// The network and temperature used for `level`.
     pub fn pick(&self, level: u16) -> Option<HumanPick> {
-        let lowest = self.nets.first()?.0;
+        let (lowest, highest) = self.range()?;
         let nearest = self.nets.iter().min_by_key(|(r, _)| r.abs_diff(level))?.0;
         if level < lowest {
             let t = 1.0 + f32::from(lowest - level) / 100.0 * TEMPERATURE_PER_100;
-            Some(HumanPick { level, model_rating: lowest, temperature: t.min(MAX_TEMPERATURE), approximate: true })
+            Some(HumanPick {
+                level,
+                model_rating: lowest,
+                temperature: t.min(MAX_TEMPERATURE),
+                approximate: true,
+                band: Band::BelowMaia,
+                engine_share: 0.0,
+            })
+        } else if level > highest {
+            let span = f32::from(ENGINE_LEVEL.saturating_sub(highest).max(1));
+            let share = (f32::from(level - highest) / span).min(1.0);
+            Some(HumanPick {
+                level,
+                model_rating: highest,
+                temperature: 1.0,
+                approximate: true,
+                band: Band::AboveMaia,
+                engine_share: share,
+            })
         } else {
-            Some(HumanPick { level, model_rating: nearest, temperature: 1.0, approximate: false })
+            Some(HumanPick {
+                level,
+                model_rating: nearest,
+                temperature: 1.0,
+                approximate: false,
+                band: Band::Maia,
+                engine_share: 0.0,
+            })
         }
     }
 
+    fn net(&self, rating: u16) -> &MaiaNet {
+        &self.nets.iter().find(|(r, _)| *r == rating).expect("loaded").1
+    }
+
     /// How likely a player at `level` is to play each legal move in the last
-    /// position of `history` (oldest first), most likely first.
+    /// position of `history` (oldest first), most likely first. Above the
+    /// networks this is the top network alone: blend with the engine's
+    /// choice using [`HumanPick::engine_share`] where the engine is known.
     pub fn move_probs(&self, history: &[Chess], level: u16) -> Vec<(Move, f32)> {
         let Some(pick) = self.pick(level) else { return Vec::new() };
-        let net = &self.nets.iter().find(|(r, _)| *r == pick.model_rating).expect("picked").1;
-        net.move_probs_with_temperature(history, pick.temperature)
+        self.net(pick.model_rating).move_probs_with_temperature(history, pick.temperature)
+    }
+
+    /// The natural log of the chance that a player at each of `levels` plays
+    /// `played` in the last position of `history`: what the skill profile
+    /// estimates a rating from. Each network runs once. Between two
+    /// networks the log chance is interpolated; below the lowest it is that
+    /// network made more random (as in [`HumanModel::pick`]); above the
+    /// highest it is the highest network's, since the networks can't tell
+    /// stronger players apart.
+    pub fn log_chances(&self, history: &[Chess], played: Move, levels: &[u16]) -> Vec<f32> {
+        if self.nets.is_empty() {
+            return vec![0.0; levels.len()];
+        }
+        // Floor: a move the network gives almost nothing still happens.
+        const FLOOR: f32 = 1e-4;
+        let logits: Vec<Vec<(Move, f32)>> = self.nets.iter().map(|(_, n)| n.move_logits(history)).collect();
+        let log_chance = |logits: &[(Move, f32)], t: f32| -> f32 {
+            let top = logits.iter().map(|(_, l)| *l).fold(f32::NEG_INFINITY, f32::max);
+            if !top.is_finite() {
+                return FLOOR.ln();
+            }
+            let sum: f32 = logits.iter().map(|(_, l)| ((l - top) / t).exp()).sum();
+            let mine = logits.iter().find(|(m, _)| *m == played).map_or(f32::NEG_INFINITY, |(_, l)| (l - top) / t);
+            (mine.exp() / sum).max(FLOOR).ln()
+        };
+        let at_nets: Vec<f32> = logits.iter().map(|l| log_chance(l, 1.0)).collect();
+        let ratings: Vec<u16> = self.ratings();
+        levels
+            .iter()
+            .map(|&level| {
+                let (lowest, highest) = (ratings[0], ratings[ratings.len() - 1]);
+                if level < lowest {
+                    let pick = self.pick(level).expect("nets");
+                    log_chance(&logits[0], pick.temperature)
+                } else if level >= highest {
+                    at_nets[at_nets.len() - 1]
+                } else {
+                    let i = ratings.iter().rposition(|&r| r <= level).expect("in range");
+                    let (r0, r1) = (f32::from(ratings[i]), f32::from(ratings[i + 1]));
+                    let f = (f32::from(level) - r0) / (r1 - r0);
+                    at_nets[i] * (1.0 - f) + at_nets[i + 1] * f
+                }
+            })
+            .collect()
     }
 
     /// The single most likely move.
@@ -108,8 +227,14 @@ impl HumanModel {
 /// level were to play it, find the better move, and punish it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HumanView {
+    /// The level of the player who made the move.
     #[serde(flatten)]
     pub pick: HumanPick,
+    /// The level of the player who would answer it (the opponent), when it
+    /// differs from the mover's: "would they punish it" is judged at this
+    /// level. None: the same level as `pick`.
+    #[serde(default)]
+    pub opponent: Option<HumanPick>,
     /// Chance a player at this level plays the move that was played.
     pub played_chance: f32,
     /// Chance a player at this level finds the engine's choice. None when
@@ -174,6 +299,35 @@ mod tests {
     #[test]
     fn picks_without_networks() {
         assert!(HumanModel::new().pick(800).is_none());
+    }
+
+    #[test]
+    fn bands_below_inside_and_above() {
+        let Some(model) = crate::maia::tests::test_model(&[1100, 1900]) else { return };
+        let below = model.pick(700).unwrap();
+        assert_eq!((below.band, below.model_rating, below.approximate), (Band::BelowMaia, 1100, true));
+        assert!((below.temperature - 1.5).abs() < 1e-6);
+        let inside = model.pick(1600).unwrap();
+        assert_eq!((inside.band, inside.model_rating, inside.engine_share), (Band::Maia, 1900, 0.0));
+        let above = model.pick(2250).unwrap();
+        assert_eq!((above.band, above.model_rating), (Band::AboveMaia, 1900));
+        assert!((above.engine_share - 0.5).abs() < 1e-6);
+        assert_eq!(model.pick(3000).unwrap().engine_share, 1.0);
+    }
+
+    #[test]
+    fn log_chances_interpolate_between_networks() {
+        let Some(model) = crate::maia::tests::test_model(&[1100, 1900]) else { return };
+        let history = vec![Chess::default()];
+        let e4 = crate::facts::parse_uci(&history[0], "e2e4").unwrap();
+        let l = model.log_chances(&history, e4, &[700, 1100, 1500, 1900, 2400]);
+        let p1100 = model.move_probs(&history, 1100).iter().find(|(m, _)| *m == e4).unwrap().1;
+        let p1900 = model.move_probs(&history, 1900).iter().find(|(m, _)| *m == e4).unwrap().1;
+        assert!((l[1] - p1100.ln()).abs() < 1e-3);
+        assert!((l[3] - p1900.ln()).abs() < 1e-3);
+        assert!((l[2] - (l[1] + l[3]) / 2.0).abs() < 1e-4);
+        assert_eq!(l[4], l[3], "flat above the top network");
+        assert!(l[0] < l[1], "1.e4 is the favourite, and less sure below the networks");
     }
 
     #[test]

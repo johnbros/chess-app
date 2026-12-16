@@ -10,7 +10,7 @@ import AppKit
 /// scripts/fetch-net.sh puts it in nets/, or set CHESS_COACH_NET.
 @main
 struct ChessCoachApp: App {
-    @State private var model = ReviewModel()
+    @State private var model = ReviewModel(skill: SkillStore())
 
     init() {
         #if os(macOS)
