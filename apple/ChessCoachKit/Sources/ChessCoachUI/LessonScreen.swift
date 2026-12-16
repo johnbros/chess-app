@@ -1,0 +1,645 @@
+import SwiftUI
+import ChessCoachKit
+
+/// Builds the screen that plays a lesson's "play it out" step against the
+/// bot: it gets the step and a `done` to call when the stretch has been
+/// played and reviewed, which counts the step as done and moves on.
+public typealias PlayOutBuilder<Content: View> = (_ step: PlayOutStep, _ done: @escaping () -> Void) -> Content
+
+/// One lesson, a step at a time, with a progress bar: the idea, an example
+/// played out, "how would you move here?" positions graded by the coach, an
+/// optional stretch against the bot, then the key idea again and the next
+/// lesson. Works pushed in a NavigationStack and as a Mac detail pane.
+///
+/// The play-it-out step uses the screen `playOut` builds (the Practice
+/// mode's "play a few moves, then review"). Without one, that step can be
+/// skipped.
+public struct LessonScreen<PlayOut: View>: View {
+    @Bindable var model: LessonModel
+    let playOut: PlayOutBuilder<PlayOut>?
+    @State private var playing: PlayOutSession?
+    @Environment(\.chessTheme) private var theme
+
+    public init(
+        model: LessonModel,
+        @ViewBuilder playOut: @escaping (_ step: PlayOutStep, _ done: @escaping () -> Void) -> PlayOut
+    ) {
+        self.model = model
+        self.playOut = playOut
+    }
+
+    public var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 16) {
+                    LessonProgressHeader(model: model).id("top")
+                    content
+                }
+                .padding()
+                .frame(maxWidth: 620)
+                .frame(maxWidth: .infinity)
+            }
+            .onChange(of: model.index) { withAnimation { proxy.scrollTo("top", anchor: .top) } }
+            .onChange(of: model.lesson.id) { proxy.scrollTo("top", anchor: .top) }
+        }
+        .themedScreen(theme)
+        .navigationTitle(model.lesson.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .sheet(item: $playing) { session in
+            if let playOut {
+                NavigationStack {
+                    playOut(session.step) {
+                        playing = nil
+                        model.completePlayOut()
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Close") { playing = nil }
+                        }
+                    }
+                }
+                #if os(macOS)
+                .frame(minWidth: 560, minHeight: 760)
+                #endif
+            }
+        }
+    }
+
+    /// A new identity for each step of each lesson, so a step's view starts
+    /// fresh (and plays its lead-in) even when two lessons share a number.
+    private var stepKey: String { "\(model.lesson.id)#\(model.index)" }
+
+    @ViewBuilder
+    private var content: some View {
+        switch model.step {
+        case .explain(let step)?:
+            ExplainStepView(step: step) { model.advance() }
+                .id(stepKey)
+        case .example(let step)?:
+            ExampleStepView(step: step, model: model)
+                .id(stepKey)
+        case .yourMove?:
+            if let move = model.move {
+                LessonMoveView(model: move) { model.advance() }
+                    .id(stepKey)
+            }
+        case .playOut(let step)?:
+            PlayOutStepView(step: step, canPlay: playOut != nil) {
+                playing = PlayOutSession(step: step)
+            } skip: {
+                model.advance()
+            }
+            .id(stepKey)
+        case nil:
+            LessonEndView(model: model)
+        }
+    }
+}
+
+extension LessonScreen where PlayOut == EmptyView {
+    /// A lesson screen with no play-out screen wired in: the play-it-out
+    /// steps can be skipped.
+    public init(model: LessonModel) {
+        self.model = model
+        self.playOut = nil
+    }
+}
+
+/// A play-out step on its way to the sheet.
+struct PlayOutSession: Identifiable {
+    let id = UUID()
+    let step: PlayOutStep
+}
+
+// MARK: - Header
+
+/// The lesson's progress: one segment per step, and where the player is.
+struct LessonProgressHeader: View {
+    let model: LessonModel
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                if model.canGoBack {
+                    Button {
+                        withAnimation { model.goBack() }
+                    } label: {
+                        Label("Back", systemImage: "chevron.backward")
+                            .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(theme.accent)
+                }
+                Spacer()
+                Text(model.isAtEnd ? "Done" : "Step \(model.index + 1) of \(model.stepCount)")
+                    .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+            }
+            HStack(spacing: 5) {
+                ForEach(0..<model.stepCount, id: \.self) { i in
+                    Capsule()
+                        .fill(i < model.index ? theme.accent : (i == model.index ? theme.accent.opacity(0.45) : theme.inset))
+                        .frame(height: 8)
+                        .overlay {
+                            if theme.border > 0 {
+                                Capsule().strokeBorder(theme.edge, lineWidth: theme.border * 0.6)
+                            }
+                        }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Lesson progress")
+            .accessibilityValue(model.isAtEnd ? "Finished" : "Step \(model.index + 1) of \(model.stepCount)")
+        }
+        .animation(.easeInOut(duration: 0.2), value: model.index)
+    }
+}
+
+/// A small uppercase label at the top of a card.
+struct CardLabel: View {
+    let text: String
+    var symbol: String?
+    @Environment(\.chessTheme) private var theme
+
+    init(_ text: String, symbol: String? = nil) {
+        self.text = text
+        self.symbol = symbol
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if let symbol { Image(systemName: symbol).foregroundStyle(theme.accent) }
+            Text(text).textCase(.uppercase)
+        }
+        .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
+        .foregroundStyle(.secondary)
+    }
+}
+
+// MARK: - Boards
+
+/// A board with squares marked and arrows drawn, for a lesson's explanation.
+struct LessonBoard: View {
+    let fen: String
+    var highlight: [String] = []
+    var arrows: [String] = []
+    var flipped = false
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        let geometry = BoardGeometry(flipped: flipped)
+        BoardView(board: try? boardState(fen: fen), geometry: geometry)
+            .allowsHitTesting(false)
+            .overlay {
+                GeometryReader { proxy in
+                    let cell = min(proxy.size.width, proxy.size.height) / 8
+                    let center = { (square: Square) in
+                        CGPoint(
+                            x: (CGFloat(geometry.column(of: square)) + 0.5) * cell,
+                            y: (CGFloat(geometry.row(of: square)) + 0.5) * cell
+                        )
+                    }
+                    ZStack(alignment: .topLeading) {
+                        ForEach(highlight.compactMap { Square($0) }, id: \.self) { square in
+                            let shape = RoundedRectangle(cornerRadius: cell * 0.14, style: .continuous)
+                            ZStack {
+                                shape.fill(theme.selected.opacity(0.35))
+                                shape.strokeBorder(theme.selected, lineWidth: cell * 0.07)
+                            }
+                            .frame(width: cell, height: cell)
+                                .position(center(square))
+                        }
+                        ForEach(arrows, id: \.self) { arrow in
+                            if let move = MoveSquares(uci: arrow) {
+                                ArrowShape(from: center(move.from), to: center(move.to), width: cell * 0.16)
+                                    .fill(theme.goodArrow)
+                            }
+                        }
+                    }
+                }
+                .allowsHitTesting(false)
+            }
+            .accessibilityHint(highlight.isEmpty ? "" : "Marked: \(highlight.joined(separator: ", "))")
+    }
+}
+
+// MARK: - Explain
+
+struct ExplainStepView: View {
+    let step: ExplainStep
+    let next: () -> Void
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                CardLabel("The idea", symbol: "lightbulb.fill")
+                CoachSays { Text(step.text) }
+            }
+            .card()
+            if let fen = step.fen {
+                LessonBoard(fen: fen, highlight: step.highlight, arrows: step.arrows, flipped: fen.sideToMove == .black)
+                    .card(padding: 14)
+            }
+            Button(action: { withAnimation { next() } }) {
+                Label("Next", systemImage: "arrow.right")
+            }
+            .buttonStyle(.chunky)
+            .keyboardShortcut(.return, modifiers: [])
+        }
+    }
+}
+
+// MARK: - Example
+
+/// A short line played out, a move at a time, with the lesson's note on each.
+struct ExampleStepView: View {
+    let step: ExampleStep
+    @Bindable var model: LessonModel
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        let playback = model.example
+        VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                CardLabel("Watch", symbol: "play.rectangle.fill")
+                CoachSays { Text(step.text) }
+            }
+            .card()
+            VStack(spacing: 14) {
+                if let playback {
+                    BoardView(
+                        board: try? boardState(fen: playback.fen),
+                        geometry: BoardGeometry(flipped: step.fen.sideToMove == .black),
+                        lastMove: playback.lastMove,
+                        arrow: playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
+                        animatesLastMove: true
+                    )
+                    .allowsHitTesting(false)
+                    note(playback)
+                    HStack(spacing: 12) {
+                        Button {
+                            model.exampleBack()
+                        } label: {
+                            Label("Back", systemImage: "chevron.backward")
+                        }
+                        .buttonStyle(.chunkyQuiet)
+                        .disabled(playback.isAtStart)
+                        Button {
+                            model.exampleForward()
+                        } label: {
+                            Label("Next move", systemImage: "chevron.forward")
+                        }
+                        .buttonStyle(.chunky)
+                        .disabled(playback.isAtEnd)
+                    }
+                }
+            }
+            .card(padding: 14)
+            Button {
+                withAnimation { model.advance() }
+            } label: {
+                Label("Continue", systemImage: "arrow.right")
+            }
+            .buttonStyle(playback?.isAtEnd ?? true ? ChunkyButtonStyle.chunky : .chunkyQuiet)
+        }
+    }
+
+    private func note(_ playback: BoardPlayback) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(playback.isAtStart ? "Ready" : "Move \(playback.index) of \(playback.steps.count)")
+                .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
+                .foregroundStyle(.secondary)
+                .textCase(.uppercase)
+            Text(model.exampleNote ?? playback.currentStep?.words ?? "Press Next move to play the first move.")
+                .font(.body.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+        }
+        .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
+        .animation(.easeInOut(duration: 0.15), value: playback.index)
+    }
+}
+
+// MARK: - Your move
+
+/// The lesson's "how would you move here?": the board to move on, then the
+/// coach's verdict, the line that follows, and what to do next.
+public struct LessonMoveView: View {
+    @Bindable var model: LessonMoveModel
+    var onContinue: () -> Void
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
+    @Environment(\.chessTheme) private var theme
+    @Environment(\.animatesMoves) private var animates
+
+    public init(model: LessonMoveModel, onContinue: @escaping () -> Void) {
+        self.model = model
+        self.onContinue = onContinue
+    }
+
+    public var body: some View {
+        VStack(spacing: 16) {
+            prompt.card()
+            VStack(spacing: 14) {
+                BoardView(
+                    board: model.board,
+                    geometry: BoardGeometry(flipped: model.side == .black),
+                    lastMove: model.playback.lastMove,
+                    selected: model.selected,
+                    targets: model.targets,
+                    arrow: model.judgement == nil ? nil : model.playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
+                    arrowIsGood: isGoodLine,
+                    animatesLastMove: model.judgement != nil || model.isPlayingLeadIn,
+                    onTap: { model.tap($0) }
+                )
+                .overlay {
+                    if !model.promotionChoices.isEmpty {
+                        PromotionPicker(side: model.side) { model.promote(to: $0) } cancel: { model.cancelPromotion() }
+                    }
+                }
+                if model.judgement != nil {
+                    PlaybackControls(
+                        playback: $model.playback,
+                        startHint: "This is the position before your move.",
+                        showsNotation: showsNotation
+                    )
+                }
+            }
+            .card(padding: 14)
+            actions
+        }
+        .task {
+            if animates { await model.replayLeadIn() }
+        }
+    }
+
+    private var isGoodLine: Bool {
+        guard let g = model.grade else { return true }
+        return model.showingAnswer || g.accepted
+    }
+
+    @ViewBuilder
+    private var prompt: some View {
+        switch model.state {
+        case .choosing, .judging:
+            VStack(alignment: .leading, spacing: 12) {
+                CardLabel("Your move · you're \(model.side.name)", symbol: "hand.tap.fill")
+                Text(model.step.prompt)
+                    .font(theme.titleFont(.title3))
+                    .fixedSize(horizontal: false, vertical: true)
+                if case .judging = model.state {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Thinking about your move…").font(theme.titleFont(.headline, weight: .bold))
+                    }
+                } else {
+                    CoachSays { Text(choosingHint) }
+                    hint
+                }
+            }
+        case .judged(let g):
+            VStack(alignment: .leading, spacing: 14) {
+                if g.accepted {
+                    MoveTag("Good move", verdict: g.judgement.verdict.isError ? Verdict.good : g.judgement.verdict)
+                } else {
+                    MoveTag("Not quite", verdict: g.judgement.verdict.isError ? g.judgement.verdict : Verdict.inaccuracy)
+                }
+                Text(model.headline ?? "")
+                    .font(theme.titleFont(.title2))
+                    .fixedSize(horizontal: false, vertical: true)
+                if model.showingAnswer, let answer = model.answer {
+                    CoachSays { Text(answer.feedback) }
+                } else if let feedback = model.feedback {
+                    CoachSays { Text(feedback) }
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView().controlSize(.small)
+                        Text("Putting it into words…").foregroundStyle(.secondary)
+                    }
+                }
+                if !g.accepted && g.judgement.verdict.isError && !model.showingAnswer {
+                    StandingChange(before: g.judgement.standingBefore, after: g.judgement.standingAfter)
+                }
+            }
+        case .failed(let message):
+            VStack(alignment: .leading, spacing: 12) {
+                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
+                Button("Try again") { model.tryAgain() }.buttonStyle(.chunkyQuiet)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var hint: some View {
+        if let text = model.step.hint {
+            if model.showingHint {
+                Label {
+                    Text(text).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "lightbulb.fill").foregroundStyle(theme.accent)
+                }
+                .font(.subheadline)
+                .padding(.leading, 48)
+            } else {
+                Button {
+                    withAnimation { model.toggleHint() }
+                } label: {
+                    Label("Show a hint", systemImage: "lightbulb")
+                        .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.accent)
+                .padding(.leading, 48)
+            }
+        }
+    }
+
+    private var choosingHint: String {
+        if let selected = model.selected,
+           let piece = model.board?.pieces.first(where: { $0.square == selected.name }) {
+            return "Now tap where your \(piece.piece.name) should go."
+        }
+        return "Tap a piece, then the square it should go to."
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if let g = model.grade {
+            VStack(spacing: 12) {
+                if g.accepted || model.showingAnswer {
+                    Button(action: onContinue) {
+                        Label("Continue", systemImage: "arrow.right")
+                    }
+                    .buttonStyle(.chunky)
+                    if model.showingAnswer {
+                        Button { model.showOwnLine() } label: {
+                            Label("Back to my move", systemImage: "arrow.uturn.backward")
+                        }
+                        .buttonStyle(.chunkyQuiet)
+                    }
+                    Button { model.tryAgain() } label: {
+                        Label(g.accepted ? "Try another move" : "Try again", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(.chunkyQuiet)
+                } else {
+                    Button { model.tryAgain() } label: {
+                        Label("Try again", systemImage: "arrow.counterclockwise")
+                    }
+                    .buttonStyle(.chunky)
+                    if model.answer != nil {
+                        Button { model.showAnswer() } label: {
+                            Label("Show me a good move", systemImage: "lightbulb")
+                        }
+                        .buttonStyle(.chunkyQuiet)
+                    }
+                    Button("Go on anyway", action: onContinue)
+                        .buttonStyle(.plain)
+                        .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 2)
+                }
+            }
+        }
+    }
+}
+
+/// The four pieces a pawn can become, over the board.
+struct PromotionPicker: View {
+    let side: Side
+    let pick: (PieceKind) -> Void
+    let cancel: () -> Void
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.25)
+                .onTapGesture(perform: cancel)
+            VStack(spacing: 12) {
+                Text("Make your pawn a…").font(theme.titleFont(.headline))
+                HStack(spacing: 10) {
+                    ForEach([PieceKind.queen, .rook, .bishop, .knight], id: \.self) { piece in
+                        Button {
+                            pick(piece)
+                        } label: {
+                            PieceImage(piece: piece, side: side, size: 52)
+                                .padding(6)
+                                .background(theme.inset, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.5, style: .continuous))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(piece.name.capitalized)
+                    }
+                }
+                Button("Cancel", action: cancel)
+                    .font(.subheadline.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(16)
+            .panel(theme, radius: theme.cornerRadius)
+        }
+    }
+}
+
+// MARK: - Play it out
+
+struct PlayOutStepView: View {
+    let step: PlayOutStep
+    let canPlay: Bool
+    let play: () -> Void
+    let skip: () -> Void
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
+                CardLabel("Play it out", symbol: "figure.fencing")
+                CoachSays { Text(step.prompt) }
+                HStack(spacing: 14) {
+                    MiniBoard(fen: step.playFen, flipped: step.playFen.sideToMove == .black)
+                        .frame(width: 96, height: 96)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label(step.goal.words, systemImage: "flag.checkered")
+                            .font(theme.titleFont(.headline, weight: .bold))
+                        Text("\(step.moves) \(step.moves == 1 ? "move" : "moves") against the bot, then a look back at how it went.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .card()
+            if canPlay {
+                Button(action: play) {
+                    Label("Play it out", systemImage: "play.fill")
+                }
+                .buttonStyle(.chunky)
+                Button(action: { withAnimation { skip() } }) {
+                    Label("Skip for now", systemImage: "forward.fill")
+                }
+                .buttonStyle(.chunkyQuiet)
+            } else {
+                Text("Playing it out against the bot is coming. You can skip this step for now.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(action: { withAnimation { skip() } }) {
+                    Label("Continue", systemImage: "arrow.right")
+                }
+                .buttonStyle(.chunky)
+            }
+        }
+    }
+}
+
+// MARK: - End
+
+/// The lesson's end: the key idea to remember, and the next lesson.
+struct LessonEndView: View {
+    let model: LessonModel
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        VStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 12) {
+                    CoachAvatar(size: 52)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Lesson done!").font(theme.titleFont(.title2))
+                        Text(model.lesson.title).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                CardLabel("Remember", symbol: "star.fill")
+                Text(model.lesson.keyIdea)
+                    .font(theme.titleFont(.title3, weight: .bold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.inset, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.6, style: .continuous))
+            }
+            .card()
+            if let next = model.nextLesson {
+                Button {
+                    withAnimation { model.startNextLesson() }
+                } label: {
+                    Label("Next lesson: \(next.title)", systemImage: "arrow.right")
+                }
+                .buttonStyle(.chunky)
+            } else {
+                Label("That's every lesson on the path. Well done!", systemImage: "trophy.fill")
+                    .font(theme.titleFont(.headline, weight: .bold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .card()
+            }
+            Button {
+                withAnimation { model.restart() }
+            } label: {
+                Label("Go through it again", systemImage: "arrow.counterclockwise")
+            }
+            .buttonStyle(.chunkyQuiet)
+        }
+    }
+}
