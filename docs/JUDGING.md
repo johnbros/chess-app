@@ -53,9 +53,9 @@ Maia-1 (CSSLab, [maia-chess](https://github.com/CSSLab/maia-chess),
 GPL-3.0, the same licence as this project) is a small network trained to
 predict the move a human of a given rating plays. `coach_core::maia` runs its
 policy head in plain Rust (no ML runtime), about 7 ms a position, so it works
-the same on every platform. `scripts/fetch-maia.sh` downloads the 1100, 1500
-and 1900 networks (about 1.3 MB each) from the official repository and checks
-their SHA-256.
+the same on every platform. `scripts/fetch-maia.sh` downloads all nine
+networks, 1100 to 1900 (about 1.3 MB each), from the official repository and
+checks their SHA-256.
 
 With a level (`ReviewOptions::level`, `coach review --level`) and the
 networks (`LiveReview::set_human`, `coach review --maia nets`), each mistake
@@ -73,7 +73,9 @@ opponent will almost always punish this" (`punish_chance`) are separate
 numbers, and the explanation says which one it means. The review also notes
 what actually happened next in the game and whether the opponent cashed in.
 
-Maia-1 starts at 1100. Below that the 1100 network is used with a higher
-temperature (more random, up to twice as random at 300) and the view is
-marked `approximate`. Maia-2 covers lower ratings but needs a transformer
-runtime; it is a later upgrade.
+The level is the player's, from their skill profile, and the punishing
+replies are judged at the opponent's level (`ReviewOptions::opponent_level`),
+so a game against a strong bot is judged by strong replies. Below Maia-1's
+range (1100) the 1100 network is made more random and the view is marked
+`approximate`; above it (1900) the 1900 network is blended with the engine.
+See [SKILL.md](SKILL.md) for the bands, the profile and Maia-2.

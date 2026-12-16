@@ -355,8 +355,9 @@ fn move_words(pos: &Chess, reader: Color, mv: &str, form: Form) -> Option<String
 /// For newer players: the first moves of what happens after the move, one
 /// by one, unless the text already walks through them.
 fn walk_through(r: &ExplainRequest, text: String) -> String {
+    // The text may already send them to the board to play the line through.
     let steps: Vec<&String> = r.played_line_words.iter().take(3).collect();
-    if steps.len() < 2 || text.contains(steps[1].trim_end_matches('.')) {
+    if steps.len() < 2 || text.contains("Play the moves on the board") || text.contains(steps[1].trim_end_matches('.')) {
         return text;
     }
     let said: Vec<&str> = steps.iter().map(|s| s.as_str()).collect();

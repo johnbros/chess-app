@@ -35,6 +35,11 @@ public final class ReviewModel {
     /// whoever moved is "you".
     public private(set) var player: Side?
     public private(set) var service: CoachService?
+    /// The player's skill profile. Reviews are pitched at its level, and a
+    /// game is added to it once the player says which side they played.
+    public let skill: SkillStore?
+    /// The side this game was added to the profile as, once it has been.
+    public private(set) var recordedSide: Side?
 
     private let makeService: @Sendable () async throws -> CoachService
     private let explainer: any Explainer
@@ -42,11 +47,14 @@ public final class ReviewModel {
     @ObservationIgnored private var engineStart: Task<CoachService, any Error>?
     /// Bumped by each review, so a replaced one can tell it is stale.
     @ObservationIgnored private var generation = 0
+    /// The PGN of the review on screen, to add to the profile.
+    @ObservationIgnored private var reviewedPgn = ""
 
     public init(
         options: ReviewOptions = .standard,
         explainer: any Explainer = Explainers.best(),
         service: CoachService? = nil,
+        skill: SkillStore? = nil,
         makeService: @escaping @Sendable () async throws -> CoachService = {
             try await CoachService.startForThisDevice(networkPath: NetworkLocator.find())
         }
@@ -59,6 +67,7 @@ public final class ReviewModel {
         self.selectsFirstMoment = false
         #endif
         self.service = service
+        self.skill = skill
         self.makeService = makeService
     }
 
@@ -90,6 +99,18 @@ public final class ReviewModel {
         guard side != player else { return }
         player = side
         rewriteExplanations()
+        recordGame()
+    }
+
+    /// Adds the game on screen to the skill profile as the player's side,
+    /// once per game.
+    private func recordGame() {
+        guard let side = player, recordedSide == nil, phase == .done,
+              let skill, let review, let players = service?.humanPlayers
+        else { return }
+        recordedSide = side
+        let pgn = reviewedPgn
+        Task { try? await skill.record(pgn: pgn, review: review, side: side, players: players) }
     }
 
     private func rewriteExplanations() {
@@ -134,6 +155,7 @@ public final class ReviewModel {
         cancel()
         pgnText = ""
         player = nil
+        recordedSide = nil
         explanations = [:]
         moments = []
         review = nil
@@ -159,6 +181,8 @@ public final class ReviewModel {
         let pgn = pgnText
         // A new game: whose side the player was is asked again.
         player = nil
+        recordedSide = nil
+        reviewedPgn = pgn
         explanations = [:]
         moments = []
         review = nil
@@ -174,10 +198,11 @@ public final class ReviewModel {
             let service = try await engine()
             guard current() else { return }
             phase = .reviewing(ReviewProgress(analysed: 0, total: game.moves.count + 1))
-            // How players at about this level would play each mistake:
-            // the players' ratings when the game has them.
+            // How players at about this level would play each mistake: the
+            // player's level from their profile, or else the players'
+            // ratings when the game has them.
             var options = self.options
-            if options.level == nil { options.level = Self.level(of: game.headers) }
+            if options.level == nil { options.level = skill?.level ?? Self.level(of: game.headers) }
             let review = try await service.review(pgn: pgn, options: options) { progress in
                 Task { @MainActor [weak self] in
                     guard let self, mine == self.generation,
@@ -239,7 +264,9 @@ public final class ReviewModel {
         let explainer = self.explainer
         for moment in moments {
             if Task.isCancelled || !current() { return }
-            var request = moment.judgement.explainRequest(player: player)
+            // Pitched at the review's level: more spelled out for newer
+            // players, shorter for stronger ones.
+            var request = moment.judgement.explainRequest(playerLevel: review?.options.level, player: player)
             request.notation = usesNotation
             let text = try? await explainer.explain(request)
             guard current() else { return }

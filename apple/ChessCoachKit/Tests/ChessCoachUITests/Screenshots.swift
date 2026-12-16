@@ -47,13 +47,19 @@ struct Screenshots {
         #expect(service.humanPlayers != nil, "fetch the Maia networks with scripts/fetch-maia.sh")
         let pgn = try String(contentsOf: repoRoot.appending(path: "samples/club-game.pgn"), encoding: .utf8)
 
-        let fresh = ReviewModel(options: options, explainer: TemplateExplainer(), service: service)
-
-
         let model = ReviewModel(options: options, explainer: TemplateExplainer(), service: service)
         model.pgnText = pgn
         await model.reviewNow()
         #expect(model.phase == .done)
+
+        // The start screen with a skill profile: a rating given, and this
+        // game reviewed as White.
+        let skill = SkillStore(url: nil)
+        skill.setSeed(750, source: "chess.com rapid")
+        if let review = model.review, let players = service.humanPlayers {
+            try await skill.record(pgn: pgn, review: review, side: .white, players: players)
+        }
+        let fresh = ReviewModel(options: options, explainer: TemplateExplainer(), service: service, skill: skill)
         let moment = try #require(
             model.moments.first { $0.kind == .miss && $0.refutation.steps.count > 1 } ?? model.moments.first
         )

@@ -41,5 +41,7 @@ jobs:
         run: |
           cargo run --release -p coach-cli -- review samples/club-game.pgn --depth 10 --you white --level 750
           cargo run --release -p coach-cli -- report samples/games.pgn --depth 8
+          cargo run --release -p coach-cli -- profile samples/games.pgn --player "Sample Player" --seed 750 --depth 8
+          cargo run --release -p coach-cli -- review samples/club-game.pgn --depth 10 --side white --level 750 --opponent-level 2200
           cargo run --release -p coach-cli -- practice --file samples/practice-positions.txt --depth 10
           cargo run --release -p coach-cli -- lessons check lessons/ --depth 12

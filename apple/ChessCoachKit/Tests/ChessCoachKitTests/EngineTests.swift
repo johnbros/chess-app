@@ -103,6 +103,39 @@ struct EngineTests {
         }
     }
 
+    @MainActor @Test func reviewedGamesBuildTheSkillProfile() async throws {
+        let nets = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appending(path: "nets").path
+        let service = try await CoachService.start(
+            networkPath: networkPath, threads: 1, hashMegabytes: 16, humanPlayersFolder: nets
+        )
+        guard service.humanPlayers != nil else { return }  // Maia not fetched
+        let file = FileManager.default.temporaryDirectory.appending(path: "skill-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let skill = SkillStore(url: file)
+        skill.setSeed(750, source: "chess.com rapid")
+        #expect(skill.level != nil)
+
+        let model = ReviewModel(options: quickOptions, explainer: TemplateExplainer(), service: service, skill: skill)
+        model.pgnText = try sample("club-game.pgn")
+        await model.reviewNow()
+        #expect(model.phase == .done)
+        // Pitched at the profile's level, not the game's ratings.
+        #expect(model.review?.options.level == skill.level)
+        model.setPlayer(.white)
+        #expect(model.recordedSide == .white)
+        for _ in 0..<400 where skill.summary.games == 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(skill.summary.games == 1)
+        #expect(skill.summary.moves > 10)
+        // Saved, and loaded back.
+        let again = SkillStore(url: file)
+        #expect(again.summary == skill.summary)
+    }
+
     @MainActor @Test func replacingAReviewKeepsTheNewOne() async throws {
         let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
         let model = ReviewModel(options: quickOptions, explainer: TemplateExplainer(), service: service)

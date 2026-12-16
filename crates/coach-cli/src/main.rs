@@ -682,6 +682,15 @@ fn print_profile(
     }
 }
 
+/// "Maia 1500", or "Maia 1900 + 43% engine" above Maia's range.
+fn model_words(p: &coach_core::HumanPick) -> String {
+    if p.engine_share > 0.0 {
+        format!("Maia {} + {:.0}% engine", p.model_rating, p.engine_share * 100.0)
+    } else {
+        format!("Maia {}", p.model_rating)
+    }
+}
+
 fn run_maia_games(white: u16, black: u16, games: usize, seed: u64, max_moves: usize, maia: &Path) -> Result<()> {
     use shakmaty::{Color, KnownOutcome, Outcome, Position};
     let model = coach_core::HumanModel::load_dir(maia)
@@ -1494,14 +1503,12 @@ fn print_moment(m: &MoveJudgement, explanation: Option<&Explanation>) {
             parts.push(format!("better move found by {:.0}%", f * 100.0));
         }
         if let Some(p) = h.punish_chance {
-            parts.push(format!("punished by {:.0}%", p * 100.0));
+            match &h.opponent {
+                Some(o) => parts.push(format!("punished by {:.0}% (opponents rated ~{}, {})", p * 100.0, o.level, model_words(o))),
+                None => parts.push(format!("punished by {:.0}%", p * 100.0)),
+            }
         }
-        println!(
-            "    Players rated ~{} (Maia {}{approx}): {}",
-            h.pick.level,
-            h.pick.model_rating,
-            parts.join(", ")
-        );
+        println!("    Players rated ~{} ({}{approx}): {}", h.pick.level, model_words(&h.pick), parts.join(", "));
         if let Some(l) = &h.likely_line {
             println!("    Likely at that level: {}  ...{}", l.san.join(" "), outcome_line(l));
         }

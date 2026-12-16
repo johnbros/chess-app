@@ -5,7 +5,7 @@ work out what happened; an explainer only puts that into words.
 
 ## The request
 
-`coach_core::ExplainRequest` (schema version 3, in `crates/coach-core/src/explain.rs`)
+`coach_core::ExplainRequest` (schema version 4, in `crates/coach-core/src/explain.rs`)
 holds everything an explainer may say, and nothing else:
 
 - **The moment:** the position before the move, the move played, the better
@@ -35,7 +35,12 @@ holds everything an explainer may say, and nothing else:
 - **Who is reading:** `player` is the side the reader played. When the move is
   their opponent's, the words say "they" and "their knight". Left empty, the
   person who made the move is "you".
-- **Level:** `player_level`, the reader's rating (the app is for 400 to 1600).
+- **Level:** `player_level`, the reader's rating (the app is for 400 to 1600),
+  from their skill profile ([SKILL.md](SKILL.md)), and `detail`, how much to
+  spell out: `full` under 1000 (the moves walked through when the text doesn't
+  already send them to the board), `standard`, or `brief` from 1600 (no habit
+  tip). The punishing replies are judged at the opponent's level, so "stronger
+  opponents almost always spot it" against a strong bot.
 
 The request is not shaped as training data. It is shaped so a pretrained model
 already on the device can word it: with the full sequence and the facts in
