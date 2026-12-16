@@ -147,7 +147,7 @@ public struct StretchView: View {
             )
             .overlay {
                 if let choices = model.promotionChoices {
-                    PromotionPicker(choices: choices, side: model.player) { model.promote(to: $0) } cancel: {
+                    PromotionChoice(choices: choices, side: model.player) { model.promote(to: $0) } cancel: {
                         model.cancelPromotion()
                     }
                 }
@@ -181,41 +181,6 @@ struct MoveDots: View {
         }
         .animation(.easeOut(duration: 0.2), value: done)
         .accessibilityHidden(true)
-    }
-}
-
-/// The pieces a pawn can become, over the board.
-struct PromotionPicker: View {
-    let choices: [BoardMove]
-    let side: Side
-    let pick: (BoardMove) -> Void
-    let cancel: () -> Void
-    @Environment(\.chessTheme) private var theme
-
-    var body: some View {
-        ZStack {
-            Rectangle().fill(.black.opacity(0.35))
-                .onTapGesture { cancel() }
-            VStack(spacing: 12) {
-                Text("Promote to")
-                    .font(theme.titleFont(.headline))
-                HStack(spacing: 10) {
-                    ForEach(choices) { move in
-                        if let piece = move.promotion {
-                            Button { pick(move) } label: {
-                                PieceImage(piece: piece, side: side, size: 54)
-                                    .padding(6)
-                                    .background(theme.inset, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.5))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(piece.name)
-                        }
-                    }
-                }
-            }
-            .padding(16)
-            .panel(theme, radius: theme.cornerRadius)
-        }
     }
 }
 

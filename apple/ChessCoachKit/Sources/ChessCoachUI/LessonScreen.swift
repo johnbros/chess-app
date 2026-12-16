@@ -358,7 +358,11 @@ public struct LessonMoveView: View {
                 )
                 .overlay {
                     if !model.promotionChoices.isEmpty {
-                        PromotionPicker(side: model.side) { model.promote(to: $0) } cancel: { model.cancelPromotion() }
+                        PromotionChoice(choices: model.promotionChoices, side: model.side) {
+                            model.promote(to: $0.promotion ?? .queen)
+                        } cancel: {
+                            model.cancelPromotion()
+                        }
                     }
                 }
                 if model.judgement != nil {
@@ -503,43 +507,6 @@ public struct LessonMoveView: View {
                         .padding(.top, 2)
                 }
             }
-        }
-    }
-}
-
-/// The four pieces a pawn can become, over the board.
-struct PromotionPicker: View {
-    let side: Side
-    let pick: (PieceKind) -> Void
-    let cancel: () -> Void
-    @Environment(\.chessTheme) private var theme
-
-    var body: some View {
-        ZStack {
-            Color.black.opacity(0.25)
-                .onTapGesture(perform: cancel)
-            VStack(spacing: 12) {
-                Text("Make your pawn a…").font(theme.titleFont(.headline))
-                HStack(spacing: 10) {
-                    ForEach([PieceKind.queen, .rook, .bishop, .knight], id: \.self) { piece in
-                        Button {
-                            pick(piece)
-                        } label: {
-                            PieceImage(piece: piece, side: side, size: 52)
-                                .padding(6)
-                                .background(theme.inset, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.5, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(piece.name.capitalized)
-                    }
-                }
-                Button("Cancel", action: cancel)
-                    .font(.subheadline.weight(.semibold))
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
-            }
-            .padding(16)
-            .panel(theme, radius: theme.cornerRadius)
         }
     }
 }
