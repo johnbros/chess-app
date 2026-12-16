@@ -84,6 +84,15 @@ struct LearnScreenshots {
                     size: size, dark: dark, as: "\(prefix)-\(name)\(suffix)", in: dir
                 )
             }
+            #if os(iOS)
+            // Turned sideways: the board beside the lesson's words.
+            try await save(
+                NavigationStack { LessonScreen(model: choosing).toolbar(.hidden, for: .navigationBar) }
+                    .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                size: CGSize(width: size.height, height: size.width), dark: dark,
+                as: "\(prefix)-4-your-move-sideways\(suffix)", in: dir, safeArea: sidewaysSafeArea
+            )
+            #endif
         }
     }
 }

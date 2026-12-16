@@ -40,28 +40,15 @@ public struct StretchView: View {
         .animation(.easeInOut(duration: 0.2), value: model.stage == .done)
     }
 
-    @ViewBuilder
     private var playing: some View {
-        #if os(macOS)
-        HStack(alignment: .top, spacing: 20) {
-            boardCard.frame(minWidth: 420, idealWidth: 560, maxWidth: 600)
-            VStack(spacing: 16) {
-                status.card()
-                if let prompt { CoachSays { Text(prompt) } }
-            }
-            .frame(minWidth: 260, maxWidth: 380)
+        BoardBeside {
+            boardCard
+        } top: {
+            status.card()
+            if let prompt { CoachSays { Text(prompt) } }
         }
         .frame(maxWidth: 1000)
         .frame(maxWidth: .infinity)
-        #else
-        VStack(spacing: 16) {
-            status.card()
-            if let prompt { CoachSays { Text(prompt) } }
-            boardCard
-        }
-        .frame(maxWidth: 620)
-        .frame(maxWidth: .infinity)
-        #endif
     }
 
     private var status: some View {

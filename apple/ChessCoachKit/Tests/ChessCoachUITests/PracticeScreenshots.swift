@@ -72,7 +72,7 @@ struct PracticeScreenshots {
            })?.from {
             stretch.tap(try #require(Square(from)))
         }
-        try await shoot(stretchScreen(stretch, theme), theme: theme, as: "lagoon-practice-2-stretch", in: dir)
+        try await shoot(stretchScreen(stretch, theme), theme: theme, as: "lagoon-practice-2-stretch", in: dir, sideways: true)
 
         // 3. The results: play on with the first legal move each turn
         // (which goes wrong often enough to have something to show).
@@ -112,7 +112,9 @@ struct PracticeScreenshots {
         .navigationTitle("Practice")
     }
 
-    private func shoot(_ view: some View, theme: ChessTheme, as name: String, in dir: URL) async throws {
+    private func shoot(
+        _ view: some View, theme: ChessTheme, as name: String, in dir: URL, sideways: Bool = false
+    ) async throws {
         #if os(macOS)
         let size = CGSize(width: 1280, height: 860)
         let file = name.replacingOccurrences(of: "lagoon-practice", with: "lagoon-practice-mac")
@@ -131,6 +133,16 @@ struct PracticeScreenshots {
                 .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
                 size: size, dark: dark, as: dark ? "\(file)-dark" : file, in: dir
             )
+            #if os(iOS)
+            if sideways {
+                try await save(
+                    NavigationStack { view.toolbar(.hidden, for: .navigationBar) }
+                        .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+                    size: CGSize(width: size.height, height: size.width), dark: dark,
+                    as: "\(file)-sideways\(dark ? "-dark" : "")", in: dir, safeArea: sidewaysSafeArea
+                )
+            }
+            #endif
         }
     }
 }

@@ -10,18 +10,20 @@ struct BoardRoom: Equatable {
     /// The biggest board that still fits on screen in one go.
     var maxSide: CGFloat { max(160, height - 16) }
 
-    /// A phone held upright (or a narrow window): boards go edge to edge.
-    var isNarrowUpright: Bool { width < 600 && height >= width }
-
     /// Wider than tall, enough to put things beside the board.
     var isWide: Bool { width > height * 1.15 }
+
+    /// Whether to lay out wide before the screen is measured: a Mac window
+    /// usually is, a phone usually isn't.
+    #if os(macOS)
+    static let wideBeforeMeasuring = true
+    #else
+    static let wideBeforeMeasuring = false
+    #endif
 }
 
 extension EnvironmentValues {
     @Entry var boardRoom: BoardRoom? = nil
-    /// True where a board is drawn edge to edge: square corners, no shadow,
-    /// as wide as the screen.
-    @Entry var boardBleeds: Bool = false
 }
 
 /// Measures the screen for `boardRoom`.
@@ -41,70 +43,96 @@ struct BoardRoomReader: ViewModifier {
 }
 
 extension View {
-    /// A board with what goes with it (controls, a picker): edge to edge
-    /// on a phone held upright, in a card everywhere else.
+    /// A board with what goes with it (controls, a picker), in a card.
     func boardSection(padding: CGFloat = 14) -> some View {
-        modifier(BoardSection(padding: padding))
+        card(padding: padding)
     }
 
-    /// Sizes a board (with anything laid over it) to the screen: as wide as
-    /// the screen where boards go edge to edge, and never taller than what's
-    /// on screen. Put it outside the board's overlays so they size with it.
+    /// Keeps a board (with anything laid over it) no taller than what's on
+    /// screen. Put it outside the board's overlays so they size with it.
     func boardFrame() -> some View {
         modifier(BoardFrame())
     }
 }
 
-struct BoardSection: ViewModifier {
-    var padding: CGFloat
-    @Environment(\.boardRoom) private var room
-
-    func body(content: Content) -> some View {
-        if Self.bleeds(room) {
-            content.environment(\.boardBleeds, true)
-        } else {
-            content.card(padding: padding)
-        }
-    }
-
-    static func bleeds(_ room: BoardRoom?) -> Bool {
-        #if os(iOS)
-        return room?.isNarrowUpright ?? false
-        #else
-        return false
-        #endif
-    }
-}
-
 struct BoardFrame: ViewModifier {
     @Environment(\.boardRoom) private var room
-    @Environment(\.boardBleeds) private var bleeds
 
     func body(content: Content) -> some View {
-        if bleeds, let room {
-            let side = min(room.width, room.maxSide)
-            BleedLayout {
-                content.frame(width: side, height: side)
-            }
-        } else {
-            content.frame(maxWidth: room?.maxSide ?? .infinity)
-        }
+        content.frame(maxWidth: room?.maxSide ?? .infinity)
     }
 }
 
-/// Lays its one view out wider than the space it's given, centred on it:
-/// a board inside padded content still reaches the screen's edges. Takes
-/// the width it's offered and the view's own height.
-struct BleedLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let size = subviews.first?.sizeThatFits(.unspecified) ?? .zero
-        return CGSize(width: proposal.width ?? size.width, height: size.height)
+/// A board screen's layout: on a screen wider than tall (a phone or iPad
+/// turned sideways, most Mac windows) the board is as tall as the screen
+/// allows with everything else in a column beside it; otherwise the words
+/// go above the board and the buttons below.
+///
+/// `reserve` is the height above this view that isn't board, such as a
+/// lesson's progress bar, so the board still fits without scrolling.
+struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
+    var reserve: CGFloat
+    var board: Board
+    var top: Top
+    var bottom: Bottom
+    @Environment(\.boardRoom) private var room
+
+    init(
+        reserve: CGFloat = 0,
+        @ViewBuilder board: () -> Board,
+        @ViewBuilder top: () -> Top,
+        @ViewBuilder bottom: () -> Bottom
+    ) {
+        self.reserve = reserve
+        self.board = board()
+        self.top = top()
+        self.bottom = bottom()
     }
 
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        for view in subviews {
-            let size = view.sizeThatFits(.unspecified)
-            view.place(at: CGPoint(x: bounds.midX, y: bounds.minY), anchor: .top, proposal: ProposedViewSize(size))
+    var body: some View {
+        if room?.isWide ?? BoardRoom.wideBeforeMeasuring {
+            HStack(alignment: .top, spacing: 20) {
+                board.frame(width: side)
+                VStack(spacing: 16) {
+                    top
+                    bottom
+                }
+                .frame(minWidth: 260, maxWidth: 400)
+            }
+            .frame(maxWidth: .infinity)
+        } else {
+            VStack(spacing: 16) {
+                top
+                board
+                bottom
+            }
+            .frame(maxWidth: 620)
+            .frame(maxWidth: .infinity)
         }
+    }
+
+    /// The board (in its card) is as tall as the screen less the margins,
+    /// leaving at least 260 points beside it.
+    private var side: CGFloat {
+        guard let room else { return 560 }
+        return max(240, min(room.height - 32 - reserve, room.width - 260 - 20 - 32, 640))
+    }
+}
+
+extension BoardBeside where Bottom == EmptyView {
+    init(reserve: CGFloat = 0, @ViewBuilder board: () -> Board, @ViewBuilder top: () -> Top) {
+        self.init(reserve: reserve, board: board, top: top, bottom: { EmptyView() })
+    }
+}
+
+/// A screen's column: 620 points at most, so text stays readable, or
+/// wider where boards go beside their words.
+struct BoardColumnWidth: ViewModifier {
+    @Environment(\.boardRoom) private var room
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: (room?.isWide ?? BoardRoom.wideBeforeMeasuring) ? 1000 : 620)
+            .frame(maxWidth: .infinity)
     }
 }
