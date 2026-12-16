@@ -57,6 +57,20 @@ public final class SkillStore {
         return "about \(o.rating)"
     }
 
+    /// Where the bot should play for this player: just above them, nudged
+    /// by recent results against it, eased after a run of losses
+    /// (docs/BOT.md).
+    public var challenge: Challenge {
+        _ = summary  // so views reading this update with the profile
+        return tracker.challenge()
+    }
+
+    /// What the bot's slips should leave chances in: the areas that need work.
+    public var teachingAreas: [SkillArea] {
+        _ = summary
+        return tracker.teachingAreas()
+    }
+
     /// A rating the player gives to start from (say their chess.com rapid
     /// rating), or nil to clear it.
     public func setSeed(_ rating: UInt16?, source: String) {

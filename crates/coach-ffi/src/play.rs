@@ -73,7 +73,7 @@ pub fn play_review_options() -> ReviewOptions {
 }
 
 /// A game against the bot. Start one with `new`, or carry on the saved one
-/// with `resume`. Every change is saved to the library at once.
+/// with `resume_play_game`. Every change is saved to the library at once.
 #[derive(uniffi::Object)]
 pub struct PlayGame {
     id: String,
@@ -144,43 +144,6 @@ impl PlayGame {
         );
         game.save();
         Ok(Arc::new(game))
-    }
-
-    /// The unfinished game in the library, ready to carry on: the board, the
-    /// bot as it was, and the review's analysis so far. Nil when there is
-    /// none.
-    #[uniffi::constructor]
-    pub fn resume(
-        library: Arc<GameLibrary>,
-        players: Arc<HumanPlayers>,
-    ) -> Result<Option<Arc<Self>>, CoachError> {
-        let Some(saved) = library.store.unfinished() else {
-            return Ok(None);
-        };
-        let bad = |m: String| CoachError::BadPgn {
-            message: format!("the unfinished game couldn't be read: {m}"),
-        };
-        let play = saved
-            .play
-            .clone()
-            .ok_or_else(|| bad("it has no moves saved".into()))?;
-        let session = cp::PlaySession::from_record(&play.game).map_err(|e| bad(e.to_string()))?;
-        let bot = match play.bot {
-            Some(bot) => bot,
-            None => cb::HumanBot::new(play.game.bot_level, &players.inner, saved.started)
-                .ok_or_else(|| bad("its bot level can't be played".into()))?,
-        };
-        let game = PlayGame::assemble(
-            saved.id,
-            saved.started,
-            library,
-            players,
-            play.review_options,
-            session,
-            bot,
-            play.review,
-        );
-        Ok(Some(Arc::new(game)))
     }
 
     pub fn id(&self) -> String {
@@ -330,6 +293,42 @@ impl PlayGame {
 }
 
 impl PlayGame {
+    /// The unfinished game in the library, ready to carry on: the board, the
+    /// bot as it was, and the review's analysis so far. Nil when there is
+    /// none.
+    fn resume(
+        library: Arc<GameLibrary>,
+        players: Arc<HumanPlayers>,
+    ) -> Result<Option<Arc<Self>>, CoachError> {
+        let Some(saved) = library.store.unfinished() else {
+            return Ok(None);
+        };
+        let bad = |m: String| CoachError::BadPgn {
+            message: format!("the unfinished game couldn't be read: {m}"),
+        };
+        let play = saved
+            .play
+            .clone()
+            .ok_or_else(|| bad("it has no moves saved".into()))?;
+        let session = cp::PlaySession::from_record(&play.game).map_err(|e| bad(e.to_string()))?;
+        let bot = match play.bot {
+            Some(bot) => bot,
+            None => cb::HumanBot::new(play.game.bot_level, &players.inner, saved.started)
+                .ok_or_else(|| bad("its bot level can't be played".into()))?,
+        };
+        let game = PlayGame::assemble(
+            saved.id,
+            saved.started,
+            library,
+            players,
+            play.review_options,
+            session,
+            bot,
+            play.review,
+        );
+        Ok(Some(Arc::new(game)))
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn assemble(
         id: String,
@@ -411,9 +410,16 @@ impl PlayGame {
             )
         };
         let mut game = game;
-        // Don't undo a mark made through the library meanwhile.
         if let Ok(old) = self.library.store.load(&self.id) {
+            // Ended elsewhere (a new game was started on another screen):
+            // don't bring it back.
+            if old.is_finished() && !game.is_finished() {
+                *saving = Some("this game was ended when another one started".into());
+                return;
+            }
+            // Don't undo a mark made through the library meanwhile.
             game.recorded |= old.recorded;
+            game.ended = old.ended.or(game.ended);
             if self.library.store.has_review(&self.id)
                 && let Some(play) = game.play.as_mut()
             {
@@ -422,6 +428,16 @@ impl PlayGame {
         }
         *saving = self.library.store.save(&game).err().map(|e| e.to_string());
     }
+}
+
+/// The unfinished game in the library, ready to carry on: the board, the
+/// bot as it was, and the review's analysis so far. Nil when there is none.
+#[uniffi::export]
+pub fn resume_play_game(
+    library: Arc<GameLibrary>,
+    players: Arc<HumanPlayers>,
+) -> Result<Option<Arc<PlayGame>>, CoachError> {
+    PlayGame::resume(library, players)
 }
 
 /// The headers of a game against the bot.
@@ -625,7 +641,7 @@ mod tests {
         let summary = lib.unfinished().expect("an unfinished game");
         assert_eq!(summary.result, None);
         assert_eq!(summary.plies, 3);
-        let game = PlayGame::resume(lib.clone(), players.clone())
+        let game = resume_play_game(lib.clone(), players.clone())
             .unwrap()
             .expect("resumable");
         assert_eq!(game.state(), state);

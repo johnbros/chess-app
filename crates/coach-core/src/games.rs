@@ -18,7 +18,7 @@ use shakmaty::san::SanPlus;
 use shakmaty::{Chess, Move, Position};
 
 use crate::game::{self, GameHeaders, Side};
-use crate::play::{EndReason, SavedPlay};
+use crate::play::{EndReason, PlaySession, SavedPlay};
 use crate::review::GameReview;
 
 /// The version of the files written here. A file from a newer app is left
@@ -147,6 +147,8 @@ pub struct GameSummary {
     /// A finished review is saved with the game, so it opens at once.
     pub has_review: bool,
     pub recorded: bool,
+    /// The position now, for a game still being played (to draw it).
+    pub fen: Option<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -241,7 +243,14 @@ impl GameStore {
             .into_iter()
             .map(|g| {
                 let has_review = self.has_review(&g.id);
+                let fen = g
+                    .play
+                    .as_ref()
+                    .filter(|_| !g.is_finished())
+                    .and_then(|p| PlaySession::from_record(&p.game).ok())
+                    .map(|s| game::fen(s.position()));
                 GameSummary {
+                    fen,
                     date: g.sort_time(),
                     id: g.id,
                     kind: g.kind,

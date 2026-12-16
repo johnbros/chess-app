@@ -144,6 +144,8 @@ pub struct SavedGameSummary {
     pub has_review: bool,
     /// It has counted toward the skill profile.
     pub recorded: bool,
+    /// The position now, for a game still being played (to draw it).
+    pub fen: Option<String>,
 }
 
 impl From<cgs::GameSummary> for SavedGameSummary {
@@ -163,6 +165,7 @@ impl From<cgs::GameSummary> for SavedGameSummary {
             time_class: g.time_class,
             has_review: g.has_review,
             recorded: g.recorded,
+            fen: g.fen,
         }
     }
 }
@@ -256,7 +259,7 @@ impl GameLibrary {
         self.store.list().into_iter().map(Into::into).collect()
     }
 
-    /// The game being played, if any (`PlayGame.resume` carries it on).
+    /// The game being played, if any (`resume_play_game` carries it on).
     pub fn unfinished(&self) -> Option<SavedGameSummary> {
         let id = self.store.unfinished()?.id;
         self.list().into_iter().find(|g| g.id == id)
