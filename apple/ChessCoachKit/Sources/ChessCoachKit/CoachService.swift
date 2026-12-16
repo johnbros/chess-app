@@ -30,11 +30,13 @@ public final class CoachService: Sendable {
 
     /// Starts the built-in Stockfish. `networkPath` is the network file (or
     /// a folder holding it); nil searches $CHESS_COACH_NET and nets/ folders.
+    /// `humanPlayersFolder` holds the Maia networks; nil searches for them.
     /// Loading the network takes a moment, so this is async.
     public static func start(
         networkPath: String? = nil,
         threads: Int? = nil,
-        hashMegabytes: Int? = nil
+        hashMegabytes: Int? = nil,
+        humanPlayersFolder: String? = nil
     ) async throws -> CoachService {
         let queue = DispatchQueue(label: "chess-coach.engine", qos: .userInitiated)
         let engine = try await run(on: queue) { () throws -> CoachEngine in
@@ -43,7 +45,10 @@ public final class CoachService: Sendable {
             if let hashMegabytes { try engine.setOption(name: "Hash", value: String(hashMegabytes)) }
             return engine
         }
-        let players = try await run(on: queue) { HumanPlayersLocator.load() }
+        let players = try await run(on: queue) { () -> HumanPlayers? in
+            if let humanPlayersFolder { return try? HumanPlayers.load(folder: humanPlayersFolder) }
+            return HumanPlayersLocator.load()
+        }
         return CoachService(engine: engine, humanPlayers: players, queue: queue)
     }
 

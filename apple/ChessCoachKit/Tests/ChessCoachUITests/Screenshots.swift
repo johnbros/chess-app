@@ -40,7 +40,11 @@ struct Screenshots {
 
         var options = ReviewOptions.standard
         options.limits = SearchLimits(depth: 12, nodes: nil, movetimeMs: nil)
-        let service = try await CoachService.start(networkPath: netPath, threads: 2, hashMegabytes: 64)
+        let service = try await CoachService.start(
+            networkPath: netPath, threads: 2, hashMegabytes: 64,
+            humanPlayersFolder: repoRoot.appending(path: "nets").path
+        )
+        #expect(service.humanPlayers != nil, "fetch the Maia networks with scripts/fetch-maia.sh")
         let pgn = try String(contentsOf: repoRoot.appending(path: "samples/club-game.pgn"), encoding: .utf8)
 
         let fresh = ReviewModel(options: options, explainer: TemplateExplainer(), service: service)
