@@ -112,12 +112,15 @@ public final class GamesModel {
     public static func importWords(_ r: ChessComImport) -> String {
         var parts: [String] = []
         if r.added == 0 {
-            parts.append(r.alreadyHad > 0 ? "No new games: you have these already." : "No games found in the last two months.")
+            parts.append(r.alreadyHad > 0 || r.tooOld > 0 ? "No new games: you have these already." : "No games found in the last two months.")
         } else {
             parts.append("Added \(r.added) \(r.added == 1 ? "game" : "games") from chess.com.")
         }
         if r.notStandard > 0 {
             parts.append("Left out \(r.notStandard) \(r.notStandard == 1 ? "game" : "games") of other kinds of chess.")
+        }
+        if r.tooOld > 0 {
+            parts.append("Left out \(r.tooOld) older \(r.tooOld == 1 ? "game" : "games"): only your newest \(gamesKept()) chess.com games are kept.")
         }
         return parts.joined(separator: " ")
     }
@@ -245,20 +248,24 @@ public final class SavedGameModel {
         phase = .ready
     }
 
-    /// Adds the game to the skill profile, once.
+    /// Adds the game to the skill profile, once. The library's claim makes
+    /// it once across screens too: the game played on the Play screen, or
+    /// the same game open twice, counts a single time.
     private func record(_ review: GameReview) async {
         guard !recorded, let skill, let side = game.player,
               let players = service?.humanPlayers,
               let pgn = try? library.pgn(id: game.id)
         else { return }
         recorded = true
+        guard (try? library.claimRecording(id: game.id)) == true else { return }
         do {
             try await skill.record(
                 pgn: pgn, review: review, side: side, players: players,
                 opponentRating: game.botLevel, againstBot: game.botLevel != nil
             )
-            try? library.markRecorded(id: game.id)
+            try? library.finishRecording(id: game.id, counted: true)
         } catch {
+            try? library.finishRecording(id: game.id, counted: false)
             recorded = false
         }
     }

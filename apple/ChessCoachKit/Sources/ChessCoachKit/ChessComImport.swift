@@ -48,7 +48,7 @@ public enum ChessComImportError: Error, Equatable, Sendable {
 /// Imports a player's recent games from chess.com's public API (no sign-in):
 /// the list of their monthly archives, then the newest one or two months.
 /// The core reads the replies and stores the games, skipping ones already
-/// in the library (docs/PLAY.md).
+/// in the library and keeping the newest 100 imports (docs/PLAY.md).
 public struct ChessComImporter: Sendable {
     let fetcher: any HTTPFetching
     /// How many of the newest months to bring in.
@@ -72,23 +72,19 @@ public struct ChessComImporter: Sendable {
         } catch {
             throw ChessComImportError.badReply
         }
-        var total = ChessComImport(added: 0, alreadyHad: 0, notStandard: 0, unreadable: 0)
+        var months: [String] = []
         for address in monthURLs {
             guard let url = URL(string: address) else { continue }
-            let month = try await fetch(url, player: username)
-            let report: ChessComImport
-            do {
-                report = try library.importChesscomMonth(json: month, username: username)
-            } catch GameStoreError.ChessCom {
-                throw ChessComImportError.badReply
-            }
-            total.added += report.added
-            total.alreadyHad += report.alreadyHad
-            total.notStandard += report.notStandard
-            total.unreadable += report.unreadable
+            months.append(try await fetch(url, player: username))
         }
-        _ = library.prune(keep: gamesKept())
-        return total
+        // All months at once, so the newest imports are kept and a game
+        // too old to keep isn't added (and counted) only to be deleted.
+        // Games against the bot are never deleted for imports.
+        do {
+            return try library.importChesscom(months: months, username: username)
+        } catch GameStoreError.ChessCom {
+            throw ChessComImportError.badReply
+        }
     }
 
     private func fetch(_ url: URL, player: String) async throws -> String {
