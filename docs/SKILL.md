@@ -136,14 +136,40 @@ for the bot and practice) for those screens to use when they come.
 ## Maia-2 and lower ratings
 
 Maia-2 ([paper](https://arxiv.org/abs/2409.20553),
-[code](https://github.com/CSSLab/maia2), MIT licence) is one model for every
-rating, with the player's and opponent's ratings as inputs. Its rating bins
-start at "1000 and below", so it doesn't reach much lower than Maia-1's
-softened 1100 network does: it would mainly make the 1000 to 1100 region and
-the opponent's rating sharper. It is a PyTorch ResNet with attention (about
-23 million parameters), so it needs a port of that network (or an ML
-runtime) rather than the small lc0 policy network Maia-1 uses. It is a later
-step, not part of this change.
+[code](https://github.com/CSSLab/maia2)) is one model for every rating, with
+the player's and opponent's ratings as inputs. Looked at in December 2026 as
+a way to judge and play below 1100. It is not used, for these reasons.
+
+- **It doesn't go lower than the app already does.** The released code puts
+  every rating under 1100 in one bucket (`create_elo_dict` in `utils.py`:
+  "<1100", then 100-point steps to "≥2000"). A 600 and a 1050 get the same
+  prediction, so the app would still need its own way to tell them apart.
+  The paper describes a "0 to 1000" first bin; the code is what runs.
+- **Its edge is small where it overlaps.** On the paper's test set, in the
+  group rated up to 1600, Maia-2 predicts 51.7% of moves and Maia-1100
+  51.5%. The paper gives no figures below 1100 for either model.
+- **Its one advantage below 1100 is real but untested here.** That bucket is
+  trained on games by players under 1100, which Maia-1's 1100 network never
+  saw (it was trained on 1100 to 1199). It could fit beginner play better
+  than the softened 1100 network. Checking that needs its weights (on Google
+  Drive) and a sample of sub-1100 games (the Lichess database), and neither
+  site can be reached from where this was built.
+- **It is much bigger and needs a runtime.** About 23 million parameters, a
+  ResNet with attention, saved as PyTorch: about 93 MB as float32, about
+  47 MB as float16. Maia-1's nine networks are 11.6 MB together. On Apple
+  devices it would run through Core ML after a conversion; elsewhere through
+  ONNX Runtime. Either is a new dependency in a core that is plain Rust
+  today. A phone can run a model this size in tens of milliseconds a move,
+  so speed is not the obstacle; size and the extra runtime are.
+- **Licence:** MIT, for the code and the released weights. It fits the
+  app's GPL.
+
+**If it is tried later:** fetch its rapid model, convert it to ONNX, and
+compare, on a few thousand positions from Lichess games by players rated
+600 to 1100, how likely each model finds the move actually played: Maia-2's
+"<1100" bucket against Maia-1100 at the temperature the app uses for that
+rating. If Maia-2 wins clearly, it belongs as an optional download for
+players under 1100 (see [DOWNLOADS.md](DOWNLOADS.md)), not in the base app.
 
 ## The CLI
 
