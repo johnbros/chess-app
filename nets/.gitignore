@@ -1,2 +1,4 @@
 # Stockfish network files are ~100 MB; fetch them with scripts/fetch-net.sh.
 *.nnue
+# Maia weights (a few MB each); fetch them with scripts/fetch-maia.sh.
+*.pb.gz
