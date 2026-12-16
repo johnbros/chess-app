@@ -7,7 +7,7 @@ app stores compress the download a little more.
 |---|---|---|---|
 | Stockfish NNUE network (`nn-1a298aa575a0.nnue`) | 94 MB | Yes, inside the engine | How strong the engine is. Every review, verdict and bot above 1900 needs it. |
 | Stockfish and the coach core (code) | about 5 MB | Yes | Search, the fact layer, profile, templates. |
-| Maia-1 networks, 1100 to 1900 (9 files) | 11.6 MB in all, about 1.3 MB each | Yes | "Would a player at your level find this?", "would they punish it?", and the bot inside 1100 to 1900. |
+| Maia-1 networks, 1100 to 1900 (9 files) | 11.6 MB in all, about 1.3 MB each | Yes | "Would a player at your level find this?", "would they punish it?", and the bot's likely moves up to 1900. |
 | Lessons (36, JSON) | 0.2 MB | Yes | The curriculum. |
 | Apple's on-device model | 0 MB | Part of iOS/macOS | Writes the explanations on devices that have Apple Intelligence. |
 | Maia-2 (rapid model) | about 93 MB as float32, about 47 MB as float16 | No, would be an optional pack | Not used. See [SKILL.md](SKILL.md#maia-2-and-lower-ratings). |

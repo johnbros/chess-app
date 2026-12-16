@@ -25,9 +25,10 @@
 use serde::{Deserialize, Serialize};
 use shakmaty::{Chess, Color, Position, Role};
 
+use crate::bot::{Challenge, HumanBot, MistakeRates, challenge_level, measured_rates};
 use crate::facts::{self, Phase};
 use crate::game::{Game, Side};
-use crate::human::{Band, ENGINE_LEVEL, HumanModel};
+use crate::human::{Band, HumanModel};
 use crate::lesson::{Topic, Unit};
 use crate::practice::PracticePosition;
 use crate::report::Focus;
@@ -614,9 +615,13 @@ pub fn game_evidence(
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum BotPlayer {
-    /// Sample moves from a Maia network (at this temperature): plays like a
-    /// person at that level, mistakes included.
-    Maia { network: u16, temperature: f32 },
+    /// [`crate::bot::HumanBot`]: moves a person would play, from this Maia
+    /// network's likely moves, with slips and missed chances at the rates
+    /// real players at the level make them. `rates` are those real players'
+    /// rates (measured on Lichess), what the bot's games come out at; the bot
+    /// aims a little higher internally (see `HumanBot::new`), so don't feed
+    /// them back in with `HumanBot::with_rates`.
+    Human { network: u16, rates: MistakeRates },
     /// Stockfish, held to a rating with UCI_LimitStrength and UCI_Elo, or at
     /// full strength (`elo` None).
     Stockfish { elo: Option<u16> },
@@ -635,24 +640,27 @@ pub struct BotSettings {
 /// Stockfish's UCI_Elo goes up to this; above it, full strength.
 pub const STOCKFISH_MAX_ELO: u16 = 3190;
 
-/// The bot for a rating: a Maia network inside and below Maia's range,
-/// Stockfish held to the rating above it (strong players play close to the
-/// engine), Stockfish at full strength past what UCI_Elo allows.
+/// The bot for a rating: [`crate::bot::HumanBot`] up to the top of Maia's
+/// range (below it too, with the lowest network's moves and beginners'
+/// mistake rates), Stockfish held to the rating above it (strong players play
+/// close to the engine), Stockfish at full strength past what UCI_Elo allows.
 pub fn bot_for(rating: u16, model: &HumanModel) -> Option<BotSettings> {
     let pick = model.pick(rating)?;
     let player = match pick.band {
-        Band::BelowMaia | Band::Maia => BotPlayer::Maia { network: pick.model_rating, temperature: pick.temperature },
+        Band::BelowMaia | Band::Maia => match HumanBot::new(rating, model, 0) {
+            Some(bot) => BotPlayer::Human { network: bot.network, rates: measured_rates(rating) },
+            None => BotPlayer::Stockfish { elo: Some(rating) },
+        },
         Band::AboveMaia => BotPlayer::Stockfish { elo: (rating <= STOCKFISH_MAX_ELO).then_some(rating) },
     };
     Some(BotSettings { rating, player, band: pick.band })
 }
 
-/// How far above the player the bot plays by default: a little stretch.
-pub const BOT_STRETCH: i32 = 100;
-
-/// The bot's level for this player: [`BOT_STRETCH`] above their rating.
-pub fn bot_level(summary: &SkillSummary) -> u16 {
-    (i32::from(summary.level()) + BOT_STRETCH).clamp(i32::from(GRID_MIN), i32::from(ENGINE_LEVEL) + 600) as u16
+/// Where the bot should play for this player: just above their level,
+/// nudged by their recent results against it and eased after a run of
+/// losses (see [`crate::bot::challenge_level`]).
+pub fn bot_challenge(profile: &SkillProfile, summary: &SkillSummary) -> Challenge {
+    challenge_level(summary.level(), &profile.games)
 }
 
 /// Where a unit sits for this player.
@@ -935,7 +943,9 @@ mod tests {
     fn bots_by_band() {
         let Some(model) = crate::maia::tests::test_model(&[1100, 1900]) else { return };
         let low = bot_for(800, &model).unwrap();
-        assert!(matches!(low.player, BotPlayer::Maia { network: 1100, .. }));
+        assert!(matches!(low.player, BotPlayer::Human { network: 1100, .. }));
+        let BotPlayer::Human { rates, .. } = low.player else { unreachable!() };
+        assert!(rates.blunder > measured_rates(1500).blunder);
         assert_eq!(low.band, Band::BelowMaia);
         let mid = bot_for(1500, &model).unwrap();
         assert_eq!(mid.band, Band::Maia);

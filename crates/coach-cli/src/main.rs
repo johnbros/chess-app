@@ -135,6 +135,53 @@ enum Command {
         #[arg(long, default_value = "nets")]
         maia: PathBuf,
     },
+    /// Play games with the app's bot and print them as PGN, each bot move
+    /// marked with why it was played. A player is `bot:LEVEL` (the bot),
+    /// `maia:LEVEL` (a Maia network sampled as the bot used to: made more
+    /// random below 1100) or `sf` (the engine's best move).
+    BotGames {
+        #[arg(long)]
+        white: String,
+        #[arg(long)]
+        black: String,
+        #[arg(long, default_value_t = 1)]
+        games: usize,
+        /// Random seed, so the games can be made again.
+        #[arg(long, default_value_t = 1)]
+        seed: u64,
+        /// Stop a game after this many moves (result "*").
+        #[arg(long, default_value_t = 100)]
+        max_moves: usize,
+        /// Areas the bot's slips should leave chances in, e.g. tactics.
+        #[arg(long, value_enum)]
+        teach: Vec<FocusArg>,
+        #[arg(long, default_value = "nets")]
+        maia: PathBuf,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
+    /// Count mistakes in games the way the bot's rates were measured on
+    /// Lichess: Stockfish scores every position, and a move that loses 0.1,
+    /// 0.2 or 0.3 of winning chances (Lichess's -1 to 1 scale) is an
+    /// inaccuracy, mistake or blunder. Grouped by player name, or by rating
+    /// band with --by-rating.
+    MistakeRates {
+        #[arg(required = true)]
+        pgn: Vec<PathBuf>,
+        /// Group by 200-point bands of the WhiteElo/BlackElo headers.
+        #[arg(long)]
+        by_rating: bool,
+        /// Also say how likely this Maia network finds each move: the share
+        /// of moves it gives under 2% ("moves people rarely play").
+        #[arg(long)]
+        likely_network: Option<u16>,
+        #[arg(long, default_value = "nets")]
+        maia: PathBuf,
+        #[arg(long)]
+        json: bool,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
     /// Report patterns over many games: how openings go, which move decided
     /// each game, kinds of misses by phase, endgames and finishing won games.
     Report {
@@ -336,6 +383,13 @@ fn run(cli: Cli) -> Result<()> {
         }
         Command::MaiaGames { white, black, games, seed, max_moves, maia } => {
             run_maia_games(white, black, games, seed, max_moves, &maia)?;
+        }
+        Command::BotGames { white, black, games, seed, max_moves, teach, maia, engine } => {
+            let teach: Vec<report::Focus> = teach.into_iter().map(Into::into).collect();
+            run_bot_games(&white, &black, games, seed, max_moves, &teach, &maia, &engine)?;
+        }
+        Command::MistakeRates { pgn, by_rating, likely_network, maia, json, engine } => {
+            run_mistake_rates(&pgn, by_rating, likely_network.map(|n| (n, maia)), json, &engine)?;
         }
         Command::Review { pgn, side, moments, deepen, you, json, model_prompt, maia, no_maia, opponent_level, engine } => {
             let text = if pgn.as_os_str() == "-" {
@@ -595,7 +649,8 @@ fn run_profile(
         Vec::new()
     };
     let plan = profile::lesson_plan(&summary, &units);
-    let bot = profile::bot_for(profile::bot_level(&summary), &model);
+    let challenge = profile::bot_challenge(&prof, &summary);
+    let bot = profile::bot_for(challenge.level, &model);
     if json {
         #[derive(Serialize)]
         struct Out<'a> {
@@ -604,6 +659,7 @@ fn run_profile(
             lesson_plan: &'a [profile::PlannedUnit],
             practice_window: (u16, u16),
             bot: Option<profile::BotSettings>,
+            challenge: &'a coach_core::bot::Challenge,
         }
         return print_json(&Out {
             player: player.as_deref(),
@@ -611,9 +667,10 @@ fn run_profile(
             lesson_plan: &plan,
             practice_window: profile::practice_window(&summary),
             bot,
+            challenge: &challenge,
         });
     }
-    print_profile(player.as_deref(), &summary, &plan, bot.as_ref());
+    print_profile(player.as_deref(), &summary, &plan, bot.as_ref(), &challenge);
     Ok(())
 }
 
@@ -622,6 +679,7 @@ fn print_profile(
     s: &coach_core::profile::SkillSummary,
     plan: &[coach_core::profile::PlannedUnit],
     bot: Option<&coach_core::profile::BotSettings>,
+    challenge: &coach_core::bot::Challenge,
 ) {
     use coach_core::profile::{self, BotPlayer};
     println!("Skill profile{}", player.map(|p| format!(" for {p}")).unwrap_or_default());
@@ -669,14 +727,27 @@ fn print_profile(
     println!("  Practice positions rated {low} to {high}");
     if let Some(b) = bot {
         let how = match &b.player {
-            BotPlayer::Maia { network, temperature } if *temperature > 1.0 => {
-                format!("Maia {network}, made more random (x{temperature:.2})")
-            }
-            BotPlayer::Maia { network, .. } => format!("Maia {network}"),
+            BotPlayer::Human { network, rates } => format!(
+                "moves Maia {network} finds likely; blunders on {:.0}% of moves and misses {:.0}% of free chances, like Lichess players at {}",
+                rates.blunder * 100.0,
+                rates.miss * 100.0,
+                b.rating
+            ),
             BotPlayer::Stockfish { elo: Some(e) } => format!("Stockfish held to {e}"),
             BotPlayer::Stockfish { elo: None } => "Stockfish at full strength".into(),
         };
         println!("  Bot: plays at {} ({how})", b.rating);
+        let mut why = vec![format!("{:+} for a score of a bit under half", challenge.stretch)];
+        if challenge.recent_games > 0 {
+            why.push(format!(
+                "{:+} from {} of {} in recent games against it",
+                challenge.nudge, challenge.recent_score, challenge.recent_games
+            ));
+        }
+        if challenge.ease > 0 {
+            why.push(format!("-{} after {} losses in a row", challenge.ease, challenge.losing_streak));
+        }
+        println!("    from your {}: {}", challenge.player, why.join(", "));
     }
 }
 
@@ -747,6 +818,312 @@ fn run_maia_games(white: u16, black: u16, games: usize, seed: u64, max_moves: us
         }
         text.push_str(result);
         println!("{text}\n");
+    }
+    Ok(())
+}
+
+#[derive(Copy, Clone, ValueEnum)]
+enum FocusArg {
+    BlunderCheck,
+    Openings,
+    Tactics,
+    Converting,
+    Endgames,
+}
+
+impl From<FocusArg> for report::Focus {
+    fn from(f: FocusArg) -> report::Focus {
+        match f {
+            FocusArg::BlunderCheck => report::Focus::BlunderCheck,
+            FocusArg::Openings => report::Focus::OpeningPrinciples,
+            FocusArg::Tactics => report::Focus::Tactics,
+            FocusArg::Converting => report::Focus::Converting,
+            FocusArg::Endgames => report::Focus::Endgames,
+        }
+    }
+}
+
+enum Player {
+    Bot(Box<coach_core::bot::HumanBot>),
+    Maia(u16),
+    Engine,
+}
+
+impl Player {
+    fn parse(spec: &str, model: &coach_core::HumanModel, seed: u64, teach: &[report::Focus]) -> Result<Player> {
+        let (kind, level) = spec.split_once(':').unwrap_or((spec, ""));
+        let level = || level.parse::<u16>().with_context(|| format!("bad level in {spec:?}"));
+        Ok(match kind {
+            "bot" => {
+                let bot = coach_core::bot::HumanBot::new(level()?, model, seed)
+                    .with_context(|| format!("no bot for {spec:?} (it plays up to 1900; Maia networks loaded?)"))?
+                    .with_teaching(coach_core::bot::Teaching { areas: teach.to_vec(), topics: Vec::new() });
+                Player::Bot(Box::new(bot))
+            }
+            "maia" => Player::Maia(level()?),
+            "sf" => Player::Engine,
+            _ => bail!("unknown player {spec:?}: use bot:LEVEL, maia:LEVEL or sf"),
+        })
+    }
+
+    fn name(spec: &str) -> String {
+        match spec.split_once(':') {
+            Some(("bot", l)) => format!("Bot {l}"),
+            Some(("maia", l)) => format!("Maia {l}"),
+            _ => "Stockfish".into(),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_bot_games(
+    white: &str,
+    black: &str,
+    games: usize,
+    seed: u64,
+    max_moves: usize,
+    teach: &[report::Focus],
+    maia: &Path,
+    engine_args: &EngineArgs,
+) -> Result<()> {
+    use coach_core::bot::BotMoveKind;
+    use shakmaty::{Color, KnownOutcome, Outcome, Position};
+    let model = coach_core::HumanModel::load_dir(maia)
+        .with_context(|| format!("loading Maia networks from {}", maia.display()))?;
+    if model.is_empty() {
+        bail!("no Maia networks in {} (run scripts/fetch-maia.sh)", maia.display());
+    }
+    let mut engine = coach_core::engine::CachedEngine::new(engine_args.open()?);
+    let limits = engine_args.limits();
+    let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    let mut random = move || {
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        (state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 40) as f32 / (1u64 << 24) as f32
+    };
+    let mut kinds: Vec<(String, BotMoveKind, usize)> = Vec::new();
+    for n in 0..games {
+        let game_seed = seed.wrapping_mul(1000).wrapping_add(n as u64);
+        let mut players = [
+            Player::parse(white, &model, game_seed.wrapping_mul(2).wrapping_add(1), teach)?,
+            Player::parse(black, &model, game_seed.wrapping_mul(2).wrapping_add(2), teach)?,
+        ];
+        engine.clear();
+        engine.new_game()?;
+        let mut history = vec![Chess::default()];
+        let mut last: Option<Move> = None;
+        let mut text = String::new();
+        let mut ply = 0;
+        while ply < max_moves * 2 {
+            let pos = history.last().unwrap().clone();
+            if pos.is_game_over() || drawn_by_rule(&history) {
+                break;
+            }
+            let side = usize::from(pos.turn() == Color::Black);
+            let spec = if side == 0 { white } else { black };
+            let (mv, note) = match &mut players[side] {
+                Player::Bot(bot) => {
+                    let m = bot.choose(&history, last, &mut engine, &model)?;
+                    match kinds.iter_mut().find(|k| k.0 == spec && k.1 == m.kind) {
+                        Some(k) => k.2 += 1,
+                        None => kinds.push((spec.to_string(), m.kind, 1)),
+                    }
+                    let note = match m.kind {
+                        BotMoveKind::Natural | BotMoveKind::Forced => None,
+                        k => Some(format!(
+                            "{}{}{}",
+                            serde_json::to_value(k)?.as_str().unwrap_or_default(),
+                            m.concept.map(|c| format!(", {}", serde_json::to_value(c).unwrap().as_str().unwrap_or_default())).unwrap_or_default(),
+                            if m.teaches { ", teaches" } else { "" }
+                        )),
+                    };
+                    (coach_core::facts::parse_uci(&pos, &m.uci).context("bot move")?, note)
+                }
+                Player::Maia(level) => {
+                    let probs = model.move_probs(&history, *level);
+                    let mut r = random();
+                    let mut pick = probs[0].0;
+                    for (m, p) in &probs {
+                        if r < *p {
+                            pick = *m;
+                            break;
+                        }
+                        r -= p;
+                    }
+                    (pick, None)
+                }
+                Player::Engine => {
+                    let a = engine.analyse(&coach_core::game::fen(&pos), &limits, 1)?;
+                    let uci = a.best().and_then(|l| l.pv.first()).context("no engine move")?;
+                    (coach_core::facts::parse_uci(&pos, uci).context("engine move")?, None)
+                }
+            };
+            if ply % 2 == 0 {
+                text.push_str(&format!("{}. ", ply / 2 + 1));
+            }
+            text.push_str(&San::from_move(&pos, mv).to_string());
+            text.push(' ');
+            if let Some(n) = note {
+                text.push_str(&format!("{{ {n} }} "));
+                if ply % 2 == 0 {
+                    text.push_str(&format!("{}... ", ply / 2 + 1));
+                }
+            }
+            let mut next = pos;
+            next.play_unchecked(mv);
+            history.push(next);
+            last = Some(mv);
+            ply += 1;
+        }
+        let end = history.last().unwrap();
+        let result = match end.outcome() {
+            Outcome::Known(KnownOutcome::Decisive { winner: Color::White }) => "1-0",
+            Outcome::Known(KnownOutcome::Decisive { winner: Color::Black }) => "0-1",
+            Outcome::Known(KnownOutcome::Draw) => "1/2-1/2",
+            Outcome::Unknown if drawn_by_rule(&history) => "1/2-1/2",
+            Outcome::Unknown => "*",
+        };
+        println!("[Event \"{white} v {black}, game {}\"]", n + 1);
+        println!("[White \"{}\"]\n[Black \"{}\"]\n[Result \"{result}\"]\n", Player::name(white), Player::name(black));
+        text.push_str(result);
+        println!("{text}\n");
+        std::io::stdout().flush()?;
+    }
+    for (spec, kind, n) in kinds {
+        eprintln!("{spec}: {kind:?} {n}");
+    }
+    Ok(())
+}
+
+/// A draw the players can claim: the same position a third time, or 50
+/// moves each without a capture or pawn move.
+fn drawn_by_rule(history: &[Chess]) -> bool {
+    let Some(last) = history.last() else { return false };
+    if shakmaty::Position::halfmoves(last) >= 100 {
+        return true;
+    }
+    let key = |p: &Chess| {
+        let f = coach_core::game::fen(p);
+        f.rsplitn(3, ' ').nth(2).unwrap_or_default().to_string()
+    };
+    let now = key(last);
+    history.iter().filter(|p| key(p) == now).count() >= 3
+}
+
+fn run_mistake_rates(
+    paths: &[PathBuf],
+    by_rating: bool,
+    likely: Option<(u16, PathBuf)>,
+    json: bool,
+    engine_args: &EngineArgs,
+) -> Result<()> {
+    use coach_core::bot::{RateTally, chances, mated_chances};
+    use shakmaty::{Color, Position};
+    let mut engine = engine_args.open()?;
+    let limits = engine_args.limits();
+    let model = match &likely {
+        Some((_, dir)) => Some(coach_core::HumanModel::load_dir(dir).with_context(|| format!("loading {}", dir.display()))?),
+        None => None,
+    };
+    // Per group: the tally, moves checked against Maia, and how many of them
+    // it gave under 2%.
+    let mut groups: Vec<(String, RateTally, u32, u32)> = Vec::new();
+    let mut add = |key: String, t: RateTally, checked: u32, rare: u32| match groups.iter_mut().find(|g| g.0 == key) {
+        Some(g) => {
+            g.1.merge(&t);
+            g.2 += checked;
+            g.3 += rare;
+        }
+        None => groups.push((key, t, checked, rare)),
+    };
+    for path in paths {
+        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        for game in Game::all_from_pgn(&text).into_iter().flatten() {
+            if game.moves.len() < 10 {
+                continue;
+            }
+            engine.new_game()?;
+            let positions = game.positions();
+            let white_chances = |pos: &Chess, engine: &mut Box<dyn Engine>| -> Result<f32> {
+                if pos.is_checkmate() {
+                    let mated = mated_chances();
+                    return Ok(if pos.turn() == Color::White { mated } else { -mated });
+                }
+                if pos.is_game_over() {
+                    return Ok(0.0);
+                }
+                let a = engine.analyse(&coach_core::game::fen(pos), &limits, 1)?;
+                let c = a.best().map_or(0.0, |l| chances(l.score));
+                Ok(if pos.turn() == Color::White { c } else { -c })
+            };
+            let start = white_chances(&positions[0], &mut engine)?;
+            let mut after = Vec::new();
+            for pos in &positions[1..] {
+                after.push(white_chances(pos, &mut engine)?);
+            }
+            for color in [Color::White, Color::Black] {
+                let key = if by_rating {
+                    match game.headers.elo(color) {
+                        Some(e) => {
+                            let lo = e / 200 * 200;
+                            format!("{lo}-{}", lo + 199)
+                        }
+                        None => continue,
+                    }
+                } else {
+                    game.headers.player(color).unwrap_or("?").to_string()
+                };
+                let mut t = RateTally::default();
+                t.add_game(start, &after, color == Color::White, positions[0].turn() == Color::White);
+                let (mut checked, mut rare) = (0, 0);
+                if let (Some(model), Some((network, _))) = (&model, &likely) {
+                    for (i, mv) in game.moves.iter().enumerate() {
+                        if positions[i].turn() != color || positions[i].legal_moves().len() < 2 {
+                            continue;
+                        }
+                        let probs = model.move_probs(&positions[..=i], *network);
+                        let p = probs.iter().find(|(m, _)| m == mv).map_or(0.0, |(_, p)| *p);
+                        checked += 1;
+                        if p < 0.02 {
+                            rare += 1;
+                        }
+                    }
+                }
+                add(key, t, checked, rare);
+            }
+        }
+    }
+    groups.sort_by(|a, b| a.0.cmp(&b.0));
+    let rare_share = |checked: u32, rare: u32| if checked == 0 { None } else { Some(rare as f32 / checked as f32) };
+    if json {
+        let out: Vec<serde_json::Value> = groups
+            .iter()
+            .map(|(k, t, c, r)| {
+                serde_json::json!({ "group": k, "tally": t, "rates": t.rates(), "rare_moves": rare_share(*c, *r) })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&out)?);
+        return Ok(());
+    }
+    println!(
+        "{:<16} {:>6} {:>7} {:>9} {:>9} {:>9} {:>8} {:>7} {:>7}",
+        "group", "games", "moves", "blunder", "mistake", "blun/game", "chances", "missed", "rare"
+    );
+    for (k, t, c, rr) in &groups {
+        let r = t.rates();
+        println!(
+            "{:<16} {:>6} {:>7} {:>8.1}% {:>8.1}% {:>9.2} {:>8} {:>6.0}% {:>7}",
+            k,
+            t.games,
+            t.moves,
+            r.blunder * 100.0,
+            r.mistake * 100.0,
+            t.blunders_per_game(),
+            t.chances,
+            r.miss * 100.0,
+            rare_share(*c, *rr).map_or("-".into(), |s| format!("{:.1}%", s * 100.0))
+        );
     }
     Ok(())
 }

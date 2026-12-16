@@ -25,6 +25,7 @@ use shakmaty::san::SanPlus;
 use shakmaty::uci::UciMove;
 use shakmaty::{CastlingMode, Chess, Move, Position};
 
+mod bot;
 mod profile;
 mod types;
 pub use profile::*;
@@ -49,6 +50,9 @@ pub enum CoachError {
     ReviewFinished,
     #[error("{message}")]
     ExplainFailed { message: String },
+    /// A bot level (or saved bot) the human-like bot can't play.
+    #[error("{message}")]
+    BadLevel { message: String },
 }
 
 impl From<EngineError> for CoachError {
