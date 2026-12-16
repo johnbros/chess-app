@@ -15,6 +15,7 @@ pub mod words;
 pub mod game;
 pub mod games;
 pub mod human;
+pub mod learn;
 pub mod lesson;
 pub mod maia;
 pub mod openings;

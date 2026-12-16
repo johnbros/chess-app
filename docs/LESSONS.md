@@ -167,3 +167,68 @@ evaluation within 0.80 pawns of equal for `draw`.
 
 Run it with the built-in engine, or with any UCI engine through `--uci`.
 CI runs it on every change at a lower depth.
+
+## In the app
+
+The lesson files are compiled into the core (`coach_core::learn::units`,
+`include_str!`), so every platform has them with no files to ship or find,
+and they are parsed once. A test makes sure every built-in unit parses and
+passes the structure checks. The apps get them through `coach-ffi`
+(`crates/coach-ffi/src/learn.rs`): `learnUnits()` and `learnLesson(id:)`
+return the units (title, summary, level, skill area) and lessons (full id
+`unit/lesson`, title, key idea, topics, steps), with each step kind mirrored
+field for field. A your-move or play-out step also carries `playFen`, the
+position after its lead-in.
+
+**Grading.** `judgeLessonMove(engine:step:played:options:)` judges the
+player's move with the engine and grades it with `lesson::grade`: a listed
+answer or wrong move gets the lesson's own feedback, anything else is
+accepted when it loses no more than `accept_loss` (and, with `mate_slack`,
+keeps the mate quick) and is explained from the engine's facts like a
+review. Positions with `mate_slack` are searched at least
+`MATE_CHECK_DEPTH` deep from a clear hash, as the checker does, because
+mate lengths are what they grade on. `gradeLessonMove` grades a judgement
+that is already made.
+
+**The path.** `learn::path` orders the units for the player from their
+skill profile (`learnPath(summary:progress:)` in Swift, with
+`SkillTracker.summary()`). It orders the path and never narrows it: every
+unit and lesson is in it.
+
+1. Units at the player's level come first, then units below it (for
+   review), then units above it (for later), with the same thresholds as
+   `profile::lesson_plan`: 100 points either side of the unit's `level`.
+   With no reviewed game and no rating given, every unit is at their level.
+2. Among units at the same fit, those whose skill area the profile says
+   needs work come first, weakest first; areas that are a strength come
+   last; the rest keep the curriculum's order, so the blunder check leads
+   for anyone whose games don't point elsewhere.
+3. Each unit's lessons stay in their written order, since they build on
+   each other.
+
+The suggested lesson is the one the player left halfway (most recently
+touched), else the first unfinished lesson on the path, with a one-line
+reason: "Suggested because your games show pieces left hanging and threats
+slipping past", "Suggested because most games at your level are decided by
+a piece left hanging" (blunder check, under 1200), "Next in tactics", "Pick
+up where you left off: step 3 of 7", and so on (`learn::reason`).
+
+**Progress.** `learn::Progress` records, per lesson, the step to reopen it
+at, the steps done, whether it was finished, and when it was last touched.
+It is JSON with a version (`LearnProgress.toJson()`); records for lessons a
+build doesn't have are kept. The Swift `LearnProgressStore` saves it to
+Application Support/ChessCoach/learn-progress.json, written atomically, and
+moves an unreadable file aside rather than overwrite it. Opening a lesson
+records the step; going on from a step marks it done; reaching the end marks
+the lesson finished, and a finished lesson opens from the top again.
+
+**Screens** (`apple/ChessCoachKit`). `LearnModel` holds the path, progress
+and the suggestion; `LessonModel` steps through one lesson and saves as it
+goes; `LessonMoveModel` is a lesson's your-move loop (the lead-in played in,
+a hint on request, a choice of piece on promotion, the verdict, the line
+that follows, "Try again", "Show me a good move"). `LearnScreen` shows the
+suggested lesson with its reason, the player's level, and the units in path
+order with their progress; `LessonScreen` shows one step at a time with a
+progress bar and ends with the key idea and the next lesson. Play-out steps
+use a screen the app passes in (`playOut:`, the Practice mode's "play a few
+moves, then review"); without one they can be skipped.
