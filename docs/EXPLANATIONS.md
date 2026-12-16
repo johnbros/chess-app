@@ -67,11 +67,12 @@ The core builds the whole prompt, so every platform sends the same thing:
   prompt for this moment, and the template draft.
 - The prompt is everything the model needs, already in words: what kind of
   moment it is ("Your move was a blunder"), how the position changed
-  ("slightly better before the move and losing after it"), what happens after
-  the move played and after the better move, move by move, with the idea of
+  ("slightly better before the move and is losing after it"), what happens
+  after the move played and after the better move (for a good move, the
+  engine's first choice), move by move, with the idea of
   each move ("They move their knight. The idea: to go after your queen with
   their knight."), what the two moves are for, and the engine's facts as
-  sentences ("Following the moves after this one, you end up a piece down.").
+  sentences ("Following the moves after this one, you lose a piece.").
 - The model does not see the template draft, so it doesn't just reword it.
   The draft is kept for when the model is missing or its answer fails the
   check, and the habit tip always comes from the templates.

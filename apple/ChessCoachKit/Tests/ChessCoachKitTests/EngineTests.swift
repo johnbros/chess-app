@@ -56,6 +56,7 @@ struct EngineTests {
         #expect(prompt.draft == text)
         #expect(!prompt.prompt.contains(text.text))
         #expect(prompt.prompt.contains("The idea: to"))
+        #expect(prompt.prompt.contains("Checkmate!"))
     }
 
     @Test func judgesAMoveInAPosition() async throws {

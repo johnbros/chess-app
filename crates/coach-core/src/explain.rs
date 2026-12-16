@@ -638,11 +638,6 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
         format!("{{Your}} position was {b} before the move and is {a} after it.\n")
     }));
 
-    let ctx = plain_context(r);
-    let story = |line: &[String], fallback: &[String]| match &ctx {
-        Some((pos, reader)) => line_story(pos, line, *reader),
-        None => fallback.to_vec(),
-    };
     let lines = |title: &str, words: &[String], san: &[String], p: &mut String| {
         if !words.is_empty() {
             p.push_str(&format!("\n{title}\n"));
@@ -654,24 +649,28 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
             }
         }
     };
+    // For a mistake the engine's line is the better move; for a good move it
+    // is only the engine's own first choice, not a correction.
+    let mistake = r.verdict.is_error();
+    let top = if mistake { "the better move" } else { "the engine's first choice" };
     let played_san: Vec<String> = std::iter::once(r.played.san.clone()).chain(r.refutation.iter().cloned()).collect();
-    let mut played_line = vec![r.played.uci.clone()];
-    played_line.extend(r.refutation.iter().cloned());
-    let played_story = story(&played_line, &r.played_line_words);
-    let best_story = if r.best_line_words.is_empty() { Vec::new() } else { story(&r.best_line, &r.best_line_words) };
+    let (played_story, best_story) = match (plain_context(r), shown_lines(r)) {
+        (Some((_, reader)), Some([played, best])) => (line_story(&played, reader), line_story(&best, reader)),
+        _ => (r.played_line_words.clone(), if better(r) { r.best_line_words.clone() } else { Vec::new() }),
+    };
     lines("What happens after the move played:", &played_story, &played_san, &mut p);
-    lines("What happens after the better move:", &best_story, &r.best_line, &mut p);
+    lines(&format!("What happens after {top}:"), &best_story, &r.best_line, &mut p);
 
     let mut ideas = String::new();
     // Vague ideas ("move your knight to a better square") would only mislead.
     if let Some(i) = r.played_idea.as_ref().filter(|i| !i.is_vague()) {
         ideas.push_str(&format!("The move played: it {}.\n", i.phrase(v.mine, VerbForm::Third)));
     }
-    let better = r.best.as_ref().is_some_and(|b| b.uci != r.played.uci);
-    if let Some(i) = r.best_idea.as_ref().filter(|i| better && !i.is_vague()) {
-        ideas.push_str(&format!("The better move: it {}.\n", i.phrase(v.mine, VerbForm::Third)));
+    if let Some(i) = r.best_idea.as_ref().filter(|i| better(r) && !i.is_vague()) {
+        ideas.push_str(&format!("{}: it {}.\n", words::capitalize(top), i.phrase(v.mine, VerbForm::Third)));
     }
-    if let Some(alt) = close_choice(r).and_then(|c| c.idea.as_ref()) {
+    let alt = close_choice(r).filter(|c| !better(r) || r.best.as_ref().is_none_or(|b| b.uci != c.uci));
+    if let Some(alt) = alt.and_then(|c| c.idea.as_ref()) {
         ideas.push_str(&format!(
             "Another move was about as good, with a different plan: to {}.\n",
             alt.phrase(v.mine, VerbForm::Base)
@@ -705,36 +704,66 @@ fn kind_words(r: &ExplainRequest, v: &Voice) -> String {
     v.fill(&format!("{{Your}} move was {what}."))
 }
 
-/// Each move of `line` (UCI or SAN) played from `start`: the position before
-/// it, the move, the move before it and what it is for, judged with the rest
-/// of the line.
-fn walk_line(start: &Chess, line: &[String]) -> Vec<(Chess, shakmaty::Move, Option<shakmaty::Move>, Option<MoveIdea>)> {
+/// Whether the engine's first choice differs from the move played.
+fn better(r: &ExplainRequest) -> bool {
+    r.best.as_ref().is_some_and(|b| b.uci != r.played.uci)
+}
+
+/// One move of a line shown to a model: the position before it, the move,
+/// the move before it and what it is for.
+struct Step {
+    pos: Chess,
+    mv: shakmaty::Move,
+    previous: Option<shakmaty::Move>,
+    idea: Option<MoveIdea>,
+}
+
+/// Each move of `line` (UCI or SAN) played from `start`, its idea judged
+/// with the rest of the line. `first` is the idea of the first move when the
+/// request already knows it (it saw the move before, so it can tell taking
+/// back from winning a piece).
+fn walk_line(start: &Chess, line: &[String], first: Option<&MoveIdea>) -> Vec<Step> {
     let mut pos = start.clone();
     let mut previous = None;
     let mut out = Vec::new();
     for (k, mv) in line.iter().enumerate() {
         let Some(m) = words::parse_any(&pos, mv) else { break };
-        let idea = crate::ideas::idea_of(&pos, mv, &line[k + 1..], previous);
-        out.push((pos.clone(), m, previous, idea));
+        let idea = match (k, first) {
+            (0, Some(i)) => Some(i.clone()),
+            _ => crate::ideas::idea_of(&pos, mv, &line[k + 1..], previous),
+        };
+        out.push(Step { pos: pos.clone(), mv: m, previous, idea });
         pos.play_unchecked(m);
         previous = Some(m);
     }
     out
 }
 
+/// The two lines a model is shown: the move played and what follows, and
+/// the engine's first choice (empty when that was the move played).
+fn shown_lines(r: &ExplainRequest) -> Option<[Vec<Step>; 2]> {
+    let (start, _) = plain_context(r)?;
+    let mut played = vec![r.played.uci.clone()];
+    played.extend(r.refutation.iter().cloned());
+    let played = walk_line(&start, &played, r.played_idea.as_ref());
+    let best = if better(r) { walk_line(&start, &r.best_line, r.best_idea.as_ref()) } else { Vec::new() };
+    Some([played, best])
+}
+
 /// A line move by move for the model: what each move does, and its idea
 /// when that says more than the move itself.
-fn line_story(start: &Chess, line: &[String], reader: Color) -> Vec<String> {
-    walk_line(start, line)
-        .into_iter()
-        .map(|(pos, m, previous, idea)| {
-            let said = words::describe_move(&pos, m, reader, previous, Form::Narrate);
-            let mine = pos.turn() == reader;
-            match idea {
+fn line_story(steps: &[Step], reader: Color) -> Vec<String> {
+    steps
+        .iter()
+        .map(|s| {
+            let said = words::describe_move(&s.pos, s.mv, reader, s.previous, Form::Narrate);
+            let mine = s.pos.turn() == reader;
+            match &s.idea {
                 Some(i)
                     if !i.is_vague()
-                        && !matches!(i, MoveIdea::TakeBack { .. })
-                        && !(matches!(i, MoveIdea::Check { .. }) && said.contains("Check")) =>
+                        && !(matches!(i, MoveIdea::TakeBack { .. }) && said.contains(" back"))
+                        && !(matches!(i, MoveIdea::Check { .. }) && said.contains("Check!"))
+                        && !(matches!(i, MoveIdea::Checkmate) && said.contains("Checkmate!")) =>
                 {
                     format!("{said} The idea: to {}.", i.phrase(mine, VerbForm::Base))
                 }
@@ -749,6 +778,12 @@ fn fact_words(r: &ExplainRequest, v: &Voice) -> Vec<String> {
     let ctx = plain_context(r);
     let in_words = |mv: &str| ctx.as_ref().and_then(|(pos, reader)| move_words(pos, *reader, mv, Form::Infinitive));
     let names = |ps: &[PieceOn]| list(ps.iter().map(|t| t.piece.name().to_owned()).collect());
+    let mates_now = r.facts.iter().any(|f| matches!(f, Fact::ForcesMate { mate_in: 0 | 1, .. }));
+    let worst_alt = r
+        .facts
+        .iter()
+        .filter(|f| matches!(f, Fact::AlternativeFails { .. }))
+        .max_by(|a, b| alt_drop(a).total_cmp(&alt_drop(b)));
     r.facts
         .iter()
         .filter_map(|f| {
@@ -789,7 +824,7 @@ fn fact_words(r: &ExplainRequest, v: &Voice) -> Vec<String> {
                     names(targets)
                 ),
                 Fact::LosesMaterial { pawns, .. } => {
-                    format!("Following the moves after this one, {{you}} end up {} down.", material(*pawns))
+                    format!("Following the moves after this one, {{you}} lose {}.", material(*pawns))
                 }
                 Fact::MissedMaterial { recapture: true, won, .. } => format!(
                     "{{They}} had just taken something, and the better move takes back {{their}} {}.",
@@ -797,8 +832,9 @@ fn fact_words(r: &ExplainRequest, v: &Voice) -> Vec<String> {
                 ),
                 Fact::MissedMaterial { pawns, .. } => format!("The better move wins {}.", material(*pawns)),
                 Fact::WinsMaterial { pawns, .. } => {
-                    format!("Following the moves after this one, {{you}} come out {} ahead.", material(*pawns))
+                    format!("Following the moves after this one, {{you}} win {}.", material(*pawns))
                 }
+                Fact::OnlyMove { found: true, .. } if mates_now => return None,
                 Fact::OnlyMove { found: true, .. } => {
                     "This was the only move that held {your} position together.".to_owned()
                 }
@@ -806,6 +842,10 @@ fn fact_words(r: &ExplainRequest, v: &Voice) -> Vec<String> {
                     "Only one move held {your} position together here, and this wasn't it.".to_owned()
                 }
                 Fact::AlternativeFails { alternative, loses_pawns, allows_mate_in, .. } => {
+                    // Only the alternative that goes worst, as the templates do.
+                    if !worst_alt.is_some_and(|w| std::ptr::eq(w, f)) {
+                        return None;
+                    }
                     let alt = in_words(alternative)?;
                     let why = match (allows_mate_in, loses_pawns) {
                         (Some(0 | 1), _) => "it lets {them} checkmate {you_obj}".to_owned(),
@@ -876,6 +916,14 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
         }
     }
 
+    // The ideas of every move in the lines a model is shown.
+    let shown: Vec<MoveIdea> = shown_lines(r)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|s| s.idea)
+        .collect();
+
     // Checkmate only when the request has one.
     let mate_known = r.facts.iter().any(|f| {
         matches!(
@@ -885,7 +933,7 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
                 | Fact::ForcesMate { .. }
                 | Fact::AlternativeFails { allows_mate_in: Some(_), .. }
         )
-    }) || all_ideas(r).any(|i| matches!(i, MoveIdea::Checkmate | MoveIdea::StopMate))
+    }) || all_ideas(r).chain(&shown).any(|i| matches!(i, MoveIdea::Checkmate | MoveIdea::StopMate))
         || r.candidates.iter().any(|c| c.line.iter().any(|m| m.ends_with('#')))
         || r.refutation.iter().chain(&r.best_line).any(|m| m.ends_with('#'));
     if !mate_known && tokens.iter().any(|t| matches!(t.to_lowercase().as_str(), "checkmate" | "checkmates" | "mate" | "mates")) {
@@ -893,7 +941,7 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
     }
 
     // Pieces: only ones that move, are taken or are named in the facts.
-    let involved = involved_pieces(r);
+    let involved = involved_pieces(r, &shown);
     for kind in [PieceKind::Pawn, PieceKind::Knight, PieceKind::Bishop, PieceKind::Rook, PieceKind::Queen] {
         let name = kind.name();
         let named = lower
@@ -912,7 +960,7 @@ fn all_ideas(r: &ExplainRequest) -> impl Iterator<Item = &MoveIdea> {
     r.played_idea.iter().chain(&r.best_idea).chain(r.candidates.iter().filter_map(|c| c.idea.as_ref()))
 }
 
-fn involved_pieces(r: &ExplainRequest) -> Vec<PieceKind> {
+fn involved_pieces(r: &ExplainRequest, shown: &[MoveIdea]) -> Vec<PieceKind> {
     let mut out: Vec<PieceKind> = vec![PieceKind::King];
     let mut add = |k: PieceKind| {
         if !out.contains(&k) {
@@ -926,13 +974,10 @@ fn involved_pieces(r: &ExplainRequest) -> Vec<PieceKind> {
         played.extend(r.refutation.iter().cloned());
         let mut lines: Vec<&[String]> = vec![&played, &r.best_line];
         lines.extend(r.candidates.iter().map(|c| c.line.as_slice()));
-        for (n, line) in lines.into_iter().enumerate() {
-            for (_, m, _, idea) in walk_line(&start, line) {
-                // The model is told the idea of each move in the two main
-                // lines, so the pieces those ideas name count.
-                if n < 2 {
-                    idea.iter().flat_map(|i| i.pieces()).for_each(&mut add);
-                }
+        for line in lines {
+            let mut pos = start.clone();
+            for mv in line {
+                let Some(m) = words::parse_any(&pos, mv) else { break };
                 add(m.role().into());
                 if let Some(c) = m.capture() {
                     add(c.into());
@@ -943,6 +988,7 @@ fn involved_pieces(r: &ExplainRequest) -> Vec<PieceKind> {
                 if m.is_castle() {
                     add(Role::Rook.into());
                 }
+                pos.play_unchecked(m);
             }
         }
     }
@@ -979,7 +1025,9 @@ fn involved_pieces(r: &ExplainRequest) -> Vec<PieceKind> {
             _ => {}
         }
     }
-    for idea in all_ideas(r) {
+    // The model is told the idea of each move in the lines it is shown, so the
+    // pieces those ideas name count too.
+    for idea in all_ideas(r).chain(shown) {
         idea.pieces().into_iter().for_each(&mut add);
         if matches!(idea, MoveIdea::PushFreePawn | MoveIdea::Promote { .. }) {
             add(PieceKind::Queen);
@@ -1185,6 +1233,7 @@ pub fn material(pawns: i32) -> String {
         5 => "a rook's worth of material".into(),
         6 => "two pieces' worth of material".into(),
         9 => "a queen's worth of material".into(),
+        7 => "more than a rook's worth of material".into(),
         n if n >= 8 => "a lot of material".into(),
         n => format!("{n} pawns' worth of material"),
     }
@@ -1396,17 +1445,75 @@ mod tests {
         assert!(mp.instructions.contains("700"), "{}", mp.instructions);
         assert!(mp.instructions.contains("yourself"), "{}", mp.instructions);
         // The line after the move shows why it fails, idea by idea.
-        assert!(mp.prompt.contains("The idea: to give checkmate."), "{}", mp.prompt);
-        // A model that only repeats the prompt passes the checker.
-        for line in mp.prompt.lines() {
-            let said = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-').trim();
-            assert!(check_plain(&req, said).is_empty(), "{said}: {:?}", check_plain(&req, said));
-        }
+        assert!(mp.prompt.contains("Checkmate!"), "{}", mp.prompt);
+        assert!(mp.prompt.contains("The idea: to go after"), "{}", mp.prompt);
+        prompt_passes_the_checker(&req);
 
         // Told from the other side, the same facts are the opponent's.
         let theirs = model_prompt(&req.clone().for_player(Some(Side::White)));
         assert!(theirs.prompt.contains("Their move was a blunder"), "{}", theirs.prompt);
         assert!(theirs.prompt.contains("can checkmate them"), "{}", theirs.prompt);
+    }
+
+    /// A model that only repeats the prompt must pass the checker.
+    fn prompt_passes_the_checker(req: &ExplainRequest) -> String {
+        let mp = model_prompt(req);
+        for line in mp.prompt.lines() {
+            let said = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-').trim();
+            assert!(check_plain(req, said).is_empty(), "{said}: {:?}\n{}", check_plain(req, said), mp.prompt);
+        }
+        mp.prompt
+    }
+
+    #[test]
+    fn model_prompt_tells_taking_back_from_winning() {
+        // Taking back is not winning a piece, in the move played...
+        let j = judged(
+            "1. e4 d5 2. exd5 Qxd5 *",
+            3,
+            analysis(vec![(Score::Cp(0), vec!["d8d5", "b1c3"])]),
+            analysis(vec![(Score::Cp(0), vec!["b1c3", "d5a5"])]),
+        );
+        let p = prompt_passes_the_checker(&ExplainRequest::from_judgement(&j, None));
+        assert!(p.contains("The idea: to take back their pawn."), "{p}");
+        assert!(!p.contains("to win their pawn"), "{p}");
+        // ...and in the better line.
+        let j = judged(
+            "1. e4 d5 2. exd5 a6 *",
+            3,
+            analysis(vec![(Score::Cp(0), vec!["d8d5", "b1c3"])]),
+            analysis(vec![(Score::Cp(150), vec!["c2c4", "b7b5"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, None);
+        assert!(req.verdict.is_error());
+        let p = prompt_passes_the_checker(&req);
+        assert!(p.contains("What happens after the better move:"), "{p}");
+        assert!(!p.contains("to win their pawn"), "{p}");
+    }
+
+    #[test]
+    fn model_prompt_ideas_inside_the_lines_pass_the_checker() {
+        // The reply stops a checkmate threat: the checker must allow the word.
+        let j = judged(
+            "1. e4 e5 2. Bc4 Nc6 3. Qh5 *",
+            4,
+            analysis(vec![(Score::Cp(30), vec!["d1h5", "g7g6"])]),
+            analysis(vec![(Score::Cp(-30), vec!["g7g6", "h5f3"])]),
+        );
+        let p = prompt_passes_the_checker(&ExplainRequest::from_judgement(&j, None));
+        assert!(p.contains("checkmate threat"), "{p}");
+        // A good move: the engine's line is its first choice, not a correction.
+        assert!(!p.contains("better move"), "{p}");
+
+        // A free pawn in the line names a queen.
+        let j = judged(
+            "[FEN \"7k/7p/8/8/8/8/P7/K7 w - - 0 40\"]\n\n40. Kb2 *",
+            0,
+            analysis(vec![(Score::Cp(0), vec!["a1b2", "h7h5"])]),
+            analysis(vec![(Score::Cp(0), vec!["h7h5", "a2a4"])]),
+        );
+        let p = prompt_passes_the_checker(&ExplainRequest::from_judgement(&j, None));
+        assert!(p.contains("becoming a queen"), "{p}");
     }
 
     #[test]
