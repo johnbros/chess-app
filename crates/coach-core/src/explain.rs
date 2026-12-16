@@ -513,7 +513,8 @@ fn tip(r: &ExplainRequest) -> Option<String> {
     let fork = r.facts.iter().any(|f| matches!(f, Fact::AllowsFork { .. }));
     let recapture = r.facts.iter().any(|f| matches!(f, Fact::MissedMaterial { recapture: true, .. }));
     let text = match (r.kind, r.miss, mine) {
-        (MomentKind::CloseChoice, _, _) => {
+        (MomentKind::CloseChoice, _, false) => return None,
+        (MomentKind::CloseChoice, _, true) => {
             "When two moves are about as good, pick the plan you understand and keep following it."
         }
         (MomentKind::GreatFind | MomentKind::GoodMove, _, _) => return None,
@@ -715,7 +716,7 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
                 | Fact::ForcesMate { .. }
                 | Fact::AlternativeFails { allows_mate_in: Some(_), .. }
         )
-    }) || r.played_idea == Some(MoveIdea::Checkmate)
+    }) || all_ideas(r).any(|i| matches!(i, MoveIdea::Checkmate | MoveIdea::StopMate))
         || r.candidates.iter().any(|c| c.line.iter().any(|m| m.ends_with('#')))
         || r.refutation.iter().chain(&r.best_line).any(|m| m.ends_with('#'));
     if !mate_known && tokens.iter().any(|t| matches!(t.to_lowercase().as_str(), "checkmate" | "checkmates" | "mate" | "mates")) {
@@ -737,6 +738,11 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
 }
 
 /// Every piece kind the request's moves and facts involve.
+/// The ideas of the move played, the better move and the candidates.
+fn all_ideas(r: &ExplainRequest) -> impl Iterator<Item = &MoveIdea> {
+    r.played_idea.iter().chain(&r.best_idea).chain(r.candidates.iter().filter_map(|c| c.idea.as_ref()))
+}
+
 fn involved_pieces(r: &ExplainRequest) -> Vec<PieceKind> {
     let mut out: Vec<PieceKind> = vec![PieceKind::King];
     let mut add = |k: PieceKind| {
@@ -802,7 +808,8 @@ fn involved_pieces(r: &ExplainRequest) -> Vec<PieceKind> {
             _ => {}
         }
     }
-    for idea in r.played_idea.iter().chain(&r.best_idea).chain(r.candidates.iter().filter_map(|c| c.idea.as_ref())) {
+    for idea in all_ideas(r) {
+        idea.pieces().into_iter().for_each(&mut add);
         if matches!(idea, MoveIdea::PushFreePawn | MoveIdea::Promote { .. }) {
             add(PieceKind::Queen);
         }
@@ -1207,5 +1214,31 @@ mod tests {
         assert!(mp.prompt.contains(&mp.draft.text));
         assert!(mp.instructions.contains("700"), "{}", mp.instructions);
         assert!(!mp.instructions.is_empty() && !mp.prompt.is_empty());
+    }
+
+    #[test]
+    fn checker_accepts_the_templates_own_drafts() {
+        // A good move that protects a piece that never moves in any line.
+        let j = judged(
+            "[FEN \"1r4k1/8/8/1B6/8/2P5/8/4K3 w - - 0 30\"]\n\n30. c4 *",
+            0,
+            analysis(vec![(Score::Cp(150), vec!["c3c4", "g8f7"])]),
+            analysis(vec![(Score::Cp(-150), vec!["g8f7", "e1d2"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, None);
+        let draft = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(draft.contains("bishop"), "{draft}");
+        assert!(check_plain(&req, &draft).is_empty(), "{draft}: {:?}", check_plain(&req, &draft));
+
+        // A good move that stops a checkmate threat, with no mating line.
+        let j = judged(
+            "1. e4 e5 2. Qh5 Nc6 3. Bc4 g6 *",
+            5,
+            analysis(vec![(Score::Cp(-20), vec!["g7g6", "h5f3"])]),
+            analysis(vec![(Score::Cp(20), vec!["h5f3", "g8f6"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, None);
+        let draft = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(check_plain(&req, &draft).is_empty(), "{draft}: {:?}", check_plain(&req, &draft));
     }
 }

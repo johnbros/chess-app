@@ -96,6 +96,26 @@ impl MoveIdea {
         matches!(self, MoveIdea::Improve { .. })
     }
 
+    /// The pieces the idea names, so a checker knows they are involved.
+    pub fn pieces(&self) -> Vec<PieceKind> {
+        match self {
+            MoveIdea::Promote { to: a }
+            | MoveIdea::TakeBack { piece: a }
+            | MoveIdea::Escape { piece: a }
+            | MoveIdea::Check { with: a }
+            | MoveIdea::Develop { piece: a }
+            | MoveIdea::Improve { piece: a } => vec![*a],
+            MoveIdea::Trade { give: a, get: b }
+            | MoveIdea::GiveUp { give: a, get: b }
+            | MoveIdea::WinPiece { piece: a, with: b }
+            | MoveIdea::Protect { piece: a, with: b }
+            | MoveIdea::Attack { target: a, with: b } => vec![*a, *b],
+            MoveIdea::PushFreePawn | MoveIdea::Center => vec![PieceKind::Pawn],
+            MoveIdea::Castle => vec![PieceKind::Rook],
+            MoveIdea::Checkmate | MoveIdea::GetOutOfCheck | MoveIdea::StopMate | MoveIdea::ActivateKing => vec![],
+        }
+    }
+
     /// The idea in plain words. `mine` is true when the reader made the
     /// move ("your knight"), false when the opponent did ("their knight").
     pub fn phrase(&self, mine: bool, form: VerbForm) -> String {
@@ -181,11 +201,14 @@ pub fn move_idea(pos: &Chess, mv: Move, line: &[String], previous: Option<Move>)
         }
         // Follow the captures on that square through the line to see what
         // the swap comes to for the mover.
-        let taken_back = line
-            .first()
-            .and_then(|u| parse_uci(&after, u))
-            .is_some_and(|r| r.is_capture() && r.to() == mv.to());
-        let net = exchange_net(&after, mv.to(), line) + value(victim);
+        // With no line to go by, a piece they attack counts as taken back.
+        let (taken_back, net) = match line.first().and_then(|u| parse_uci(&after, u)) {
+            Some(r) => (r.is_capture() && r.to() == mv.to(), exchange_net(&after, mv.to(), line) + value(victim)),
+            None => {
+                let attacked = after.board().attacks_to(mv.to(), !me, after.board().occupied()).any();
+                (attacked, value(victim) - if attacked { value(role) } else { 0 })
+            }
+        };
         return if !taken_back || net >= 1 {
             MoveIdea::WinPiece { piece: victim.into(), with: role.into() }
         } else if net <= -1 && value(role) > value(victim) {
@@ -402,6 +425,8 @@ mod tests {
         let given = idea(fen, "Qxd7+", &["Kxd7"]);
         assert_eq!(given, MoveIdea::GiveUp { give: PieceKind::Queen, get: PieceKind::Pawn });
         assert_eq!(given.phrase(false, VerbForm::Third), "gives up their queen for your pawn");
+        // No line: the king can take the queen, so it is still given up.
+        assert_eq!(idea(fen, "Qxd7+", &[]), MoveIdea::GiveUp { give: PieceKind::Queen, get: PieceKind::Pawn });
     }
 
     #[test]

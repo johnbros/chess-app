@@ -81,13 +81,17 @@ struct EngineTests {
         #expect(model.selectedMoment != nil)
         #expect(model.moments.allSatisfy { model.explanation(for: $0) != nil })
 
-        // Saying which side you were rewords the explanations.
+        // Saying which side you were rewords the explanations: Black's
+        // blunder, read by White, is told as "they".
+        let blunder = try #require(model.moments.first { $0.judgement.mover == .black && $0.kind == .miss })
+        #expect(model.explanation(for: blunder)?.text.hasPrefix("This lets them checkmate you.") == true)
         model.setPlayer(.white)
-        for _ in 0..<200 where model.moments.contains(where: { model.explanation(for: $0) == nil }) {
+        #expect(model.player == .white)
+        for _ in 0..<200 {
+            if model.explanation(for: blunder)?.text.hasPrefix("This lets you checkmate them.") == true { break }
             try await Task.sleep(for: .milliseconds(25))
         }
-        #expect(model.player == .white)
-        #expect(model.moments.allSatisfy { model.explanation(for: $0) != nil })
+        #expect(model.explanation(for: blunder)?.text.hasPrefix("This lets you checkmate them.") == true)
 
         model.pgnText = "this is not a game"
         await model.reviewNow()

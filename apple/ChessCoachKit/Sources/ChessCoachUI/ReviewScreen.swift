@@ -348,7 +348,6 @@ struct PlayersLine: View {
     }
 }
 
-/// Players, result, opening, who was ahead, and each side's mistakes.
 /// Which side the player was, so the coach can talk about the other side's
 /// moves as "they".
 struct WhoWereYou: View {
@@ -373,6 +372,7 @@ struct WhoWereYou: View {
     }
 }
 
+/// Players, result, opening, who was ahead, and each side's mistakes.
 public struct GameSummaryView: View {
     public let review: GameReview
     public var onNewGame: (() -> Void)?

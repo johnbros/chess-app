@@ -157,6 +157,8 @@ public final class ReviewModel {
         func current() -> Bool { mine == generation }
 
         let pgn = pgnText
+        // A new game: whose side the player was is asked again.
+        player = nil
         explanations = [:]
         moments = []
         review = nil
