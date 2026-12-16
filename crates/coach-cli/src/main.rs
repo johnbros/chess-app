@@ -54,6 +54,14 @@ enum Command {
         /// each explained moment, to try the prompt with a model by hand.
         #[arg(long, conflicts_with = "json")]
         model_prompt: bool,
+        /// Folder with Maia networks (maia-1100.pb.gz, ...; see
+        /// scripts/fetch-maia.sh), used to say how players at --level (or
+        /// the players' ratings) would play each mistake.
+        #[arg(long, default_value = "nets")]
+        maia: PathBuf,
+        /// Don't use Maia even if its networks are there.
+        #[arg(long)]
+        no_maia: bool,
         #[command(flatten)]
         engine: EngineArgs,
     },
@@ -238,28 +246,47 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Review { pgn, side, moments, deepen, you, json, model_prompt, engine } => {
+        Command::Review { pgn, side, moments, deepen, you, json, model_prompt, maia, no_maia, engine } => {
             let text = if pgn.as_os_str() == "-" {
                 std::io::read_to_string(std::io::stdin())?
             } else {
                 std::fs::read_to_string(&pgn).with_context(|| format!("reading {}", pgn.display()))?
             };
             let game = Game::from_pgn(&text)?;
+            // The reader's level: --level, else the rating of the side
+            // they played, else the average of both players' ratings.
+            let header_level = |s: Side| game.headers.elo(s.into());
+            let reader_level = engine.level.or(you.and_then(|y| header_level(Side::from(y)))).or_else(|| {
+                match (header_level(Side::White), header_level(Side::Black)) {
+                    (Some(a), Some(b)) => Some(((u32::from(a) + u32::from(b)) / 2) as u16),
+                    (a, b) => a.or(b),
+                }
+            });
             let options = ReviewOptions {
                 limits: engine.limits(),
                 multipv: engine.multipv(),
                 key_moments: moments,
                 side: side.map(Side::from),
                 deepen: deepen.map(SearchLimits::depth),
+                level: reader_level,
             };
             let mut eng = engine.open()?;
             let show_progress = std::io::stderr().is_terminal();
-            let review = review::review_game(eng.as_mut(), &game, &options, &mut |done, total| {
+            let mut live = review::LiveReview::from_game(&game, options);
+            if !no_maia && maia.is_dir() {
+                let model = coach_core::HumanModel::load_dir(&maia)
+                    .with_context(|| format!("loading Maia networks from {}", maia.display()))?;
+                if !model.is_empty() {
+                    live.set_human(std::sync::Arc::new(model));
+                }
+            }
+            live.analyse_all(eng.as_mut(), &mut |done, total| {
                 if show_progress {
                     eprint!("\ranalysing position {done}/{total}");
                     let _ = std::io::stderr().flush();
                 }
             })?;
+            let review = live.finish(eng.as_mut())?;
             if show_progress {
                 eprintln!();
             }
@@ -1105,8 +1132,47 @@ fn print_moment(m: &MoveJudgement, explanation: Option<&Explanation>) {
     {
         println!("    Better: {}   line: {}", best.san, m.best_line.join(" "));
     }
+    if let Some(s) = &m.best_story
+        && m.best.is_some()
+        && s.value() != 0
+    {
+        println!("    ...which comes to: {}", outcome_line(s));
+    }
     if !m.refutation.is_empty() && m.verdict.is_error() {
         println!("    What happens after {}: {}", m.played.san, m.refutation.join(" "));
+        if let Some(s) = &m.played_story {
+            println!("    ...which comes to: {}", outcome_line(s));
+        }
+    }
+    if m.stake > 0 {
+        println!("    Gives away: {} compared with the better move", stake_words(m.stake));
+    }
+    if !m.game_next.is_empty() && m.verdict.is_error() {
+        let punished = match m.punished_in_game {
+            Some(true) => " (took advantage)",
+            Some(false) => " (didn't take advantage)",
+            None => "",
+        };
+        println!("    In the game: {}{punished}", m.game_next.join(" "));
+    }
+    if let Some(h) = &m.human {
+        let approx = if h.pick.approximate { ", approximated" } else { "" };
+        let mut parts = vec![format!("played by {:.0}%", h.played_chance * 100.0)];
+        if let Some(f) = h.find_chance {
+            parts.push(format!("better move found by {:.0}%", f * 100.0));
+        }
+        if let Some(p) = h.punish_chance {
+            parts.push(format!("punished by {:.0}%", p * 100.0));
+        }
+        println!(
+            "    Players rated ~{} (Maia {}{approx}): {}",
+            h.pick.level,
+            h.pick.model_rating,
+            parts.join(", ")
+        );
+        if let Some(l) = &h.likely_line {
+            println!("    Likely at that level: {}  ...{}", l.san.join(" "), outcome_line(l));
+        }
     }
     for f in &m.facts {
         println!("    - {}", describe(f));
@@ -1126,6 +1192,26 @@ fn print_moment(m: &MoveJudgement, explanation: Option<&Explanation>) {
             println!("    Tip: {tip}");
         }
     }
+}
+
+/// What a line comes to, from the mover's side, for the text report.
+fn outcome_line(s: &coach_core::LineStory) -> String {
+    let (me, them) = (s.side.name(), s.side.other().name());
+    let words = coach_core::story::outcome_words(s)
+        .replace("{you} win ", &format!("{me} wins "))
+        .replace("{you} lose ", &format!("{me} loses "))
+        .replace("and come out", "and comes out")
+        .replace("{they} checkmate {you_obj}", &format!("{them} checkmates {me}"))
+        .replace("{you} checkmate {them}", &format!("{me} checkmates {them}"));
+    let end = match s.end {
+        coach_core::LineEnd::Unfinished => " (line not finished)",
+        _ => "",
+    };
+    format!("{words}{end}")
+}
+
+fn stake_words(stake: i32) -> String {
+    if stake >= 100 { "checkmate".into() } else { coach_core::explain::material(stake) }
 }
 
 fn show(s: Score) -> String {

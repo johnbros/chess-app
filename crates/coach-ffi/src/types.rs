@@ -10,9 +10,11 @@ use coach_core::engine as ce;
 use coach_core::explain as cx;
 use coach_core::facts as cf;
 use coach_core::game as cg;
+use coach_core::human as ch;
 use coach_core::ideas as ci;
 use coach_core::openings as co;
 use coach_core::review as cr;
+use coach_core::story as cs;
 
 // ---------- small enums ----------
 
@@ -741,6 +743,145 @@ impl From<MoveRef> for cr::MoveRef {
     }
 }
 
+/// How a line of moves ends.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Enum)]
+pub enum LineEnd {
+    /// Someone is checkmated.
+    Checkmate,
+    /// Captures happened and things calmed down with material changed.
+    MaterialChanged,
+    /// Captures happened and things calmed down with material level.
+    Trade,
+    /// Nothing was captured: a quiet line, shown a few moves deep.
+    Quiet,
+    /// The line stopped before things calmed down.
+    Unfinished,
+}
+
+impl From<cs::LineEnd> for LineEnd {
+    fn from(e: cs::LineEnd) -> Self {
+        match e {
+            cs::LineEnd::Checkmate => LineEnd::Checkmate,
+            cs::LineEnd::MaterialChanged => LineEnd::MaterialChanged,
+            cs::LineEnd::Trade => LineEnd::Trade,
+            cs::LineEnd::Quiet => LineEnd::Quiet,
+            cs::LineEnd::Unfinished => LineEnd::Unfinished,
+        }
+    }
+}
+
+impl From<LineEnd> for cs::LineEnd {
+    fn from(e: LineEnd) -> Self {
+        match e {
+            LineEnd::Checkmate => cs::LineEnd::Checkmate,
+            LineEnd::MaterialChanged => cs::LineEnd::MaterialChanged,
+            LineEnd::Trade => cs::LineEnd::Trade,
+            LineEnd::Quiet => cs::LineEnd::Quiet,
+            LineEnd::Unfinished => cs::LineEnd::Unfinished,
+        }
+    }
+}
+
+/// A line of moves followed until something concrete settles, and what it
+/// comes to in material for `side`.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LineStory {
+    pub side: Side,
+    pub san: Vec<String>,
+    pub uci: Vec<String>,
+    pub end: LineEnd,
+    /// Material change for `side`, in pawns.
+    pub material: i32,
+    pub won: Vec<PieceKind>,
+    pub lost: Vec<PieceKind>,
+    /// Who is checkmated at the end, if anyone.
+    pub mated: Option<Side>,
+}
+
+impl From<cs::LineStory> for LineStory {
+    fn from(l: cs::LineStory) -> Self {
+        LineStory {
+            side: l.side.into(),
+            san: l.san,
+            uci: l.uci,
+            end: l.end.into(),
+            material: l.material,
+            won: map(l.won),
+            lost: map(l.lost),
+            mated: l.mated.map(Into::into),
+        }
+    }
+}
+
+impl From<LineStory> for cs::LineStory {
+    fn from(l: LineStory) -> Self {
+        cs::LineStory {
+            side: l.side.into(),
+            san: l.san,
+            uci: l.uci,
+            end: l.end.into(),
+            material: l.material,
+            won: map(l.won),
+            lost: map(l.lost),
+            mated: l.mated.map(Into::into),
+        }
+    }
+}
+
+/// How players at about a rating play a moment, from Maia.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct HumanView {
+    /// The rating asked about.
+    pub level: u16,
+    /// The rating of the network used.
+    pub model_rating: u16,
+    /// Softmax temperature applied (1.0 = the network as trained).
+    pub temperature: f32,
+    /// True when the level is below every network: a guess, not a trained model.
+    pub approximate: bool,
+    /// How likely players at this level are to play the move played.
+    pub played_chance: f32,
+    /// How likely they are to find the better move.
+    pub find_chance: Option<f32>,
+    /// For a move that gives something away: how likely the opponent is to
+    /// take advantage of it.
+    pub punish_chance: Option<f32>,
+    /// What players at this level would most likely play next (key moments).
+    pub likely_line: Option<LineStory>,
+}
+
+impl From<ch::HumanView> for HumanView {
+    fn from(h: ch::HumanView) -> Self {
+        HumanView {
+            level: h.pick.level,
+            model_rating: h.pick.model_rating,
+            temperature: h.pick.temperature,
+            approximate: h.pick.approximate,
+            played_chance: h.played_chance,
+            find_chance: h.find_chance,
+            punish_chance: h.punish_chance,
+            likely_line: h.likely_line.map(Into::into),
+        }
+    }
+}
+
+impl From<HumanView> for ch::HumanView {
+    fn from(h: HumanView) -> Self {
+        ch::HumanView {
+            pick: ch::HumanPick {
+                level: h.level,
+                model_rating: h.model_rating,
+                temperature: h.temperature,
+                approximate: h.approximate,
+            },
+            played_chance: h.played_chance,
+            find_chance: h.find_chance,
+            punish_chance: h.punish_chance,
+            likely_line: h.likely_line.map(Into::into),
+        }
+    }
+}
+
 /// The coach's judgement of one move.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct MoveJudgement {
@@ -773,6 +914,20 @@ pub struct MoveJudgement {
     pub candidates: Vec<Candidate>,
     /// What the move played is for.
     pub played_idea: Option<MoveIdea>,
+    /// The move played and the best reply, followed until it settles.
+    pub played_story: Option<LineStory>,
+    /// The better line, followed until it settles.
+    pub best_story: Option<LineStory>,
+    /// Pawns given away compared with the better move (100 for a mate).
+    pub stake: i32,
+    /// Engine loss in centipawns.
+    pub cp_loss: i32,
+    /// What actually happened next in the game (SAN), until it settled.
+    pub game_next: Vec<String>,
+    /// For a move that gave something away: did the opponent cash it in?
+    pub punished_in_game: Option<bool>,
+    /// How players at the reader's level play this moment.
+    pub human: Option<HumanView>,
 }
 
 impl From<cr::MoveJudgement> for MoveJudgement {
@@ -799,6 +954,13 @@ impl From<cr::MoveJudgement> for MoveJudgement {
             phase: j.phase.into(),
             candidates: map(j.candidates),
             played_idea: j.played_idea.map(Into::into),
+            played_story: j.played_story.map(Into::into),
+            best_story: j.best_story.map(Into::into),
+            stake: j.stake,
+            cp_loss: j.cp_loss,
+            game_next: j.game_next,
+            punished_in_game: j.punished_in_game,
+            human: j.human.map(Into::into),
         }
     }
 }
@@ -827,6 +989,13 @@ impl From<MoveJudgement> for cr::MoveJudgement {
             phase: j.phase.into(),
             candidates: map(j.candidates),
             played_idea: j.played_idea.map(Into::into),
+            played_story: j.played_story.map(Into::into),
+            best_story: j.best_story.map(Into::into),
+            stake: j.stake,
+            cp_loss: j.cp_loss,
+            game_next: j.game_next,
+            punished_in_game: j.punished_in_game,
+            human: j.human.map(Into::into),
         }
     }
 }
@@ -917,6 +1086,9 @@ pub struct ReviewOptions {
     pub side: Option<Side>,
     /// Look at the key moments again with these limits before finishing.
     pub deepen: Option<SearchLimits>,
+    /// The reader's rating, for how players at that level would play each
+    /// mistake (needs `LiveReview::set_human_players`).
+    pub level: Option<u16>,
 }
 
 impl From<cr::ReviewOptions> for ReviewOptions {
@@ -927,6 +1099,7 @@ impl From<cr::ReviewOptions> for ReviewOptions {
             key_moments: o.key_moments as u32,
             side: o.side.map(Into::into),
             deepen: o.deepen.map(Into::into),
+            level: o.level,
         }
     }
 }
@@ -939,6 +1112,7 @@ impl From<ReviewOptions> for cr::ReviewOptions {
             key_moments: o.key_moments as usize,
             side: o.side.map(Into::into),
             deepen: o.deepen.map(Into::into),
+            level: o.level,
         }
     }
 }
@@ -1060,6 +1234,12 @@ pub struct ExplainRequest {
     pub played_line_words: Vec<String>,
     /// The better line, the same way.
     pub best_line_words: Vec<String>,
+    pub played_story: Option<LineStory>,
+    pub best_story: Option<LineStory>,
+    pub stake: i32,
+    pub human: Option<HumanView>,
+    pub game_next: Vec<String>,
+    pub punished_in_game: Option<bool>,
 }
 
 impl From<cx::ExplainRequest> for ExplainRequest {
@@ -1092,6 +1272,12 @@ impl From<cx::ExplainRequest> for ExplainRequest {
             candidates: map(r.candidates),
             played_line_words: r.played_line_words,
             best_line_words: r.best_line_words,
+            played_story: r.played_story.map(Into::into),
+            best_story: r.best_story.map(Into::into),
+            stake: r.stake,
+            human: r.human.map(Into::into),
+            game_next: r.game_next,
+            punished_in_game: r.punished_in_game,
         }
     }
 }
@@ -1126,6 +1312,12 @@ impl From<ExplainRequest> for cx::ExplainRequest {
             candidates: map(r.candidates),
             played_line_words: r.played_line_words,
             best_line_words: r.best_line_words,
+            played_story: r.played_story.map(Into::into),
+            best_story: r.best_story.map(Into::into),
+            stake: r.stake,
+            human: r.human.map(Into::into),
+            game_next: r.game_next,
+            punished_in_game: r.punished_in_game,
         }
     }
 }

@@ -29,11 +29,17 @@ jobs:
           path: nets
           key: net-${{ hashFiles('vendor/Stockfish/src/evaluate.h') }}
       - run: scripts/fetch-net.sh
+      - name: Cache Maia networks
+        uses: actions/cache@v4
+        with:
+          path: nets/maia-*.pb.gz
+          key: maia-${{ hashFiles('scripts/fetch-maia.sh') }}
+      - run: scripts/fetch-maia.sh
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --release
       - name: Run the CLI on the samples
         run: |
-          cargo run --release -p coach-cli -- review samples/club-game.pgn --depth 10
+          cargo run --release -p coach-cli -- review samples/club-game.pgn --depth 10 --you white --level 750
           cargo run --release -p coach-cli -- report samples/games.pgn --depth 8
           cargo run --release -p coach-cli -- practice --file samples/practice-positions.txt --depth 10
           cargo run --release -p coach-cli -- lessons check lessons/ --depth 12

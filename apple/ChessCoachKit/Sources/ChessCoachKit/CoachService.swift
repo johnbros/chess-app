@@ -17,10 +17,14 @@ public struct ReviewProgress: Hashable, Sendable {
 /// background queue, and cancelling the calling task stops the search.
 public final class CoachService: Sendable {
     public let engine: CoachEngine
+    /// Maia, for how players at the reader's rating would play each
+    /// mistake. Nil when its networks weren't found.
+    public let humanPlayers: HumanPlayers?
     private let queue: DispatchQueue
 
-    private init(engine: CoachEngine, queue: DispatchQueue) {
+    private init(engine: CoachEngine, humanPlayers: HumanPlayers?, queue: DispatchQueue) {
         self.engine = engine
+        self.humanPlayers = humanPlayers
         self.queue = queue
     }
 
@@ -39,14 +43,16 @@ public final class CoachService: Sendable {
             if let hashMegabytes { try engine.setOption(name: "Hash", value: String(hashMegabytes)) }
             return engine
         }
-        return CoachService(engine: engine, queue: queue)
+        let players = try await run(on: queue) { HumanPlayersLocator.load() }
+        return CoachService(engine: engine, humanPlayers: players, queue: queue)
     }
 
     /// Uses an external UCI engine instead, e.g. a Stockfish binary.
     public static func uci(path: String) async throws -> CoachService {
         let queue = DispatchQueue(label: "chess-coach.engine", qos: .userInitiated)
         let engine = try await run(on: queue) { try CoachEngine.uci(path: path) }
-        return CoachService(engine: engine, queue: queue)
+        let players = try await run(on: queue) { HumanPlayersLocator.load() }
+        return CoachService(engine: engine, humanPlayers: players, queue: queue)
     }
 
     /// A sensible engine setup for this device: a few threads, more on Macs.
@@ -101,6 +107,9 @@ public final class CoachService: Sendable {
         progress: @escaping @Sendable (ReviewProgress) -> Void = { _ in }
     ) async throws -> GameReview {
         let live = try LiveReview.fromPgn(pgn: pgn, options: options)
+        if let humanPlayers, options.level != nil {
+            try live.setHumanPlayers(players: humanPlayers)
+        }
         try await perform { try $0.newGame() }
         let total = Int(try live.moveCount()) + 1
         var left = Int(try live.pending())

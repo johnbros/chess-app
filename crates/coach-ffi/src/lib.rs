@@ -183,6 +183,36 @@ pub fn network_file_name() -> String {
     coach_stockfish::network_name().to_owned()
 }
 
+// ---------- human players (Maia) ----------
+
+/// Maia networks that predict the moves human players make at a rating.
+/// Load once and share between reviews.
+#[derive(uniffi::Object)]
+pub struct HumanPlayers {
+    inner: Arc<coach_core::HumanModel>,
+}
+
+#[uniffi::export]
+impl HumanPlayers {
+    /// Load every `maia-NNNN.pb.gz` (or `.pb`) in `folder`.
+    #[uniffi::constructor]
+    pub fn load(folder: String) -> Result<Arc<Self>, CoachError> {
+        let model = coach_core::HumanModel::load_dir(std::path::Path::new(&folder))
+            .map_err(|e| CoachError::EngineNotReady { message: e.to_string() })?;
+        if model.is_empty() {
+            return Err(CoachError::EngineNotReady {
+                message: format!("no Maia networks in {folder}"),
+            });
+        }
+        Ok(Arc::new(HumanPlayers { inner: Arc::new(model) }))
+    }
+
+    /// The ratings of the networks loaded, lowest first.
+    pub fn ratings(&self) -> Vec<u16> {
+        self.inner.ratings()
+    }
+}
+
 // ---------- review ----------
 
 /// Depth 14, three lines per position, five key moments per side.
@@ -236,6 +266,14 @@ impl LiveReview {
         Ok(Arc::new(LiveReview {
             inner: Mutex::new(Some(live)),
         }))
+    }
+
+    /// Say how players at `ReviewOptions.level` would play each mistake.
+    pub fn set_human_players(&self, players: Arc<HumanPlayers>) -> Result<(), CoachError> {
+        self.with(|live| {
+            live.set_human(players.inner.clone());
+            Ok(())
+        })
     }
 
     /// Add the next move, in UCI ("e2e4") or SAN ("e4"). Throws if it isn't
