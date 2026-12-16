@@ -91,16 +91,26 @@ struct PlayScreenshots {
             Issue.record("the finished game has no review: \(describe(finished))")
         }
 
-        // A game in progress, as Black, with a piece picked up.
-        let playing = makeModel()
-        playing.sideChoice = .black
-        playing.chosenLevel = nil
-        playing.startNewGame()
-        try await until("the second game starts", model: playing) { playing.phase == .playing }
-        try await until("the bot's first move as White", model: playing) { playing.isPlayersTurn }
-        // Taking whatever's on offer, so the strips show taken pieces and
-        // the move list fills up.
-        try await play(["e7e5", "b8c6", "g8f6", "f8c5", "d7d6", "c8g4", "e8g8"], on: playing, takes: true)
+        // A game in progress, as Black, with a piece picked up. It takes
+        // whatever's on offer, so the strips show taken pieces and the move
+        // list fills up; if that ends the game (a mate either way), it
+        // tries again, and the last try plays just three quiet moves.
+        var playing = makeModel()
+        for attempt in 1...3 {
+            if attempt > 1 { playing.disappeared(); playing = makeModel() }
+            playing.sideChoice = .black
+            playing.chosenLevel = nil
+            playing.startNewGame()
+            try await until("game \(attempt) starts", model: playing) { playing.phase == .playing }
+            try await until("the bot's first move as White", model: playing) { playing.isPlayersTurn }
+            if attempt < 3 {
+                try await play(["e7e5", "b8c6", "g8f6", "f8c5", "d7d6", "c8g4", "e8g8"], on: playing, takes: true)
+            } else {
+                try await play(["e7e5", "b8c6", "g8f6"], on: playing)
+            }
+            if !playing.isOver { break }
+            print("The game in progress ended (\(playing.status)) after \(playing.moves.count) moves; trying again")
+        }
         if let from = playing.movable.sorted().first(where: { $0.name == "f8" }) ?? playing.movable.sorted().first {
             playing.tap(from)
         }
