@@ -55,6 +55,11 @@ public struct LearnScreen<PlayOut: View>: View {
             LessonDestination(learn: model, route: route, playOut: playOut)
         }
         .onChange(of: showsNotation, initial: true) { model.usesNotation = showsNotation }
+        .onChange(of: model.requestedLesson, initial: true) {
+            guard let request = model.requestedLesson else { return }
+            model.requestedLesson = nil
+            open = LessonRoute(id: request.id, step: request.step)
+        }
     }
 }
 

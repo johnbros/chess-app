@@ -100,7 +100,11 @@ Swift sees.
   falling back to templates). Its tests review the sample PGNs with the real
   engine. CI runs them on a GitHub-hosted Mac and builds for the iOS simulator.
 - `ChessCoachUI` has the screens, drawn in SwiftUI (the board too), and
-  `ChessCoachMac` is the Mac app (`swift run ChessCoachMac`). When the screens
+  `ChessCoachMac` is the Mac app (`swift run ChessCoachMac`). `CoachAppView`
+  ties them together: Home (your level, the unfinished game, the next lesson),
+  Learn, Practice, Play and your games, as tabs on iPhone and a sidebar on
+  the Mac, sharing one skill profile, one game library and one engine
+  (`CoachAppModel`). The iPhone app needs an Xcode project that shows it. When the screens
   change, CI renders them from a real review, Mac window and iPhone size, light
   and dark, as a build artifact.
 
