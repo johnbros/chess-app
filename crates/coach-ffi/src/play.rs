@@ -7,6 +7,7 @@
 //! (`state`, `play_move`, `resign`) answers at once while the bot or the
 //! review is searching on the engine's queue.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use coach_core::bot as cb;
@@ -90,8 +91,14 @@ pub struct PlayGame {
     review: Mutex<Option<cr::LiveReview>>,
     /// The review's analysis after its last search, for saving.
     progress: Mutex<cr::LiveProgress>,
-    /// One save at a time, from whichever thread.
+    /// One save at a time, from whichever thread. Why the last one
+    /// failed, if it did.
     saving: Mutex<Option<String>>,
+    /// The game's file has been written (or was there to resume).
+    saved_once: AtomicBool,
+    /// The game's file went after it was written: the player deleted the
+    /// game. It isn't written again.
+    deleted: AtomicBool,
 }
 
 fn play_error(e: cp::PlayError) -> CoachError {
@@ -286,9 +293,16 @@ impl PlayGame {
     }
 
     /// Why the last save failed, if it did (the game goes on in memory and
-    /// the next move tries again).
+    /// the next move tries again). Nil once the game was deleted: see
+    /// `was_deleted`.
     pub fn save_error(&self) -> Option<String> {
         lock(&self.saving).clone()
+    }
+
+    /// True once the player deleted this game from the list: it is no
+    /// longer saved (a move finishing afterwards doesn't bring it back).
+    pub fn was_deleted(&self) -> bool {
+        self.deleted.load(Ordering::SeqCst)
     }
 }
 
@@ -326,6 +340,7 @@ impl PlayGame {
             bot,
             play.review,
         );
+        game.saved_once.store(true, Ordering::SeqCst);
         Ok(Some(Arc::new(game)))
     }
 
@@ -363,6 +378,8 @@ impl PlayGame {
             review: Mutex::new(Some(live)),
             progress: Mutex::new(progress),
             saving: Mutex::new(None),
+            saved_once: AtomicBool::new(false),
+            deleted: AtomicBool::new(false),
         }
     }
 
@@ -394,9 +411,14 @@ impl PlayGame {
     }
 
     /// Write the game to the library. A failure is kept for `save_error`.
+    /// Holds the library's lock from reading the old file to writing the
+    /// new one, so a mark made meanwhile (recorded, the review) isn't lost.
     fn save(&self) {
         let mut saving = lock(&self.saving);
-        let game = {
+        if self.was_deleted() {
+            return;
+        }
+        let mut game = {
             let s = lock(&self.session);
             let bot = lock(&self.bot_saved).clone();
             let progress = lock(&self.progress).clone();
@@ -409,29 +431,42 @@ impl PlayGame {
                 Some(progress),
             )
         };
-        let mut game = game;
         let mut just_ended = game.is_finished();
-        if let Ok(old) = self.library.store.load(&self.id) {
-            // Ended elsewhere (a new game was started on another screen):
-            // don't bring it back.
-            if old.is_finished() && !game.is_finished() {
-                *saving = Some("this game was ended when another one started".into());
+        let mut locked = self.library.store.locked();
+        match locked.load(&self.id) {
+            Ok(old) => {
+                // Ended elsewhere (a new game was started on another
+                // screen): don't bring it back.
+                if old.is_finished() && !game.is_finished() {
+                    *saving = Some("this game was ended when another one started".into());
+                    return;
+                }
+                // Don't undo a mark made through the library meanwhile.
+                just_ended &= !old.is_finished();
+                game.recorded |= old.recorded;
+                game.ended = old.ended.or(game.ended);
+                if locked.store().has_review(&self.id)
+                    && let Some(play) = game.play.as_mut()
+                {
+                    play.review = None;
+                }
+            }
+            // Deleted from the list after it was first written (a bot move
+            // finishing afterwards, say): leave it deleted.
+            Err(cgs::StoreError::NotFound(_)) if self.saved_once.load(Ordering::SeqCst) => {
+                self.deleted.store(true, Ordering::SeqCst);
+                *saving = None;
                 return;
             }
-            // Don't undo a mark made through the library meanwhile.
-            just_ended &= !old.is_finished();
-            game.recorded |= old.recorded;
-            game.ended = old.ended.or(game.ended);
-            if self.library.store.has_review(&self.id)
-                && let Some(play) = game.play.as_mut()
-            {
-                play.review = None;
-            }
+            Err(_) => {}
         }
-        *saving = self.library.store.save(&game).err().map(|e| e.to_string());
-        if just_ended && saving.is_none() {
-            // Keep the list to the newest finished games.
-            self.library.store.prune(cgs::KEEP_FINISHED);
+        *saving = locked.save(&game).err().map(|e| e.to_string());
+        if saving.is_none() {
+            self.saved_once.store(true, Ordering::SeqCst);
+            if just_ended {
+                // Keep the list to the newest finished games against the bot.
+                locked.prune(cgs::GameKind::Played, cgs::KEEP_FINISHED);
+            }
         }
     }
 }
@@ -523,15 +558,20 @@ fn saved_game(
 
 /// End the library's unfinished game as resigned, keeping it for review.
 fn end_unfinished(store: &cgs::GameStore) {
-    let Some(old) = store.unfinished() else {
+    let locked = store.locked();
+    let Some(old) = locked
+        .games()
+        .into_iter()
+        .find(|g| g.kind == cgs::GameKind::Played && !g.is_finished())
+    else {
         return;
     };
     let Some(play) = old.play.clone() else {
-        let _ = store.delete(&old.id);
+        let _ = locked.delete(&old.id);
         return;
     };
     let Ok(mut s) = cp::PlaySession::from_record(&play.game) else {
-        let _ = store.delete(&old.id);
+        let _ = locked.delete(&old.id);
         return;
     };
     if s.over().is_none() {
@@ -546,7 +586,7 @@ fn end_unfinished(store: &cgs::GameStore) {
         play.review,
     );
     game.recorded = old.recorded;
-    let _ = store.save(&game);
+    let _ = locked.save(&game);
 }
 
 #[cfg(test)]
@@ -586,6 +626,37 @@ mod tests {
         assert!(ended.pgn.contains("1-0"), "{}", ended.pgn);
         let list = lib.list();
         assert_eq!(list[0].bot_level, Some(900));
+        let _ = std::fs::remove_dir_all(lib.store.dir());
+    }
+
+    /// A game deleted from the list while the bot thinks isn't brought back
+    /// by the move that finishes. Skipped without Maia's networks in nets/.
+    #[test]
+    fn a_deleted_game_stays_deleted() {
+        let nets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nets");
+        let Ok(players) = HumanPlayers::load(nets.into()) else {
+            eprintln!("no Maia networks in nets/: skipping");
+            return;
+        };
+        let lib = library("deleted");
+        let settings = PlaySettings {
+            player: Side::White,
+            level: 800,
+            teach: Vec::new(),
+            seed: 3,
+            review: crate::default_review_options(),
+        };
+        let game = PlayGame::new(lib.clone(), players.clone(), settings).unwrap();
+        game.play_move("e2e4".into()).unwrap();
+        assert!(lib.unfinished().is_some());
+        assert!(!game.was_deleted());
+
+        lib.delete(game.id()).unwrap();
+        // What a bot move finishing now would do: save.
+        game.resign().unwrap();
+        assert!(game.was_deleted());
+        assert_eq!(game.save_error(), None, "not an error to show");
+        assert!(lib.list().is_empty(), "{:?}", lib.list());
         let _ = std::fs::remove_dir_all(lib.store.dir());
     }
 

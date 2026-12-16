@@ -278,9 +278,10 @@ impl GameLibrary {
     /// Keep a finished review with its game, so it opens at once next time.
     pub fn save_review(&self, id: String, review: GameReview) -> Result<(), GameStoreError> {
         let review: cr::GameReview = review.into();
-        self.store.save_review(&id, &review)?;
+        let locked = self.store.locked();
+        locked.save_review(&id, &review)?;
         // A game against the bot no longer needs the review's analysis.
-        let mut game = self.store.load(&id)?;
+        let mut game = locked.load(&id)?;
         let finished = game.result.is_some();
         if let Some(play) = game
             .play
@@ -288,20 +289,35 @@ impl GameLibrary {
             .filter(|p| finished && p.review.is_some())
         {
             play.review = None;
-            self.store.save(&game)?;
+            locked.save(&game)?;
         }
         Ok(())
     }
 
     /// Note that the game has counted toward the skill profile, so it is
-    /// never added twice.
+    /// never added twice. (`claim_recording` does this before recording.)
     pub fn mark_recorded(&self, id: String) -> Result<(), GameStoreError> {
-        let mut game = self.store.load(&id)?;
+        let locked = self.store.locked();
+        let mut game = locked.load(&id)?;
         if !game.recorded {
             game.recorded = true;
-            self.store.save(&game)?;
+            locked.save(&game)?;
         }
         Ok(())
+    }
+
+    /// Before adding the game to the skill profile: true when it may be
+    /// added, and it is marked recorded at once, so no other screen (or
+    /// copy of the app) adds it too; false when it counted already or is
+    /// being added. Every true is followed by `finish_recording`.
+    pub fn claim_recording(&self, id: String) -> Result<bool, GameStoreError> {
+        Ok(self.store.claim_recording(&id)?)
+    }
+
+    /// The recording `claim_recording` allowed is over. `counted` false
+    /// (it failed) takes the mark off, so it is tried again later.
+    pub fn finish_recording(&self, id: String, counted: bool) -> Result<(), GameStoreError> {
+        Ok(self.store.finish_recording(&id, counted)?)
     }
 
     /// Delete a game and its review.
@@ -309,14 +325,15 @@ impl GameLibrary {
         Ok(self.store.delete(&id)?)
     }
 
-    /// Delete finished games beyond the newest `keep` (never the unfinished
-    /// one). Returns how many went.
+    /// Delete finished games beyond the newest `keep` of each kind (games
+    /// against the bot and imports are counted apart), never the
+    /// unfinished one or one being recorded. Returns how many went.
     pub fn prune(&self, keep: u32) -> u32 {
         self.store.prune(keep as usize) as u32
     }
 }
 
-/// How many finished games are kept (100).
+/// How many finished games of each kind are kept (100).
 #[uniffi::export]
 pub fn games_kept() -> u32 {
     cgs::KEEP_FINISHED as u32

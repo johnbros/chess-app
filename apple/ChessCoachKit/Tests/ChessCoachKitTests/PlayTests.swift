@@ -116,7 +116,7 @@ struct ChessComImportTests {
         model.username = " TestPlayer "
         #expect(model.canImport)
         await model.importFromChessCom()
-        #expect(model.importPhase == .done(ChessComImport(added: 2, alreadyHad: 0, notStandard: 1, unreadable: 0)))
+        #expect(model.importPhase == .done(ChessComImport(added: 2, alreadyHad: 0, notStandard: 1, unreadable: 0, tooOld: 0)))
         #expect(model.games.map(\.id) == ["chesscom-live-2000000002", "chesscom-live-2000000001"])
         let lost = model.games[0]
         #expect(lost.player == .black)
@@ -124,11 +124,11 @@ struct ChessComImportTests {
         #expect(PlayWords.opponent(lost) == "rival_two (801)")
         #expect(PlayWords.ending(lost.end, result: lost.result) == "You resigned")
         #expect(defaults.string(forKey: GamesModel.usernameKey) == "TestPlayer")
-        #expect(GamesModel.importWords(ChessComImport(added: 2, alreadyHad: 0, notStandard: 1, unreadable: 0))
+        #expect(GamesModel.importWords(ChessComImport(added: 2, alreadyHad: 0, notStandard: 1, unreadable: 0, tooOld: 0))
             == "Added 2 games from chess.com. Left out 1 game of other kinds of chess.")
 
         await model.importFromChessCom()
-        #expect(model.importPhase == .done(ChessComImport(added: 0, alreadyHad: 2, notStandard: 1, unreadable: 0)))
+        #expect(model.importPhase == .done(ChessComImport(added: 0, alreadyHad: 2, notStandard: 1, unreadable: 0, tooOld: 0)))
         #expect(model.games.count == 2)
 
         model.delete(model.games[1])
@@ -266,5 +266,74 @@ struct PlayModelTests {
         // The second game was ended by the third: it isn't brought back.
         again.appeared()
         #expect(again.phase == .setup)
+    }
+
+    /// "Play again" as Black while the last game is still being recorded:
+    /// the bot still opens the new game, and the old game's recording
+    /// doesn't mark the new one.
+    @Test func playAgainWhileTheLastGameIsBeingRecorded() async throws {
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        let (library, folder) = try tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let defaults = UserDefaults(suiteName: "play-tests-\(UUID().uuidString)")!
+        let skill = SkillStore(url: nil)
+        skill.setSeed(750, source: "test")
+        let model = PlayModel(library: library, skill: skill, service: service, explainer: TemplateExplainer(), defaults: defaults)
+        var shallow = playReviewOptions()
+        shallow.limits = SearchLimits(depth: 6, nodes: nil, movetimeMs: nil)
+        shallow.deepen = nil
+        model.reviewOptions = shallow
+        model.minimumThinking = .zero
+        let gate = Gate()
+        model.beforeRecord = { await gate.wait() }
+
+        model.sideChoice = .white
+        model.chosenLevel = 800
+        model.startNewGame()
+        try await waitUntil { model.phase == .playing }
+        model.tap(Square("e2")!)
+        model.tap(Square("e4")!)
+        try await waitUntil { model.state?.plies == 2 && model.isPlayersTurn }
+        model.resign()
+        try await waitUntil { model.phase == .reviewed }
+        // The first game's engine work is now held inside its recording.
+        try await waitUntil(seconds: 30) { gate.waiting }
+        model.beforeRecord = nil
+
+        model.backToSetup()
+        model.sideChoice = .black
+        model.startNewGame()
+        try await waitUntil { model.phase == .playing }
+        try await waitUntil(seconds: 60) { model.state?.plies == 1 && model.isPlayersTurn }
+        #expect(model.status == "Your move", "the bot opened the new game")
+
+        gate.open()
+        try await waitUntil(seconds: 60) { skill.summary.games == 1 }
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(model.phase == .playing, "the old game's work left the new game's phase alone")
+        #expect(!model.recorded, "the old game's recording didn't mark the new game")
+        #expect(model.state?.over == nil)
+        #expect(library.list().filter { $0.recorded }.count == 1)
+        model.disappeared()
+    }
+}
+
+/// Holds an async caller until `open()`.
+@MainActor
+final class Gate {
+    private(set) var waiting = false
+    private var opened = false
+    private var continuation: CheckedContinuation<Void, Never>?
+
+    func wait() async {
+        if opened { return }
+        waiting = true
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func open() {
+        opened = true
+        continuation?.resume()
+        continuation = nil
     }
 }

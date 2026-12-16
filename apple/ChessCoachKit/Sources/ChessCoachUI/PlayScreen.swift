@@ -340,6 +340,14 @@ struct PlayPanel: View {
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
+            if model.botFailed {
+                Button {
+                    model.retryBot()
+                } label: {
+                    Label("Try again", systemImage: "arrow.clockwise")
+                }
+                .buttonStyle(.chunky)
+            }
             if case .reviewing(let progress) = model.phase {
                 CoachSays {
                     VStack(alignment: .leading, spacing: 8) {

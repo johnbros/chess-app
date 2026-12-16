@@ -12,19 +12,34 @@ import ChessCoachKit
 @Suite(.enabled(if: screenshotDir != nil && netPath != nil, "set SCREENSHOT_DIR and fetch the network"), .serialized)
 struct PlayScreenshots {
     @Test func playScreens() async throws {
-        let dir = try #require(screenshotDir)
+        // One screenshot suite at a time: each runs its own engine, and on a
+        // CI simulator two at once are slow enough to run out the clock.
+        await ScreenshotTurn.begin()
+        defer { ScreenshotTurn.end() }
+
+        let dir = try #require(screenshotDir, "SCREENSHOT_DIR is set")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
 
+        let maia = repoRoot.appending(path: "nets")
         let service = try await CoachService.start(
             networkPath: netPath, threads: 2, hashMegabytes: 64,
-            humanPlayersFolder: repoRoot.appending(path: "nets").path
+            humanPlayersFolder: maia.path
         )
-        #expect(service.humanPlayers != nil, "fetch the Maia networks with scripts/fetch-maia.sh")
+        try #require(
+            service.humanPlayers != nil,
+            "no Maia networks in \(maia.path): fetch them with scripts/fetch-maia.sh"
+        )
 
-        let folder = FileManager.default.temporaryDirectory.appending(path: "play-shots-\(UUID().uuidString)")
+        // The games live in a folder of their own under the temporary
+        // folder (the simulator's is inside the test host's container).
+        let folder = FileManager.default.temporaryDirectory
+            .appending(path: "play-shots-\(UUID().uuidString)", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let library = try GameLibrary.open(folder: folder.path)
-        let defaults = try #require(UserDefaults(suiteName: "play-shots-\(UUID().uuidString)"))
+        let defaults = try #require(
+            UserDefaults(suiteName: "play-shots-\(UUID().uuidString)"), "a UserDefaults suite of its own"
+        )
         let skill = SkillStore(url: nil)
         skill.setSeed(750, source: "chess.com rapid")
 
@@ -46,18 +61,25 @@ struct PlayScreenshots {
         )
         games.username = "TestPlayer"
         await games.importFromChessCom()
-        #expect(games.games.count == 3)
+        #expect(games.games.count == 3, "the fixture's three games imported: \(games.importPhase)")
 
         // A finished game: a few moves, then resign, and its review.
         let finished = makeModel()
         finished.sideChoice = .white
         finished.chosenLevel = 800
         finished.startNewGame()
-        try await until { finished.phase == .playing }
+        try await until("the first game starts", model: finished) { finished.phase == .playing }
         try await play(["e2e4", "d1h5", "f1c4", "h5f7", "g1f3", "b1c3"], on: finished)
         finished.resign()
-        try await until { finished.phase == .reviewed }
-        try await until(seconds: 30) { finished.recorded }
+        try await until("the resigned game's review", model: finished) { finished.phase == .reviewed }
+        // Recording runs every Maia network on each of the player's moves,
+        // which is slow on a CI simulator. Not worth failing the screenshots
+        // for: the review screen just lacks "Added to your level".
+        do {
+            try await until("the game counts toward the level", seconds: 300, model: finished) { finished.recorded }
+        } catch {
+            Issue.record("\(error)")
+        }
         if let review = finished.review {
             for _ in 0..<200 where review.moments.contains(where: { review.explanation(for: $0) == nil }) {
                 try await Task.sleep(for: .milliseconds(50))
@@ -65,6 +87,8 @@ struct PlayScreenshots {
             #if os(macOS)
             review.selectedMomentID = review.moments.first?.id
             #endif
+        } else {
+            Issue.record("the finished game has no review: \(describe(finished))")
         }
 
         // A game in progress, as Black, with a piece picked up.
@@ -72,8 +96,8 @@ struct PlayScreenshots {
         playing.sideChoice = .black
         playing.chosenLevel = nil
         playing.startNewGame()
-        try await until { playing.phase == .playing }
-        try await until { playing.isPlayersTurn }
+        try await until("the second game starts", model: playing) { playing.phase == .playing }
+        try await until("the bot's first move as White", model: playing) { playing.isPlayersTurn }
         try await play(["e7e5", "b8c6", "g8f6"], on: playing)
         if let from = playing.movable.sorted().first(where: { $0.name == "f8" }) ?? playing.movable.sorted().first {
             playing.tap(from)
@@ -81,29 +105,31 @@ struct PlayScreenshots {
 
         // The setup screen, offering that game back.
         let setup = makeModel()
-        #expect(setup.resumable != nil)
+        #expect(setup.resumable != nil, "the game in progress is offered back: \(library.list().map(\.id))")
         games.refresh()
 
         // The import sheet after an import, into a library of its own so
         // the games come in as new.
-        let other = folder.appending(path: "import")
+        let other = folder.appending(path: "import", directoryHint: .isDirectory)
         let sheet = GamesModel(
             library: try GameLibrary.open(folder: other.path), skill: skill,
             importer: ChessComImporter(fetcher: ShotFetcher()),
             explainer: TemplateExplainer(), defaults: defaults
         )
         await sheet.importFromChessCom()
+        #expect(sheet.importPhase != .idle && sheet.importPhase != .importing, "the sheet's import ran: \(sheet.importPhase)")
 
+        // Mac screenshots are lagoon-play-mac-*, iPhone ones lagoon-play-*.
         let theme = ChessTheme.lagoon
+        #if os(macOS)
+        let size = CGSize(width: 1280, height: 860)
+        let prefix = "lagoon-play-mac"
+        #else
+        let size = CGSize(width: 393, height: 852)
+        let prefix = "lagoon-play"
+        #endif
         for dark in [false, true] {
             let suffix = dark ? "-dark" : ""
-            #if os(macOS)
-            let size = CGSize(width: 1280, height: 860)
-            let prefix = "lagoon-play-mac"
-            #else
-            let size = CGSize(width: 393, height: 852)
-            let prefix = "lagoon-play"
-            #endif
             try await save(
                 NavigationStack { PlayScreen(model: setup).hidingPhoneBar() }
                     .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
@@ -130,35 +156,71 @@ struct PlayScreenshots {
                 size: size, dark: dark, as: "\(prefix)-5-import\(suffix)", in: dir
             )
         }
+        for name in ["1-setup", "2-game", "3-review", "4-games", "5-import"] {
+            let file = dir.appending(path: "\(prefix)-\(name).png")
+            #expect(FileManager.default.fileExists(atPath: file.path), "\(file.lastPathComponent) was written")
+        }
+        // Showing the screens may have started engine work again; stop it
+        // before the folder goes.
         playing.disappeared()
         finished.disappeared()
+        setup.disappeared()
+        try? await Task.sleep(for: .milliseconds(500))
     }
 
     /// Plays each move in turn when it's legal (else the first legal move),
     /// waiting for the bot's reply after each.
     private func play(_ moves: [String], on model: PlayModel) async throws {
         for uci in moves {
-            try await until { model.isPlayersTurn || model.isOver }
+            try await until("the player's turn before \(uci)", model: model) { model.isPlayersTurn || model.isOver }
             if model.isOver { return }
             let move = model.legalMoves.first { $0.uci == uci } ?? model.legalMoves.first
-            guard let move else { return }
+            guard let move else {
+                Issue.record("no legal move for the player: \(describe(model))")
+                return
+            }
             let before = model.state?.plies ?? 0
             model.play(move)
-            try await until { (model.state?.plies ?? 0) >= before + 2 || model.isOver }
+            try await until("the bot's reply to \(move.uci)", model: model) {
+                (model.state?.plies ?? 0) >= before + 2 || model.isOver
+            }
         }
-        try await until { !model.botThinking }
+        try await until("the bot stops thinking", model: model) { !model.botThinking }
     }
 
-    private func until(seconds: Double = 120, _ done: () -> Bool) async throws {
+    /// Waits for `done`, for at most `seconds`. Gives up at once, saying
+    /// why, when the model's game failed or the bot couldn't move.
+    private func until(
+        _ what: String, seconds: Double = 300, model: PlayModel? = nil, _ done: () -> Bool
+    ) async throws {
         let deadline = Date().addingTimeInterval(seconds)
         while !done() {
-            if Date() > deadline { throw ShotTimedOut() }
+            if let model {
+                if case .failed(let message) = model.phase {
+                    throw ShotFailed(description: "waiting for \(what): the game failed: \(message)")
+                }
+                if model.botFailed {
+                    throw ShotFailed(description: "waiting for \(what): \(describe(model))")
+                }
+            }
+            if Date() > deadline {
+                let detail = model.map { describe($0) } ?? ""
+                throw ShotFailed(description: "timed out after \(Int(seconds)) s waiting for \(what). \(detail)")
+            }
             try await Task.sleep(for: .milliseconds(50))
         }
     }
+
+    private func describe(_ model: PlayModel) -> String {
+        "phase \(model.phase), status \"\(model.status)\", plies \(model.state?.plies ?? 0), "
+            + "bot thinking \(model.botThinking), recorded \(model.recorded), notice \(model.notice ?? "none")"
+    }
 }
 
-struct ShotTimedOut: Error {}
+/// Why the screenshots stopped, in words that end up in the test log.
+struct ShotFailed: Error, CustomStringConvertible {
+    let description: String
+}
 
 extension View {
     /// Inline titles don't draw in a view snapshot, so phone screens are

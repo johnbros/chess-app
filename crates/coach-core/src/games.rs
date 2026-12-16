@@ -5,12 +5,17 @@
 //! (`<id>.review.json`) once there is one, so listing stays quick however
 //! big the reviews are. Every write goes to a temporary file first and is
 //! then renamed over the old one, so a crash never leaves half a file.
-//! See `docs/PLAY.md`.
+//! Changes that read a file and write it back hold the folder's lock (one
+//! per folder, shared by every `GameStore` opened on it), so two of them
+//! never undo each other. See `docs/PLAY.md`.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::{BuildHasher, Hasher};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +29,10 @@ use crate::review::GameReview;
 /// The version of the files written here. A file from a newer app is left
 /// alone rather than misread.
 pub const FORMAT: u32 = 1;
-/// Finished games kept; older ones are deleted. Unfinished games are never.
+/// Finished games kept of each kind (games against the bot, imports);
+/// older ones are deleted. The unfinished game never is, nor a game whose
+/// recording is in progress, and imports never push out games against the
+/// bot.
 pub const KEEP_FINISHED: usize = 100;
 
 const GAME_SUFFIX: &str = ".game.json";
@@ -175,10 +183,36 @@ pub fn now() -> u64 {
         .unwrap_or(0)
 }
 
+/// What every `GameStore` on one folder shares: the lock, and the games
+/// whose recording into the skill profile is under way.
+#[derive(Debug, Default)]
+pub struct StoreShared {
+    recording: HashSet<String>,
+}
+
+/// One lock per folder, however many times it is opened.
+fn shared_for(dir: &Path) -> Arc<Mutex<StoreShared>> {
+    static ALL: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<StoreShared>>>>> = OnceLock::new();
+    let key = fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut all = ALL
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    all.entry(key).or_default().clone()
+}
+
 /// A folder of saved games.
 #[derive(Clone, Debug)]
 pub struct GameStore {
     dir: PathBuf,
+    shared: Arc<Mutex<StoreShared>>,
+}
+
+/// The store with its folder's lock held: read a game, change it and write
+/// it back without another writer slipping in between. Dropping it lets go.
+pub struct LockedStore<'a> {
+    store: &'a GameStore,
+    shared: MutexGuard<'a, StoreShared>,
 }
 
 impl GameStore {
@@ -186,11 +220,20 @@ impl GameStore {
     pub fn open(dir: impl Into<PathBuf>) -> Result<GameStore, StoreError> {
         let dir = dir.into();
         fs::create_dir_all(&dir)?;
-        Ok(GameStore { dir })
+        let shared = shared_for(&dir);
+        Ok(GameStore { dir, shared })
     }
 
     pub fn dir(&self) -> &Path {
         &self.dir
+    }
+
+    /// Take the folder's lock (shared with every store on this folder).
+    pub fn locked(&self) -> LockedStore<'_> {
+        LockedStore {
+            store: self,
+            shared: self.shared.lock().unwrap_or_else(|e| e.into_inner()),
+        }
     }
 
     fn game_path(&self, id: &str) -> Result<PathBuf, StoreError> {
@@ -229,11 +272,7 @@ impl GameStore {
             .filter(|e| e.file_name().to_string_lossy().ends_with(GAME_SUFFIX))
             .filter_map(|e| read_game(&e.path()).ok())
             .collect();
-        games.sort_by(|a, b| {
-            b.sort_time()
-                .cmp(&a.sort_time())
-                .then_with(|| b.id.cmp(&a.id))
-        });
+        games.sort_by(newest_first);
         games
     }
 
@@ -278,23 +317,12 @@ impl GameStore {
 
     /// Write `game`, atomically.
     pub fn save(&self, game: &SavedGame) -> Result<(), StoreError> {
-        let path = self.game_path(&game.id)?;
-        let mut game = game.clone();
-        game.format = FORMAT;
-        let json = serde_json::to_vec(&game).map_err(|e| StoreError::BadData(e.to_string()))?;
-        write_atomic(&path, &json)
+        self.locked().save(game)
     }
 
     /// Delete a game and its review. Deleting one that isn't there is fine.
     pub fn delete(&self, id: &str) -> Result<(), StoreError> {
-        for path in [self.game_path(id)?, self.review_path(id)?] {
-            match fs::remove_file(&path) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(e) => return Err(e.into()),
-            }
-        }
-        Ok(())
+        self.locked().delete(id)
     }
 
     /// The finished review saved with a game, if any. A review that can't be
@@ -314,17 +342,15 @@ impl GameStore {
     }
 
     pub fn save_review(&self, id: &str, review: &GameReview) -> Result<(), StoreError> {
-        if !self.game_path(id)?.exists() {
-            return Err(StoreError::NotFound(id.to_owned()));
-        }
-        let json = serde_json::to_vec(review).map_err(|e| StoreError::BadData(e.to_string()))?;
-        write_atomic(&self.review_path(id)?, &json)
+        self.locked().save_review(id, review)
     }
 
-    /// The game still being played, if there is one (the newest, should
-    /// there ever be two).
+    /// The game against the bot still being played, if there is one (the
+    /// newest, should there ever be two).
     pub fn unfinished(&self) -> Option<SavedGame> {
-        self.games().into_iter().find(|g| !g.is_finished())
+        self.games()
+            .into_iter()
+            .find(|g| g.kind == GameKind::Played && !g.is_finished())
     }
 
     /// The pages of the imported games, to tell new imports from ones
@@ -333,21 +359,122 @@ impl GameStore {
         self.games().into_iter().filter_map(|g| g.url).collect()
     }
 
-    /// Delete finished games beyond the newest `keep`. Returns how many went.
+    /// Delete finished games beyond the newest `keep` of each kind (see
+    /// [`KEEP_FINISHED`]). Returns how many went.
     pub fn prune(&self, keep: usize) -> usize {
-        let mut gone = 0;
-        for g in self
-            .games()
-            .into_iter()
-            .filter(SavedGame::is_finished)
-            .skip(keep)
-        {
-            if self.delete(&g.id).is_ok() {
-                gone += 1;
+        let mut locked = self.locked();
+        locked.prune(GameKind::Played, keep) + locked.prune(GameKind::ChessCom, keep)
+    }
+
+    /// Claim the game for recording into the skill profile: true, and the
+    /// game is marked recorded at once, when nobody has recorded it or is
+    /// recording it; false otherwise. Call [`GameStore::finish_recording`]
+    /// when done.
+    pub fn claim_recording(&self, id: &str) -> Result<bool, StoreError> {
+        let mut locked = self.locked();
+        let mut game = locked.load(id)?;
+        if game.recorded || locked.shared.recording.contains(id) {
+            return Ok(false);
+        }
+        game.recorded = true;
+        locked.save(&game)?;
+        locked.shared.recording.insert(id.to_owned());
+        Ok(true)
+    }
+
+    /// The recording claimed with [`GameStore::claim_recording`] is over:
+    /// the game counted, or (`counted` false) it didn't, and its mark is
+    /// taken off so it can be recorded later.
+    pub fn finish_recording(&self, id: &str, counted: bool) -> Result<(), StoreError> {
+        let mut locked = self.locked();
+        locked.shared.recording.remove(id);
+        if counted {
+            return Ok(());
+        }
+        match locked.load(id) {
+            Ok(mut game) if game.recorded => {
+                game.recorded = false;
+                locked.save(&game)
+            }
+            Ok(_) | Err(StoreError::NotFound(_)) => Ok(()),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// True while the game's recording is under way.
+    pub fn is_recording(&self, id: &str) -> bool {
+        self.locked().shared.recording.contains(id)
+    }
+}
+
+impl LockedStore<'_> {
+    pub fn store(&self) -> &GameStore {
+        self.store
+    }
+
+    pub fn load(&self, id: &str) -> Result<SavedGame, StoreError> {
+        self.store.load(id)
+    }
+
+    pub fn games(&self) -> Vec<SavedGame> {
+        self.store.games()
+    }
+
+    /// Write `game`, atomically.
+    pub fn save(&self, game: &SavedGame) -> Result<(), StoreError> {
+        let path = self.store.game_path(&game.id)?;
+        let mut game = game.clone();
+        game.format = FORMAT;
+        let json = serde_json::to_vec(&game).map_err(|e| StoreError::BadData(e.to_string()))?;
+        write_atomic(&path, &json)
+    }
+
+    /// Delete a game and its review. Deleting one that isn't there is fine.
+    pub fn delete(&self, id: &str) -> Result<(), StoreError> {
+        for path in [self.store.game_path(id)?, self.store.review_path(id)?] {
+            match fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(e.into()),
             }
         }
-        gone
+        Ok(())
     }
+
+    pub fn save_review(&self, id: &str, review: &GameReview) -> Result<(), StoreError> {
+        if !self.store.game_path(id)?.exists() {
+            return Err(StoreError::NotFound(id.to_owned()));
+        }
+        let json = serde_json::to_vec(review).map_err(|e| StoreError::BadData(e.to_string()))?;
+        write_atomic(&self.store.review_path(id)?, &json)
+    }
+
+    /// True while the game's recording is under way.
+    pub fn is_recording(&self, id: &str) -> bool {
+        self.shared.recording.contains(id)
+    }
+
+    /// Delete finished games of `kind` beyond the newest `keep`, never one
+    /// whose recording is under way. Returns how many went.
+    pub fn prune(&mut self, kind: GameKind, keep: usize) -> usize {
+        let old: Vec<SavedGame> = self
+            .games()
+            .into_iter()
+            .filter(|g| g.kind == kind && g.is_finished())
+            .skip(keep)
+            .collect();
+        old.iter()
+            .filter(|g| !self.is_recording(&g.id))
+            .filter(|g| self.delete(&g.id).is_ok())
+            .count()
+    }
+}
+
+/// Newest first: by when last played, then by id.
+pub fn newest_first(a: &SavedGame, b: &SavedGame) -> std::cmp::Ordering {
+    b.sort_time()
+        .cmp(&a.sort_time())
+        .then_with(|| b.id.cmp(&a.id))
 }
 
 fn read_game(path: &Path) -> Result<SavedGame, StoreError> {
@@ -398,7 +525,17 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), StoreError> {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let tmp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
+    // Unique to this write, so two writes of one file (from two threads, or
+    // two processes) never share a temporary file.
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let random = std::collections::hash_map::RandomState::new()
+        .build_hasher()
+        .finish();
+    let tmp = dir.join(format!(
+        ".{name}.{}-{n}-{random:016x}.tmp",
+        std::process::id()
+    ));
     let result = (|| {
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
@@ -577,6 +714,7 @@ pub(crate) mod tests {
             store.save(&finished(&format!("g{i}"), 100 + i)).unwrap();
         }
         let mut on = finished("on", 1);
+        on.kind = GameKind::Played;
         on.result = None;
         on.ended = None;
         store.save(&on).unwrap();
@@ -584,6 +722,82 @@ pub(crate) mod tests {
         let ids: Vec<String> = store.list().into_iter().map(|g| g.id).collect();
         assert_eq!(ids, ["g4", "g3", "g2", "on"]);
         assert_eq!(store.unfinished().unwrap().id, "on");
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn prune_counts_each_kind_apart() {
+        let store = temp_store("prune-kinds");
+        for i in 0..4 {
+            let mut g = finished(&format!("bot{i}"), 10 + i);
+            g.kind = GameKind::Played;
+            store.save(&g).unwrap();
+            store.save(&finished(&format!("cc{i}"), 100 + i)).unwrap();
+        }
+        // Newer imports don't push out games against the bot.
+        assert_eq!(store.prune(2), 4);
+        let ids: Vec<String> = store.list().into_iter().map(|g| g.id).collect();
+        assert_eq!(ids, ["cc3", "cc2", "bot3", "bot2"]);
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn a_game_is_claimed_for_recording_once() {
+        let store = temp_store("claim");
+        store.save(&finished("g", 5)).unwrap();
+        // Two stores on one folder share the claim.
+        let other = GameStore::open(store.dir()).unwrap();
+        assert!(store.claim_recording("g").unwrap());
+        assert!(store.load("g").unwrap().recorded, "marked at once");
+        assert!(!other.claim_recording("g").unwrap());
+        assert!(other.is_recording("g"));
+        // It failed: the mark comes off and it can be claimed again.
+        store.finish_recording("g", false).unwrap();
+        assert!(!store.load("g").unwrap().recorded);
+        assert!(other.claim_recording("g").unwrap());
+        other.finish_recording("g", true).unwrap();
+        assert!(!store.is_recording("g"));
+        assert!(!store.claim_recording("g").unwrap(), "counted already");
+        assert!(store.claim_recording("missing").is_err());
+        let _ = fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn concurrent_writes_of_one_file_all_land_whole() {
+        let store = temp_store("race");
+        store.save(&finished("g", 1)).unwrap();
+        let threads: Vec<_> = (0..8)
+            .map(|t| {
+                let store = GameStore::open(store.dir()).unwrap();
+                std::thread::spawn(move || {
+                    for i in 0..25 {
+                        let locked = store.locked();
+                        let mut g = locked.load("g").unwrap();
+                        g.plies += 1;
+                        g.updated = t * 100 + i;
+                        locked.save(&g).unwrap();
+                        drop(locked);
+                        // Atomic writes of one file from many threads at
+                        // once, without the lock: each has its own
+                        // temporary file, so every one succeeds.
+                        write_atomic(&store.dir().join("shared.bin"), &[t as u8; 4096]).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        // Every read-change-write counted: none undid another.
+        assert_eq!(store.load("g").unwrap().plies, 2 + 8 * 25);
+        let shared = fs::read(store.dir().join("shared.bin")).unwrap();
+        assert!(shared.len() == 4096 && shared.iter().all(|&b| b == shared[0]));
+        let names: Vec<String> = fs::read_dir(store.dir())
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().all(|n| !n.ends_with(".tmp")), "{names:?}");
         let _ = fs::remove_dir_all(store.dir());
     }
 

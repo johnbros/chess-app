@@ -52,6 +52,8 @@ public final class PlayModel {
     /// The moves to choose between when a pawn reaches the last rank.
     public private(set) var promotionChoices: [BoardMove] = []
     public private(set) var botThinking = false
+    /// The bot's move failed twice running; `retryBot()` tries again.
+    public private(set) var botFailed = false
     /// The unfinished game in the library, to offer to carry on.
     public private(set) var resumable: SavedGameSummary?
     /// The finished game's review.
@@ -70,9 +72,14 @@ public final class PlayModel {
     /// The shortest time the bot takes to answer, so a reply never feels
     /// instant. Zero in tests.
     @ObservationIgnored public var minimumThinking: Duration = .milliseconds(600)
+    /// Tests: awaited as a finished game's recording begins, to hold it there.
+    @ObservationIgnored var beforeRecord: (@MainActor () async -> Void)?
 
     @ObservationIgnored private var game: PlayGame?
-    @ObservationIgnored private var engineLoop: Task<Void, Never>?
+    /// The engine's work and the game it is for. A game left behind ("Play
+    /// again" while it is still being recorded) finishes on its own, without
+    /// holding up the next game's.
+    @ObservationIgnored private var engineLoop: (game: PlayGame, task: Task<Void, Never>)?
     @ObservationIgnored private var startTask: Task<Void, Never>?
     @ObservationIgnored private var active = true
     @ObservationIgnored private let explainer: any Explainer
@@ -195,6 +202,7 @@ public final class PlayModel {
         selected = nil
         promotionChoices = []
         botThinking = false
+        botFailed = false
         review = nil
         recorded = false
         notice = nil
@@ -303,7 +311,9 @@ public final class PlayModel {
     }
 
     private func checkSave() {
-        if game?.saveError() != nil {
+        // A game deleted from the list isn't saved any more, on purpose.
+        guard let game, !game.wasDeleted() else { return }
+        if game.saveError() != nil {
             notice = "Couldn't save the game just now. It's still here; the next move tries again."
         }
     }
@@ -315,11 +325,25 @@ public final class PlayModel {
         active = true
         refresh()
         // Deleted from the game list, or ended by a game started elsewhere.
-        if phase == .playing, let id = state?.id,
-           library.list().first(where: { $0.id == id })?.isFinished != false {
-            backToSetup()
-            return
+        // A game that ended here while the screen was away (the bot's last
+        // move, say) is finished on disk too, but keeps its result and goes
+        // on to its review.
+        if phase == .playing, let game, let state {
+            let saved = library.list().first { $0.id == state.id }
+            let endedElsewhere = saved?.isFinished == true && state.over == nil
+            if saved == nil || game.wasDeleted() || endedElsewhere {
+                backToSetup()
+                return
+            }
         }
+        runEngine()
+    }
+
+    /// After the bot's move failed twice: try it again.
+    public func retryBot() {
+        guard botFailed else { return }
+        botFailed = false
+        notice = nil
         runEngine()
     }
 
@@ -333,15 +357,23 @@ public final class PlayModel {
     /// move when it's its turn, else the next position for the review while
     /// the player thinks, and when the game is over, the rest of the review.
     private func runEngine() {
-        guard active, engineLoop == nil, let game, let service else { return }
-        engineLoop = Task {
+        guard active, !botFailed, let game, let service else { return }
+        if let loop = engineLoop, loop.game === game { return }
+        let task = Task {
             await self.engineWork(game, service)
-            self.engineLoop = nil
+            if self.engineLoop?.game === game { self.engineLoop = nil }
+            // A new game began while this one's work was finishing ("Play
+            // again" during its recording, say): make sure its work runs.
+            if self.game !== game { self.runEngine() }
         }
+        engineLoop = (game, task)
     }
 
+    /// Every write here checks `self.game === game` after each wait: the
+    /// player may have moved on to another game meanwhile.
     private func engineWork(_ game: PlayGame, _ service: CoachService) async {
-        while active, self.game === game {
+        var failures = 0
+        while active, self.game === game, !botFailed, !game.wasDeleted() {
             guard let state else { return }
             if state.over != nil {
                 if phase == .playing || isReviewing {
@@ -358,12 +390,18 @@ public final class PlayModel {
                     let waited = clock.now - start
                     if waited < minimumThinking { try? await Task.sleep(for: minimumThinking - waited) }
                 } catch {
+                    guard self.game === game else { return }
                     botThinking = false
+                    failures += 1
+                    // Once more by itself; after that the player says when.
+                    if failures < 2 { continue }
+                    botFailed = true
                     notice = "The bot couldn't move: \(gameMessage(for: error))"
                     return
                 }
-                botThinking = false
                 guard self.game === game else { return }
+                botThinking = false
+                failures = 0
                 apply(game.state())
                 checkSave()
                 continue
@@ -383,7 +421,7 @@ public final class PlayModel {
     }
 
     private func finishReview(_ game: PlayGame, _ service: CoachService) async {
-        let total = Int(state?.plies ?? 0) + 1
+        let total = Int(game.state().plies) + 1
         func progress() -> ReviewProgress {
             ReviewProgress(analysed: total - Int(game.reviewPending()), total: total)
         }
@@ -391,6 +429,7 @@ public final class PlayModel {
         do {
             while active, self.game === game, game.reviewPending() > 0 {
                 _ = try await service.perform { try game.analyseNext(engine: $0) }
+                guard self.game === game else { return }
                 phase = .reviewing(progress())
             }
             guard active, self.game === game else { return }
@@ -405,23 +444,36 @@ public final class PlayModel {
         } catch is CancellationError {
             return
         } catch {
+            guard self.game === game else { return }
             phase = .failed("The review couldn't be finished: \(gameMessage(for: error)). It's saved; open it from your games to try again.")
         }
     }
 
     /// Adds the finished game to the skill profile as a game against the
-    /// bot at its level, so the bot's level adapts.
+    /// bot at its level, so the bot's level adapts. The library's claim
+    /// makes sure it counts once, however many screens have it open. The
+    /// player may have started another game meanwhile, so the game's own
+    /// state is used, and `recorded` is only set while it's still on screen.
     private func record(_ review: GameReview, game: PlayGame, service: CoachService) async {
-        guard let skill, let players = service.humanPlayers, let state else { return }
+        guard let skill, let players = service.humanPlayers else { return }
+        let state = game.state()
+        if let beforeRecord { await beforeRecord() }
+        guard let claimed = try? library.claimRecording(id: state.id) else { return }
+        guard claimed else {
+            // Counted already, or being counted on another screen.
+            if self.game === game { recorded = true }
+            return
+        }
         do {
             try await skill.record(
                 pgn: game.pgn(), review: review, side: state.player, players: players,
                 opponentRating: state.botLevel, againstBot: true
             )
-            try? library.markRecorded(id: state.id)
-            recorded = true
+            try? library.finishRecording(id: state.id, counted: true)
+            if self.game === game { recorded = true }
         } catch {
             // It is recorded when the game is next opened from the list.
+            try? library.finishRecording(id: state.id, counted: false)
         }
     }
 
@@ -431,6 +483,7 @@ public final class PlayModel {
     public var status: String {
         guard let state else { return "" }
         if let over = state.over { return PlayWords.headline(over, player: state.player) }
+        if botFailed { return "The bot couldn't move" }
         if botThinking || state.sideToMove != state.player { return "Bot is thinking…" }
         return board?.inCheck == true ? "Check! Your move" : "Your move"
     }
