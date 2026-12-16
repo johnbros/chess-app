@@ -335,7 +335,7 @@ fn mates_in_one(pos: &Chess) -> bool {
 
 /// A piece of `color` on `sq` that the opponent can win: attacked and
 /// undefended, or attacked by something cheaper.
-fn in_danger(board: &Board, sq: Square, color: Color) -> bool {
+pub(crate) fn in_danger(board: &Board, sq: Square, color: Color) -> bool {
     let Some(role) = board.role_at(sq) else { return false };
     let attackers = board.attacks_to(sq, !color, board.occupied());
     if attackers.is_empty() {

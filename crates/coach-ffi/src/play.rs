@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use coach_core::bot as cb;
 use coach_core::game::{self as cg, GameHeaders};
 use coach_core::games as cgs;
+use coach_core::hint as chi;
 use coach_core::play as cp;
 use coach_core::review as cr;
 use shakmaty::Chess;
@@ -20,6 +21,7 @@ use shakmaty::san::SanPlus;
 
 use crate::bot::BotMove;
 use crate::games::{GameLibrary, GameOver};
+use crate::hint::HintRequest;
 use crate::profile::SkillArea;
 use crate::types::{BoardMove, GameReview, ReviewOptions, Side};
 use crate::{CoachEngine, CoachError, HumanPlayers, legal_moves, lock};
@@ -63,6 +65,9 @@ pub struct PlayState {
     pub over: Option<GameOver>,
     /// Positions the review hasn't analysed yet.
     pub review_pending: u32,
+    /// Moves the player asked for a hint on (a deeper hint for the same
+    /// move doesn't add one).
+    pub hints_used: u32,
 }
 
 /// The review under a game against the bot: moderate depth while playing
@@ -225,6 +230,52 @@ impl PlayGame {
         drop(bot);
         self.save();
         Ok(Some(chosen.into()))
+    }
+
+    /// What the bot is trying to do, for a hint: a short search for the
+    /// player's best move (only so nothing shown gives it away), then the
+    /// bot's likely moves as if it were its turn, checked by the engine.
+    /// Counts as a hint for the player's next move, and is saved. Nil when
+    /// it isn't the player's turn (or they moved while it looked). Call it
+    /// off the main thread; word it with `template_hint` or a model.
+    pub fn hint(&self, engine: Arc<CoachEngine>) -> Result<Option<HintRequest>, CoachError> {
+        let (history, plies, bot_level) = {
+            let s = lock(&self.session);
+            if s.over().is_some() || s.side_to_move() != s.player {
+                return Ok(None);
+            }
+            (s.positions().to_vec(), s.moves().len(), s.bot_level)
+        };
+        let model = self.players.inner.clone();
+        let level = self.review_options.level;
+        let options = chi::HintOptions::default();
+        let request =
+            engine.with(|e| chi::hint_request(&history, bot_level, level, e, &model, &options))?;
+        {
+            let mut s = lock(&self.session);
+            if s.moves().len() != plies || !s.note_hint(false) {
+                return Ok(None);
+            }
+        }
+        self.save();
+        Ok(Some(request.into()))
+    }
+
+    /// The player opened the deeper hint for their next move. Saved.
+    pub fn note_deeper_hint(&self) -> PlayState {
+        let state = {
+            let mut s = lock(&self.session);
+            s.note_hint(true);
+            self.state_of(&s)
+        };
+        self.save();
+        state
+    }
+
+    /// The moves (indexes into the game's moves) the player had a hint
+    /// for, to pass to `SkillTracker.record_game`.
+    pub fn hinted_plies(&self) -> Vec<u32> {
+        lock(&self.session).hints().iter().map(|h| h.ply).collect()
     }
 
     /// The player resigns. Saved before this returns.
@@ -413,6 +464,7 @@ impl PlayGame {
                 .collect(),
             over: s.over().map(Into::into),
             review_pending: s.positions().len().saturating_sub(analysed) as u32,
+            hints_used: s.hints().len() as u32,
         }
     }
 
@@ -670,6 +722,48 @@ mod tests {
         let _ = std::fs::remove_dir_all(lib.store.dir());
     }
 
+    /// Hints are counted once a move and survive closing the game. Needs
+    /// Maia's networks in nets/ (not the engine: no hint is looked up here).
+    #[test]
+    fn hints_are_counted_and_saved() {
+        let nets = concat!(env!("CARGO_MANIFEST_DIR"), "/../../nets");
+        let Ok(players) = HumanPlayers::load(nets.into()) else {
+            eprintln!("no Maia networks in nets/: skipping");
+            return;
+        };
+        let lib = library("hints");
+        let settings = PlaySettings {
+            player: Side::White,
+            level: 800,
+            teach: Vec::new(),
+            seed: 5,
+            review: crate::default_review_options(),
+        };
+        let game = PlayGame::new(lib.clone(), players.clone(), settings).unwrap();
+        assert_eq!(game.state().hints_used, 0);
+        assert_eq!(game.note_deeper_hint().hints_used, 1);
+        assert_eq!(game.note_deeper_hint().hints_used, 1, "once a move");
+        game.play_move("e2e4".into()).unwrap();
+        assert_eq!(
+            game.note_deeper_hint().hints_used,
+            1,
+            "not on the bot's turn"
+        );
+        assert_eq!(game.hinted_plies(), vec![0]);
+        drop(game);
+
+        let listed = lib.unfinished().unwrap();
+        assert_eq!(
+            (listed.hints_used, listed.hinted_plies.clone()),
+            (1, vec![0])
+        );
+        let game = resume_play_game(lib.clone(), players).unwrap().unwrap();
+        assert_eq!(game.state().hints_used, 1);
+        game.resign().unwrap();
+        assert_eq!(lib.list()[0].hints_used, 1, "kept once the game is over");
+        let _ = std::fs::remove_dir_all(lib.store.dir());
+    }
+
     /// A real game: a few moves against the bot, put away, carried on,
     /// resigned and reviewed. Skipped without the engine's and Maia's
     /// networks in nets/.
@@ -708,7 +802,21 @@ mod tests {
             "not the bot's turn"
         );
         assert!(game.play_move("e7e5".into()).is_err());
+        // A hint: nothing is threatened at the start, and it counts.
+        let hint = game
+            .hint(engine.clone())
+            .unwrap()
+            .expect("the player's turn");
+        assert_eq!(hint.kind, crate::hint::ThreatKind::Nothing);
+        assert!(
+            crate::hint::check_hint(hint.clone(), crate::hint::template_hint(hint).text).is_empty()
+        );
+        assert_eq!(game.state().hints_used, 1);
         game.play_move("e2e4".into()).unwrap();
+        assert!(
+            game.hint(engine.clone()).unwrap().is_none(),
+            "the bot's turn"
+        );
         assert!(game.legal_moves().is_empty(), "the bot's turn");
         let reply = game
             .bot_move(engine.clone())

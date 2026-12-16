@@ -146,6 +146,11 @@ pub struct SavedGameSummary {
     pub recorded: bool,
     /// The position now, for a game still being played (to draw it).
     pub fen: Option<String>,
+    /// Moves the player asked for a hint on, in a game against the bot.
+    pub hints_used: u32,
+    /// Those moves, as indexes into the game's moves, for
+    /// `SkillTracker.record_game`.
+    pub hinted_plies: Vec<u32>,
 }
 
 impl From<cgs::GameSummary> for SavedGameSummary {
@@ -166,6 +171,8 @@ impl From<cgs::GameSummary> for SavedGameSummary {
             has_review: g.has_review,
             recorded: g.recorded,
             fen: g.fen,
+            hints_used: g.hints.len() as u32,
+            hinted_plies: g.hints.iter().map(|h| h.ply).collect(),
         }
     }
 }

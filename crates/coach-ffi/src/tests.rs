@@ -316,7 +316,7 @@ fn skill_tracker_records_a_game() {
     j.ply = 4;
     judgements.push(j);
     let t = SkillTracker::new(None).unwrap();
-    t.record_game(pgn.into(), judgements, Side::White, players.clone(), Some(900), true).unwrap();
+    t.record_game(pgn.into(), judgements, Side::White, players.clone(), Some(900), true, Vec::new()).unwrap();
     let s = t.summary();
     assert_eq!(s.games, 1);
     assert_eq!(s.moves, 1);

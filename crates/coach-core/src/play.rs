@@ -141,6 +141,19 @@ pub struct PlaySession {
     positions: Vec<Chess>,
     moves: Vec<Move>,
     over: Option<GameOver>,
+    hints: Vec<HintUse>,
+}
+
+/// A hint the player asked for: before which of their moves, and whether
+/// they asked for the deeper hint too. Asking again before the same move
+/// doesn't count twice.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HintUse {
+    /// The move it was for: its index in the game's moves (half-moves
+    /// played before it).
+    pub ply: u32,
+    #[serde(default)]
+    pub deeper: bool,
 }
 
 impl PlaySession {
@@ -151,6 +164,7 @@ impl PlaySession {
             positions: vec![start],
             moves: Vec::new(),
             over: None,
+            hints: Vec::new(),
         };
         s.over = detect_end(&s.positions);
         s
@@ -212,6 +226,27 @@ impl PlaySession {
         Ok(m)
     }
 
+    /// Notes a hint for the move the player is about to make (`deeper`:
+    /// the second, deeper hint). Returns false when it isn't their turn.
+    /// One per move however often they ask: the count is of moves they had
+    /// help with.
+    pub fn note_hint(&mut self, deeper: bool) -> bool {
+        if self.over.is_some() || self.side_to_move() != self.player {
+            return false;
+        }
+        let ply = self.moves.len() as u32;
+        match self.hints.iter_mut().find(|h| h.ply == ply) {
+            Some(h) => h.deeper |= deeper,
+            None => self.hints.push(HintUse { ply, deeper }),
+        }
+        true
+    }
+
+    /// The hints asked for so far, oldest first.
+    pub fn hints(&self) -> &[HintUse] {
+        &self.hints
+    }
+
     /// The person resigns.
     pub fn resign(&mut self) -> Result<GameOver, PlayError> {
         if self.over.is_some() {
@@ -234,6 +269,7 @@ impl PlaySession {
             start_fen: (start != game::fen(&Chess::default())).then_some(start),
             moves: self.moves_uci(),
             over: self.over,
+            hints: self.hints.clone(),
         }
     }
 
@@ -250,6 +286,7 @@ impl PlaySession {
             positions: vec![start],
             moves: Vec::new(),
             over: None,
+            hints: Vec::new(),
         };
         for mv in &record.moves {
             let pos = s.position();
@@ -265,6 +302,12 @@ impl PlaySession {
             .over
             .filter(|o| o.reason == EndReason::Resigned)
             .or_else(|| detect_end(&s.positions));
+        s.hints = record
+            .hints
+            .iter()
+            .copied()
+            .filter(|h| h.ply as usize <= s.moves.len())
+            .collect();
         Ok(s)
     }
 }
@@ -293,6 +336,9 @@ pub struct PlayRecord {
     pub moves: Vec<String>,
     #[serde(default)]
     pub over: Option<GameOver>,
+    /// The hints the player asked for (see [`HintUse`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hints: Vec<HintUse>,
 }
 
 /// Everything needed to carry on a game against the bot.
@@ -440,6 +486,43 @@ mod tests {
         again.analyse_next(&mut engine).unwrap();
         assert_eq!(engine.0, before + 1, "only the position left is analysed");
         assert_eq!(again.pending(), 0);
+    }
+
+    #[test]
+    fn hints_count_once_a_move_and_are_saved() {
+        let mut s = PlaySession::new(Chess::default(), Side::White, 800);
+        assert!(s.note_hint(false));
+        assert!(s.note_hint(true), "the deeper hint for the same move");
+        assert!(s.note_hint(false), "asking again");
+        assert_eq!(
+            s.hints(),
+            &[HintUse {
+                ply: 0,
+                deeper: true
+            }]
+        );
+        play_all(&mut s, &["e4"]);
+        assert!(!s.note_hint(false), "not on the bot's turn");
+        play_all(&mut s, &["e5"]);
+        assert!(s.note_hint(false));
+        assert_eq!(s.hints().len(), 2);
+        assert_eq!(
+            s.hints()[1],
+            HintUse {
+                ply: 2,
+                deeper: false
+            }
+        );
+
+        let json = serde_json::to_string(&s.record()).unwrap();
+        let back = PlaySession::from_record(&serde_json::from_str(&json).unwrap()).unwrap();
+        assert_eq!(back.hints(), s.hints());
+        // Saves from before hints read as none.
+        let old = r#"{"player":"white","bot_level":800,"moves":["e2e4"]}"#;
+        let back = PlaySession::from_record(&serde_json::from_str(old).unwrap()).unwrap();
+        assert!(back.hints().is_empty());
+        s.resign().unwrap();
+        assert!(!s.note_hint(false), "not once the game is over");
     }
 
     #[test]

@@ -427,13 +427,13 @@ pub(crate) fn value(role: Role) -> i32 {
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Swing {
+pub(crate) struct Swing {
     /// Change in (our material - their material), in pawns.
-    net: i32,
-    lost: Vec<PieceKind>,
-    won: Vec<PieceKind>,
+    pub net: i32,
+    pub lost: Vec<PieceKind>,
+    pub won: Vec<PieceKind>,
     /// How many plies of the line were counted.
-    plies: usize,
+    pub plies: usize,
 }
 
 /// Material change for `side` along a line of UCI moves starting at `start`.
@@ -441,7 +441,7 @@ struct Swing {
 /// Stops at a quiet point: the first ply (from the second on) after which the
 /// next move is not a capture and nobody is in check, so we don't count half
 /// of an exchange.
-fn material_swing(start: &Chess, line: &[String], side: Color) -> Swing {
+pub(crate) fn material_swing(start: &Chess, line: &[String], side: Color) -> Swing {
     let balance = |p: &Chess| material(p, side) - material(p, !side);
     let base = balance(start);
     let mut pos = start.clone();
@@ -496,7 +496,7 @@ fn material_swing(start: &Chess, line: &[String], side: Color) -> Swing {
 /// If the piece on `from` attacks two or more valuable pieces of `victim`,
 /// return it and its targets. A target is valuable when it is the king, is
 /// worth more than the attacker, or is undefended.
-fn fork(pos: &Chess, from: Square, victim: Color) -> Option<(PieceOn, Vec<PieceOn>)> {
+pub(crate) fn fork(pos: &Chess, from: Square, victim: Color) -> Option<(PieceOn, Vec<PieceOn>)> {
     let board = pos.board();
     let piece = board.piece_at(from)?;
     if piece.color == victim {

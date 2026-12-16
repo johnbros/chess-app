@@ -23,7 +23,7 @@ use shakmaty::san::SanPlus;
 use shakmaty::{Chess, Move, Position};
 
 use crate::game::{self, GameHeaders, Side};
-use crate::play::{EndReason, PlaySession, SavedPlay};
+use crate::play::{EndReason, HintUse, PlaySession, SavedPlay};
 use crate::review::GameReview;
 
 /// The version of the files written here. A file from a newer app is left
@@ -157,6 +157,8 @@ pub struct GameSummary {
     pub recorded: bool,
     /// The position now, for a game still being played (to draw it).
     pub fen: Option<String>,
+    /// The hints asked for in a game against the bot.
+    pub hints: Vec<HintUse>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -288,8 +290,14 @@ impl GameStore {
                     .filter(|_| !g.is_finished())
                     .and_then(|p| PlaySession::from_record(&p.game).ok())
                     .map(|s| game::fen(s.position()));
+                let hints = g
+                    .play
+                    .as_ref()
+                    .map(|p| p.game.hints.clone())
+                    .unwrap_or_default();
                 GameSummary {
                     fen,
+                    hints,
                     date: g.sort_time(),
                     id: g.id,
                     kind: g.kind,
