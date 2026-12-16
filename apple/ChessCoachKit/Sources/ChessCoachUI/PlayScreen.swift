@@ -29,7 +29,10 @@ public struct PlayScreen: View {
     }
 
     private var inGame: Bool {
-        model.phase == .playing || model.phase == .reviewing
+        switch model.phase {
+        case .playing, .reviewing: true
+        default: false
+        }
     }
 
     @ViewBuilder
