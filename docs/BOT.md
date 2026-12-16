@@ -138,14 +138,13 @@ offers a slip, and those scales were set by measuring it:
 
 | Level | Blunders per move | Mistakes per move | Chances missed | Rare moves | Real players (blunders, mistakes, missed) |
 |---|---|---|---|---|---|
-| 700 | 12.5% | 3.8% | 51% | 0.2% | 12.5%, 4.1%, 45% |
-| 900 | 10.0% | 3.3% | 45% | 0.2% | 10.9%, 3.9%, 42% |
-| 1100 | 8.8% | 3.2% | 39% | 0.3% | 9.4%, 3.9%, 38% |
-| 1500 | 7.3% | 3.5% | 35% | 3.3% | 7.7%, 3.7%, 35% |
+| 700 | 13.3% | 3.9% | 51% | 0.3% | 12.5%, 4.1%, 45% |
+| 900 | 10.5% | 3.3% | 45% | 0.2% | 10.9%, 3.9%, 42% |
+| 1100 | 9.3% | 3.2% | 39% | 0.3% | 9.4%, 3.9%, 38% |
+| 1500 | 7.8% | 3.7% | 36% | 3.4% | 7.7%, 3.7%, 35% |
 
-(Seed 41. An earlier round with other scales and seed 31 came out about a
-point higher on blunders; with 40 games a level, a point either way is
-noise.) Blunders land within about a point of real players everywhere.
+(Seed 41; games stop at a threefold repetition or the 50-move rule. With 40
+games a level, a point either way is noise.) Blunders land within about a point of real players everywhere.
 Mistakes run a little under. At 700 the bot misses about half of the
 chances it's given, a few more than real 700s, which errs on the kind side.
 
@@ -157,14 +156,13 @@ moves an 1100 player hardly ever plays. Measured the same way:
 | Real players 600-799 | 11.9% |
 | Real players 800-999 | 9.5% |
 | The old bot at 700 (Maia 1100 sampled at a higher temperature) | 17.7% |
-| This bot at 700 | 0.2% |
+| This bot at 700 | 0.3% |
 
-So the old approach played too many odd moves (and too few blunders: 9.2% a
-move, 2.5% mistakes, 45% missed), while this bot sticks to moves people play
+So the old approach played too many odd moves (and too few blunders: 9.1% a
+move, 2.6% mistakes, 45% missed), while this bot sticks to moves people play
 and gets its weakness from oversights instead. Real 700s are a bit less
 predictable than that: about 1 move in 8 is one an 1100 player wouldn't
-play. Most of those aren't blunders, so the bot's mistake rates still match.
-Lowering the 2% cut-off would let in more of them; it hasn't been tried.
+play, and the bot plays almost none of those. Lowering the 2% cut-off would let in more of them; it hasn't been tried.
 
 ### Teaching slips
 
@@ -173,8 +171,8 @@ Lowering the 2% cut-off would let in more of them; it hasn't been tried.
 
 | | Slips | Tactical (hanging piece, fork, other tactic) | Forks |
 |---|---|---|---|
-| Without teaching | 450 | 68% | 17 |
-| Teaching tactics | 442 | 78% | 32 |
+| Without teaching | 433 | 46% | 8 |
+| Teaching tactics | 431 | 64% | 26 |
 
 The number of slips stays the same and more of them leave a tactic to find.
 The effect is limited by which slips the likely moves offer: the bot never
