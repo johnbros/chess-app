@@ -1,0 +1,130 @@
+# Practice
+
+Practice puts you in a position from a real game, says "your move", and has you
+play a few moves (3 to 7) against the bot. Then it reviews those moves the way a
+game review does: a short verdict for each, the key moment explained in plain
+words, and the better line to play through. Then the next position.
+
+The same play-a-stretch-against-the-bot piece is what a lesson's `play_out`
+step uses (see [LESSONS.md](LESSONS.md)), so it lives on its own in the core
+(`crates/coach-core/src/stretch.rs`) and in Swift (`StretchModel`, `StretchView`).
+
+## The positions
+
+`data/practice/positions.json` holds about 430 positions, built into the core
+with `include_str!` (`coach_core::practice_pack::bundled()`), so practice works
+offline from the first launch. Each one has:
+
+| field | what it is |
+|---|---|
+| `id` | game id and ply, e.g. `027BGPOv-65` |
+| `fen` | the position the player starts from (player to move) |
+| `lead_in_fen`, `lead_in` | the position one move earlier and the opponent's move that led here (SAN), so the app can show the move being answered |
+| `side`, `phase` | the player's side; opening, middlegame or endgame |
+| `band`, `rating` | the game's rating band (400-599 is `400`) and the position's own difficulty as a rating, used to pick |
+| `length` | how many of the player's moves the stretch lasts |
+| `tier`, `payoff` | `practice.rs`'s difficulty tier and what the best move wins (mate, material, convert, positional) |
+| `area` | the skill area it trains (`profile::Focus`), used to favour weak areas |
+| `best`, `good_moves`, `pitfall` | the engine's best move, every move as good, and for a pitfall the move played in the game and what it lost |
+| `source` | the game on Lichess, `https://lichess.org/{id}#{ply}` |
+
+Ratings run from 400 to about 2100; every level from 450 to 1900 has at least
+50 positions in its practice window, across all three phases.
+
+### Source and licence
+
+The games are from the [Lichess open database](https://database.lichess.org/),
+which Lichess releases under **CC0** (public domain), so the positions can ship
+with this GPL app. The pack uses only the first 80 MB of
+`lichess_db_standard_rated_2026-11.pgn.zst` (about 245,000 games; only those
+with Lichess's computer evaluations are used). The pack's `source`
+field says the same, and each position links to its game.
+
+### Regenerating
+
+You need the release `coach` binary and the networks in `nets/`
+(`scripts/fetch-net.sh`, `scripts/fetch-maia.sh`). Keep the download in a
+directory of its own: it is untrusted data.
+
+```sh
+mkdir -p /tmp/practice-slice && cd /tmp/practice-slice
+# The start of one month's file is enough; a cut-off zstd stream is fine.
+curl -r 0-79999999 -o slice.pgn.zst \
+  https://database.lichess.org/standard/lichess_db_standard_rated_2026-11.pgn.zst
+cd -
+
+# 1. Candidates: games with [%eval], players within 200 of each other, blitz
+#    or slower, 90 games per 200-point band from 400 to 1999; up to three
+#    positions per game (chance, pitfall, convert, edge). Seed 7.
+python3 -I scripts/lichess/practice_games.py /tmp/practice-slice/slice.pgn.zst \
+  /tmp/practice-slice/candidates.jsonl 90 7
+
+# 2. Score them with the engine (depth 12, 4 lines, one thread: about ten
+#    minutes) and pick 18 per band and phase.
+cargo build --release -p coach-cli
+target/release/coach practice-pack /tmp/practice-slice/candidates.jsonl \
+  --out data/practice/positions.json --cache /tmp/practice-slice/scored.jsonl \
+  --depth 12 --threads 1 --net nets/nn-1a298aa575a0.nnue
+```
+
+The cache keeps every scored candidate, so changing the selection
+(`--per-cell`) or how positions are rated reruns in seconds without the
+engine. Each candidate is scored with `practice::score_mistake` (pitfalls) or
+`practice::score_position` and kept when `practice.rs` says it's worth
+practising. The selection takes up to `--per-cell` positions per rating band
+and phase, round-robin over kind and tier so no one kind fills a cell, at most
+two per game. The output has one position per line so diffs stay readable.
+
+`cargo test -p coach-core practice_pack` checks the pack covers every level.
+
+## Picking
+
+`practice_pack::pick` (FFI `pick_practice_position`) chooses within the
+player's practice window from `SkillTracker::practice_window()` (level - 100 to
+level + 200):
+
+- **Weak areas first.** An area marked *needs work* weighs 2.5, others less by
+  rank. Phases the last few positions didn't cover get a boost.
+- **No repeats.** The last 60 positions done are left out (and anything seen
+  before is less likely). The history is a small JSON file
+  (`PracticeHistory`, last 300 records), saved by the app in Application
+  Support as `ChessCoach/practice-history.json`.
+- **Difficulty.** *Easier* moves the window down 200 and the bot to 150 below
+  your level; *Right for you* uses the window and the bot's usual challenge
+  level (`SkillTracker::challenge()`); *Harder* moves the window up 200 and the
+  bot 150 above that.
+
+## The stretch
+
+`stretch::Stretch` plays the lead-in, then alternates the player's moves with
+`HumanBot` answers, and reviews each player move with `LiveReview` in the
+background while the player thinks. It ends after the given number of player
+moves, or at mate, stalemate or a draw. `finish` returns a `StretchReport`:
+each player move with its judgement and a short note, the key moment, its
+plain-words explanation (template explainer), a headline and summary, the
+chances before and after, and whether a lesson goal was met.
+
+### For a lesson's play-out
+
+A `PlayOut { prompt, fen, lead_in, moves, goal, bot }` maps onto the FFI
+`StretchSetup`:
+
+| StretchSetup | from the lesson |
+|---|---|
+| `fen`, `lead_in`, `moves` | `fen`, `lead_in`, `moves` |
+| `bot_level` | `bot`, else the player's `SkillTracker.challenge().level` |
+| `goal` | `goal` as `StretchGoal` |
+| `teach_topics`, `teach` | the lesson's topics and skill areas, so the bot gives the lesson's ideas chances |
+| `seed`, `options` | any seed; `StretchModel.defaultOptions` (depth 12) |
+
+In Swift:
+
+```swift
+let model = StretchModel(setup: setup, service: service) { report in
+    // report.goalMet, report.errors, report.blunders, report.moves …
+}
+StretchView(model: model, prompt: playOut.prompt, continueTitle: "Continue") { next() }
+```
+
+`StretchView` shows the board with tap-to-move (legal-move dots, promotion
+choice, flipped for Black), "Move 2 of 5", and then the results in place.

@@ -42,6 +42,9 @@ public final class SkillStore {
         return base.appending(path: "ChessCoach/skill-profile.json")
     }
 
+    /// The profile itself, for core calls that read it (practice picks).
+    public var skillTracker: SkillTracker { tracker }
+
     /// True once there is something to go on: a reviewed game or a rating
     /// the player gave.
     public var hasEvidence: Bool { summary.games > 0 || summary.seedRating != nil }

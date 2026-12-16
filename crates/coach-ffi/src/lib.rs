@@ -30,12 +30,14 @@ mod chesscom;
 mod games;
 mod learn;
 mod play;
+mod practice;
 mod profile;
 mod types;
 pub use chesscom::*;
 pub use games::*;
 pub use learn::*;
 pub use play::*;
+pub use practice::*;
 pub use profile::*;
 pub use types::*;
 
