@@ -4,3 +4,7 @@
 /apple/ChessCoachKit/Sources/CoachCore/Generated/
 /apple/ChessCoachKit/.build/
 /apple/ChessCoachKit/.swiftpm/
+# The iPhone app's Xcode project is generated from project.yml (xcodegen generate)
+/apple/ChessCoachiOS/ChessCoach.xcodeproj/
+/apple/ChessCoachiOS/build/
+xcuserdata/
