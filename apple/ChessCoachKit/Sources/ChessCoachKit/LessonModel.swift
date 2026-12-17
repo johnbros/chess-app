@@ -25,6 +25,10 @@ public final class LessonModel {
     @ObservationIgnored private let level: UInt16?
     @ObservationIgnored private let usesNotation: Bool
     @ObservationIgnored private let next: @MainActor (String) -> LessonInfo?
+    @ObservationIgnored private let endsUnit: @MainActor (String) -> Bool
+    /// Opens the set of practice positions for a unit (by id), offered on
+    /// the end screen of a unit's last lesson. Nil: not offered.
+    @ObservationIgnored public var practiceUnit: (@MainActor (String) -> Void)?
 
     /// Opens `lesson` at `step`, or where the player left it (from the start
     /// once it is finished). Opening saves nothing: progress is written when
@@ -40,7 +44,8 @@ public final class LessonModel {
         level: UInt16? = nil,
         usesNotation: Bool = false,
         skill: SkillStore? = nil,
-        next: @escaping @MainActor (String) -> LessonInfo? = { _ in nil }
+        next: @escaping @MainActor (String) -> LessonInfo? = { _ in nil },
+        endsUnit: @escaping @MainActor (String) -> Bool = { _ in false }
     ) {
         self.lesson = lesson
         self.progress = progress
@@ -51,6 +56,7 @@ public final class LessonModel {
         self.level = level
         self.usesNotation = usesNotation
         self.next = next
+        self.endsUnit = endsUnit
         self.index = 0
         show(clamped(step ?? Self.resumeStep(lesson, progress)))
     }
@@ -70,6 +76,14 @@ public final class LessonModel {
 
     /// The lesson after this one on the player's path, if any is left.
     public var nextLesson: LessonInfo? { next(lesson.id) }
+
+    /// True when this lesson closes its unit (the unit's last lesson, or
+    /// the last of its lessons left), so the end screen offers the unit's
+    /// practice set.
+    public var offersUnitPractice: Bool { practiceUnit != nil && endsUnit(lesson.id) }
+
+    /// Opens the practice set for this lesson's unit.
+    public func startUnitPractice() { practiceUnit?(lesson.unitId) }
 
     /// Done with this step: save it and show the next (or the end screen).
     public func advance() {

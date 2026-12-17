@@ -130,6 +130,12 @@ Every lesson follows the "your move" loop from [PRODUCT.md](PRODUCT.md):
 4. **Play it out** (optional): a short stretch against the bot from a position
    where the idea matters.
 
+Each unit ends with a **set of real positions** where its ideas come up, mixed
+together with one or two from the unit before, played out against the bot like
+Practice. Missed ideas come back in later sets, and a lesson counts as
+mastered once its idea is found in fresh positions. See
+[UNIT_PRACTICE.md](UNIT_PRACTICE.md).
+
 Lesson content is written ahead of time, by a strong model working inside the
 format, and checked by the engine: legal positions and moves, the engine agrees
 the accepted moves are good and the wrong moves really lose, and the kind of

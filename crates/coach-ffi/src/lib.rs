@@ -34,6 +34,7 @@ mod play;
 mod practice;
 mod profile;
 mod types;
+mod unit_practice;
 pub use chesscom::*;
 pub use games::*;
 pub use hint::*;
@@ -42,6 +43,7 @@ pub use play::*;
 pub use practice::*;
 pub use profile::*;
 pub use types::*;
+pub use unit_practice::*;
 
 uniffi::setup_scaffolding!();
 

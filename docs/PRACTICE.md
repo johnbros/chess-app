@@ -10,6 +10,8 @@ the next position.
 The same play-a-stretch-against-the-bot piece is what a lesson's `play_out`
 step uses (see [LESSONS.md](LESSONS.md)), so it lives on its own in the core
 (`crates/coach-core/src/stretch.rs`) and in Swift (`StretchModel`, `StretchView`).
+The sets of positions at the end of each Learn unit play the same stretch
+([UNIT_PRACTICE.md](UNIT_PRACTICE.md)).
 
 ## The positions
 

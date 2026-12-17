@@ -41,6 +41,8 @@ public struct LearnScreen<PlayOut: View>: View {
                 ForEach(model.orderedUnits) { unit in
                     UnitCard(model: model, unit: unit, suggestedID: model.suggested?.lesson.id) { lesson in
                         open = LessonRoute(id: lesson.id, step: nil)
+                    } practise: {
+                        open = LessonRoute(unitPractice: unit.id)
                     }
                 }
             }
@@ -52,7 +54,14 @@ public struct LearnScreen<PlayOut: View>: View {
         .themedScreen(theme)
         .navigationTitle("Learn")
         .navigationDestination(item: $open) { route in
-            LessonDestination(learn: model, route: route, playOut: playOut)
+            if let unitID = route.unitPractice {
+                UnitPracticeDestination(learn: model, unitID: unitID) { open = nil }
+            } else {
+                LessonDestination(learn: model, route: route, playOut: playOut) { unitID in
+                    // In place of the lesson: back from the set goes to Learn.
+                    open = LessonRoute(unitPractice: unitID)
+                }
+            }
         }
         .onChange(of: showsNotation, initial: true) { model.usesNotation = showsNotation }
         .onChange(of: model.requestedLesson, initial: true) {
@@ -72,10 +81,52 @@ extension LearnScreen where PlayOut == LessonPlayOutView {
     }
 }
 
-/// A lesson to open, and the step to open it at (nil: where they left it).
+/// A lesson to open, and the step to open it at (nil: where they left it);
+/// or a unit's practice set.
 struct LessonRoute: Hashable, Identifiable {
     let id: String
     let step: Int?
+    /// The unit whose practice set this opens, instead of a lesson.
+    var unitPractice: String?
+
+    init(id: String, step: Int?) {
+        self.id = id
+        self.step = step
+    }
+
+    init(unitPractice unitID: String) {
+        self.id = "unit-practice:\(unitID)"
+        self.step = nil
+        self.unitPractice = unitID
+    }
+}
+
+/// Owns a unit practice set's model for as long as its screen is up, for
+/// the same reason as `LessonDestination`.
+struct UnitPracticeDestination: View {
+    let learn: LearnModel
+    let unitID: String
+    let done: () -> Void
+    @State private var model: UnitPracticeModel?
+    @State private var missing = false
+
+    var body: some View {
+        Group {
+            if let model {
+                UnitPracticeScreen(model: model, onDone: done)
+            } else if missing {
+                ContentUnavailableView("Unit not found", systemImage: "book.closed")
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear {
+            guard model == nil, !missing else { return }
+            model = learn.unitPracticeModel(for: unitID)
+            missing = model == nil
+        }
+        .onDisappear { model?.leave() }
+    }
 }
 
 /// Owns the lesson's model for as long as its screen is up. The model is
@@ -86,6 +137,7 @@ struct LessonDestination<PlayOut: View>: View {
     let learn: LearnModel
     let route: LessonRoute
     let playOut: PlayOutBuilder<PlayOut>?
+    var practiceUnit: (@MainActor (String) -> Void)?
     @State private var model: LessonModel?
     @State private var missing = false
 
@@ -106,6 +158,7 @@ struct LessonDestination<PlayOut: View>: View {
         .onAppear {
             guard model == nil, !missing else { return }
             model = learn.lessonModel(for: route.id, step: route.step)
+            model?.practiceUnit = practiceUnit
             missing = model == nil
         }
     }
@@ -198,6 +251,7 @@ struct UnitCard: View {
     let unit: LearnUnit
     let suggestedID: String?
     let open: (LessonInfo) -> Void
+    let practise: () -> Void
     @State private var showsSummary = false
     @Environment(\.chessTheme) private var theme
 
@@ -243,6 +297,8 @@ struct UnitCard: View {
                         isSuggested: lesson.id == suggestedID
                     ) { open(lesson) }
                 }
+                Divider().padding(.leading, 44)
+                UnitPracticeRow(summary: model.unitPracticeSummary(unit.id), action: practise)
             }
         }
         .card()
@@ -256,6 +312,50 @@ struct UnitCard: View {
         case .review: return ("Refresher", false)
         case .later: return ("For later", false)
         }
+    }
+}
+
+/// The unit's practice set at the foot of its lessons, with how many
+/// lessons are mastered and how many positions wait for another look.
+struct UnitPracticeRow: View {
+    let summary: UnitPracticeSummary
+    let action: () -> Void
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "square.grid.3x3.fill")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(theme.inset, in: Circle())
+                    .frame(width: 32, height: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Practice this unit")
+                        .font(theme.titleFont(.subheadline, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(summary.due > 0 ? theme.accent : .secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.heavy))
+                    .foregroundStyle(theme.accent)
+            }
+            .padding(.vertical, 9)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Practice this unit, \(detail)")
+    }
+
+    private var detail: String {
+        var parts = ["Real positions, mixed"]
+        if summary.mastered > 0 { parts.append("\(summary.mastered) of \(summary.lessons.count) mastered") }
+        if summary.due > 0 { parts.append("\(summary.due) to review") }
+        return parts.joined(separator: " · ")
     }
 }
 

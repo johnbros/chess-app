@@ -41,6 +41,9 @@ public final class LearnModel {
     /// Every unit, in curriculum order.
     public let units: [LearnUnit]
     public let progress: LearnProgressStore
+    /// The record of the sets of practice positions at the end of each
+    /// unit (docs/UNIT_PRACTICE.md).
+    public let unitPractice: UnitPracticeStore
     /// The player's skill profile, which orders the path. Nil: the
     /// curriculum's own order.
     public let skill: SkillStore?
@@ -62,6 +65,7 @@ public final class LearnModel {
     public init(
         skill: SkillStore? = nil,
         progress: LearnProgressStore = LearnProgressStore(),
+        unitPractice: UnitPracticeStore = UnitPracticeStore(url: nil),
         options: ReviewOptions = .standard,
         explainer: any Explainer = Explainers.best(),
         service: CoachService? = nil,
@@ -77,6 +81,7 @@ public final class LearnModel {
         self.noProfile = (try! SkillTracker(json: nil)).summary()
         self.skill = skill
         self.progress = progress
+        self.unitPractice = unitPractice
         self.options = options
         self.explainer = explainer
         self.service = service
@@ -153,8 +158,39 @@ public final class LearnModel {
             level: skill?.level,
             usesNotation: usesNotation,
             skill: skill,
-            next: { [weak self] in self?.nextLesson(after: $0) }
+            next: { [weak self] in self?.nextLesson(after: $0) },
+            endsUnit: { [weak self] in self?.endsUnit($0) ?? false }
         )
+    }
+
+    /// True when `lessonID` is its unit's last lesson, or every other
+    /// lesson in the unit is finished.
+    public func endsUnit(_ lessonID: String) -> Bool {
+        guard let unit = unit(of: lessonID) else { return false }
+        if unit.lessons.last?.id == lessonID { return true }
+        return unit.lessons.allSatisfy { $0.id == lessonID || progress.isFinished($0.id) }
+    }
+
+    /// The set of practice positions at the end of `unitID`, played against
+    /// the bot on the shared engine.
+    public func unitPracticeModel(for unitID: String) -> UnitPracticeModel? {
+        guard let unit = unit(unitID) else { return nil }
+        return UnitPracticeModel(
+            unit: unit,
+            store: unitPractice,
+            skill: skill,
+            service: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.engine()
+            },
+            explainer: explainer,
+            usesNotation: usesNotation
+        )
+    }
+
+    /// Where the unit's lessons stand in its practice set.
+    public func unitPracticeSummary(_ unitID: String) -> UnitPracticeSummary {
+        unitPractice.summary(unitID)
     }
 
     /// The engine, started the first time a lesson needs it: the app's

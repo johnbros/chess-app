@@ -190,6 +190,10 @@ review. Positions with `mate_slack` are searched at least
 mate lengths are what they grade on. `gradeLessonMove` grades a judgement
 that is already made.
 
+**Unit practice.** The last lesson of a unit (or the last one left) offers
+the unit's set of practice positions on its end screen, and every unit card
+ends with a "Practice this unit" row ([UNIT_PRACTICE.md](UNIT_PRACTICE.md)).
+
 **The path.** `learn::path` orders the units for the player from their
 skill profile (`learnPath(summary:progress:)` in Swift, with
 `SkillTracker.summary()`). It orders the path and never narrows it: every
