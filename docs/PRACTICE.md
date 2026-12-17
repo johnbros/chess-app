@@ -96,7 +96,7 @@ level + 200):
   1150 bot, plus any nudge from recent results against the bot
   (`SkillTracker::challenge()`, docs/BOT.md). *Easier* moves the window down
   200 and the bot to 150 below your level; *Harder* moves the window up 200
-  and the bot 150 above *Right for you*. Bots run 400 to 1900.
+  and the bot 150 above *Right for you*. Bots run 400 to 2600.
 
 ## The stretch
 

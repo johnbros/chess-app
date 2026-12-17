@@ -16,6 +16,7 @@ for line in open(src, errors='replace'):
     except Exception: continue
     if not (lo <= we < hi and lo <= be < hi) or abs(we - be) > 200 or not tc_ok(h.get('TimeControl', '-')): continue
     if h.get('Termination') not in ('Normal', 'Time forfeit'): continue
+    if 'BOT' in (h.get('WhiteTitle'), h.get('BlackTitle')): continue  # engine accounts
     count += 1
     out.write(f'[Event "Lichess rapid sample {count}"]\n[White "W{count}"]\n[Black "B{count}"]\n[WhiteElo "{we}"]\n[BlackElo "{be}"]\n[Result "{h.get("Result","*")}"]\n[TimeControl "{h["TimeControl"]}"]\n[Termination "{h["Termination"]}"]\n\n{line.strip()}\n\n')
     if count >= n: break

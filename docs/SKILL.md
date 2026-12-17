@@ -159,8 +159,11 @@ more". Real players will be noisier, and there are known limits:
   `bot::HumanBot`: likely human moves from Maia, with blunders and missed
   chances at the rates measured for real Lichess players at its level, and
   slips that leave the chances the player is working on; see
-  [BOT.md](BOT.md). Above 1900 it is Stockfish held to the rating with
-  `UCI_LimitStrength`/`UCI_Elo` (up to 3190), then full strength. Reviewing
+  [BOT.md](BOT.md). Above 1900, up to 2600, it is the same bot with the 1900
+  network's moves, leaning more towards the engine's choices the higher
+  its level, with the slips real players at that level make. Above 2600
+  it is Stockfish held to the rating with `UCI_LimitStrength`/`UCI_Elo`
+  (up to 3190), then full strength. Reviewing
   a game against it, pass its level as `opponent_level`.
 
 The apps' Learn, Practice and Play screens all follow the level: Learn

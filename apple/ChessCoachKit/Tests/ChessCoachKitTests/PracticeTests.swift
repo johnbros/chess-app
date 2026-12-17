@@ -104,7 +104,7 @@ struct PracticeTests {
         var noBot = step
         noBot.bot = nil
         #expect(StretchSetup.playOut(noBot, skill: skill).botLevel == skill.challenge.level)
-        #expect(StretchSetup.playOut(noBot, level: nil, challenge: 3000).botLevel == 1900)
+        #expect(StretchSetup.playOut(noBot, level: nil, challenge: 3000).botLevel == 2600)
         #expect(lessonTopicName(topic: .backRank) == "back_rank")
     }
 

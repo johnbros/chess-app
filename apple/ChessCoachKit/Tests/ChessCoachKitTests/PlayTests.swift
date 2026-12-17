@@ -275,7 +275,7 @@ struct PlayModelTests {
         let model = makeModel()
         #expect(model.resumable == nil)
         #expect(model.playerLevelWords?.hasPrefix("about ") == true)
-        #expect((400...1900).contains(model.matchedLevel))
+        #expect((400...2600).contains(model.matchedLevel))
         model.sideChoice = .white
         model.chosenLevel = 800
         model.startNewGame()

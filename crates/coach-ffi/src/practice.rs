@@ -436,7 +436,7 @@ pub struct StretchSetup {
     pub lead_in: Vec<String>,
     /// How many of the player's moves to play (1 to 20).
     pub moves: u8,
-    /// The bot's level, 400 to 1900.
+    /// The bot's level, 400 to 2600.
     pub bot_level: u16,
     pub goal: Option<StretchGoal>,
     pub seed: u64,
@@ -823,7 +823,7 @@ mod tests {
         )
         .unwrap();
         assert!(pick.window_low < pick.window_high);
-        assert!((400..=1900).contains(&pick.bot_level));
+        assert!((400..=2600).contains(&pick.bot_level));
         let easier = pick_practice_position(
             tracker.clone(),
             history.clone(),

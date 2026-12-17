@@ -607,7 +607,7 @@ extension StretchSetup {
             fen: step.fen,
             leadIn: step.leadIn,
             moves: step.moves,
-            botLevel: min(max(bot, 400), 1900),
+            botLevel: min(max(bot, 400), PlayModel.levels.last!),
             goal: step.goal.stretchGoal,
             seed: seed,
             teach: teach,

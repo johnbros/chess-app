@@ -80,7 +80,7 @@ pub struct BotOpponent {
 
 #[uniffi::export]
 impl BotOpponent {
-    /// A bot at `level` (up to 1900; above that, play Stockfish held to the
+    /// A bot at `level` (up to 2600; above that, play Stockfish held to the
     /// rating, see `BotSettings`). `teach` are the areas its slips should
     /// leave chances in (`SkillTracker.teachingAreas()`). `seed` makes the
     /// game repeatable.
@@ -91,7 +91,7 @@ impl BotOpponent {
         }
         let bot = cb::HumanBot::new(level, &players.inner, seed)
             .ok_or_else(|| CoachError::BadLevel {
-                message: format!("the human-like bot plays up to 1900, not {level}; use Stockfish held to the rating"),
+                message: format!("the human-like bot plays up to {}, not {level}; use Stockfish above that", cb::BOT_HIGHEST),
             })?
             .with_teaching(cb::Teaching { areas: teach.into_iter().map(Into::into).collect(), topics: Vec::new() });
         Ok(Arc::new(BotOpponent { bot: Mutex::new(bot), players }))

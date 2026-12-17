@@ -24,6 +24,12 @@
 //! 4. **Kept just above the player.** [`challenge_level`] puts the bot where
 //!    the player scores a bit under half, nudged by recent results against
 //!    it, and eases off after a run of losses.
+//! 5. **Stronger than Maia, still human.** Above Maia's top network (1900)
+//!    the candidates still come from the 1900 network, plus the engine's
+//!    choice with a small share of its own, and the bot leans towards the
+//!    candidates the engine likes more the higher its level
+//!    ([`strong_tilt`]), up to [`BOT_HIGHEST`]. Its slips stay at the rates
+//!    real players at its level make them.
 
 use serde::{Deserialize, Serialize};
 use shakmaty::uci::UciMove;
@@ -36,6 +42,10 @@ use crate::human::HumanModel;
 use crate::lesson::Topic;
 use crate::profile::{GameEvidence, MAIA_HIGHEST, Standing, SkillSummary, expected_score};
 use crate::report::Focus;
+
+/// The human-like bot's highest level. Above it the app's bot is Stockfish
+/// (see [`crate::profile::bot_for`]).
+pub const BOT_HIGHEST: u16 = 2600;
 
 /// Lichess's thresholds on its winning-chances scale (-1 to 1): a move that
 /// loses this much is an inaccuracy, a mistake, a blunder.
@@ -61,8 +71,10 @@ pub struct MistakeRates {
 /// Rapid and classical games (8 minutes or longer, counting 40 moves of
 /// increment), both players within 200 points, evaluated games only, by the
 /// mover's rating. Centre of each 200-point band, then blunder, mistake and
-/// miss rate. See docs/BOT.md for the method and the blitz numbers.
-pub const MEASURED: [(u16, f32, f32, f32); 8] = [
+/// miss rate. The rows from 2100 come from the same month's first 17.5
+/// million games, streamed for players of 1800 and up (2700 rests on only
+/// 127 players' games). See docs/BOT.md for the method and the blitz numbers.
+pub const MEASURED: [(u16, f32, f32, f32); 12] = [
     (500, 0.127, 0.039, 0.49),
     (700, 0.125, 0.041, 0.45),
     (900, 0.109, 0.039, 0.42),
@@ -71,6 +83,10 @@ pub const MEASURED: [(u16, f32, f32, f32); 8] = [
     (1500, 0.077, 0.037, 0.35),
     (1700, 0.068, 0.035, 0.33),
     (1900, 0.062, 0.034, 0.32),
+    (2100, 0.051, 0.031, 0.29),
+    (2300, 0.041, 0.027, 0.26),
+    (2500, 0.032, 0.021, 0.23),
+    (2700, 0.022, 0.020, 0.22),
 ];
 
 /// Real players' rates at `level`, interpolated between the measured bands
@@ -113,6 +129,49 @@ impl Default for BotOptions {
     fn default() -> Self {
         BotOptions { depth: 10, max_candidates: 8, min_share: 0.02, coverage: 0.95 }
     }
+}
+
+impl BotOptions {
+    /// The options for a level: the default up to Maia's range, a deeper
+    /// search above it, where the moves the bot weighs are closer together.
+    pub fn for_level(level: u16) -> BotOptions {
+        let mut o = BotOptions::default();
+        if level > MAIA_HIGHEST {
+            o.depth = STRONG_DEPTH;
+        }
+        o
+    }
+}
+
+/// Search depth for scoring candidates above Maia's range.
+pub const STRONG_DEPTH: u32 = 12;
+
+/// When the bot leans towards the engine ([`strong_tilt`] above 0), the
+/// engine's choice is always a candidate, with at least this share of the
+/// choice when the 1900 network gives it less: a strong player finds moves a
+/// 1900 player rarely would.
+pub const ENGINE_FLOOR: f32 = 0.05;
+
+/// How strongly the bot leans towards the candidates the engine likes, by
+/// level: a sound candidate's weight is its Maia share times
+/// `exp(-tilt × drop)`, `drop` being the winning chances it gives up
+/// against the best (Lichess's -1 to 1 scale). 0 up to Maia's range, so the
+/// bot there is unchanged; set above it by matching the bot's inaccuracies
+/// and average loss per move to real players' (docs/BOT.md).
+pub const TILT: [(u16, f32); 5] = [(1900, 0.0), (2100, 0.0), (2300, 2.0), (2500, 6.0), (2600, 12.0)];
+
+/// [`TILT`] at `level`, interpolated, 0 at and below Maia's range.
+pub fn strong_tilt(level: u16) -> f32 {
+    if level <= TILT[0].0 {
+        return 0.0;
+    }
+    for w in TILT.windows(2) {
+        let ((r0, t0), (r1, t1)) = (w[0], w[1]);
+        if level <= r1 {
+            return t0 + (t1 - t0) * f32::from(level - r0) / f32::from(r1 - r0);
+        }
+    }
+    TILT[TILT.len() - 1].1
 }
 
 /// What the player is working on, so the bot's slips can leave those
@@ -227,6 +286,10 @@ pub struct HumanBot {
     pub rates: MistakeRates,
     pub teaching: Teaching,
     pub options: BotOptions,
+    /// How much it leans towards the engine's favourites among sound
+    /// candidates ([`strong_tilt`]); 0 up to Maia's range.
+    #[serde(default)]
+    pub tilt: f32,
     state: BotState,
 }
 
@@ -259,29 +322,62 @@ pub const BLUNDER_SCALE: f32 = 1.35;
 pub const MISTAKE_SCALE: f32 = 2.6;
 pub const MISS_SCALE: f32 = 0.7;
 
+/// Above Maia's range the same scales, set again by measuring the strong
+/// bot (level, blunder, mistake, miss), interpolated, starting from the
+/// ones above at 1900. Its games are scored with our Stockfish at depth 12,
+/// which counts fewer blunders than Lichess's deeper evaluations at these
+/// levels, so the aims are set against real games scored the same way
+/// (docs/BOT.md).
+pub const STRONG_SCALES: [(u16, f32, f32, f32); 5] = [
+    (1900, BLUNDER_SCALE, MISTAKE_SCALE, MISS_SCALE),
+    (2100, 1.35, 3.4, 0.7),
+    (2300, 1.0, 3.0, 0.75),
+    (2500, 1.05, 2.2, 1.2),
+    (2700, 1.0, 1.8, 1.2),
+];
+
+/// The scales from real players' rates to the bot's aims at `level`.
+pub fn rate_scales(level: u16) -> (f32, f32, f32) {
+    let s = &STRONG_SCALES;
+    if level <= s[0].0 {
+        return (s[0].1, s[0].2, s[0].3);
+    }
+    for w in s.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        if level <= b.0 {
+            let f = f32::from(level - a.0) / f32::from(b.0 - a.0);
+            return (a.1 + (b.1 - a.1) * f, a.2 + (b.2 - a.2) * f, a.3 + (b.3 - a.3) * f);
+        }
+    }
+    let last = s[s.len() - 1];
+    (last.1, last.2, last.3)
+}
+
 impl HumanBot {
     /// A bot at `level`, its candidates from the nearest Maia network (the
-    /// lowest one below Maia's range). None without networks, or above
-    /// Maia's range (play Stockfish held to the rating there, see
+    /// lowest one below Maia's range, the highest above it). None without
+    /// networks, or above [`BOT_HIGHEST`] (play Stockfish there, see
     /// [`crate::profile::bot_for`]).
     pub fn new(level: u16, model: &HumanModel, seed: u64) -> Option<HumanBot> {
-        let (lowest, highest) = model.range()?;
-        if level > highest.max(MAIA_HIGHEST) {
+        let (lowest, _) = model.range()?;
+        if level > BOT_HIGHEST {
             return None;
         }
         let network = model.ratings().into_iter().min_by_key(|r| r.abs_diff(level.max(lowest)))?;
         let m = measured_rates(level);
+        let scale = rate_scales(level);
         let rates = MistakeRates {
-            blunder: m.blunder * BLUNDER_SCALE,
-            mistake: m.mistake * MISTAKE_SCALE,
-            miss: m.miss * MISS_SCALE,
+            blunder: m.blunder * scale.0,
+            mistake: m.mistake * scale.1,
+            miss: (m.miss * scale.2).min(0.9),
         };
         Some(HumanBot {
             level,
             network,
             rates,
             teaching: Teaching::default(),
-            options: BotOptions::default(),
+            options: BotOptions::for_level(level),
+            tilt: strong_tilt(level),
             state: BotState {
                 rng: seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1,
                 moves: PRIOR_MOVES,
@@ -357,7 +453,7 @@ impl HumanBot {
         let probs = model.move_probs(history, self.network);
         let mut candidates: Vec<Candidate> = Vec::new();
         let mut covered = 0.0;
-        for (m, p) in probs {
+        for &(m, p) in &probs {
             if candidates.len() >= self.options.max_candidates
                 || (!candidates.is_empty() && (p < self.options.min_share || covered >= self.options.coverage))
             {
@@ -368,6 +464,29 @@ impl HumanBot {
             after.play_unchecked(m);
             let (score, lines) = score_after(&after, engine, &limits)?;
             candidates.push(Candidate { mv: m, share: p, chances: score, drop: 0.0, after_lines: lines });
+        }
+        // When it leans towards the engine (above Maia's range), the engine's
+        // choice is always on the list: a strong player can find a move a
+        // 1900 player rarely would.
+        if self.tilt > 0.0
+            && let Some(best_move) = now.best().and_then(|l| l.pv.first()).and_then(|u| parse_uci(&pos, u))
+        {
+            match candidates.iter_mut().find(|c| c.mv == best_move) {
+                Some(c) => c.share = c.share.max(ENGINE_FLOOR),
+                None => {
+                    let p = probs.iter().find(|(m, _)| *m == best_move).map_or(0.0, |(_, p)| *p);
+                    let mut after = pos.clone();
+                    after.play_unchecked(best_move);
+                    let (score, lines) = score_after(&after, engine, &limits)?;
+                    candidates.push(Candidate {
+                        mv: best_move,
+                        share: p.max(ENGINE_FLOOR),
+                        chances: score,
+                        drop: 0.0,
+                        after_lines: lines,
+                    });
+                }
+            }
         }
         for c in &candidates {
             best = best.max(c.chances);
@@ -456,8 +575,10 @@ impl HumanBot {
         }
 
         // 3. A sound move a person would play; the engine's when there is none.
+        // Above Maia's range, leaning towards the ones the engine likes.
         let sound: Vec<Candidate> = candidates.iter().filter(|c| c.drop < MISTAKE).cloned().collect();
-        if let Some(c) = self.sample(&sound, |c| c.share).cloned() {
+        let tilt = self.tilt;
+        if let Some(c) = self.sample(&sound, |c| c.share * (-tilt * c.drop).exp()).cloned() {
             return Ok(self.made(&pos, c.mv, BotMoveKind::Natural, c.share, c.drop, None, false));
         }
         let engine_move = now.best().and_then(|l| l.pv.first()).and_then(|u| parse_uci(&pos, u)).unwrap_or(legal[0]);
@@ -567,6 +688,10 @@ pub struct RateTally {
     pub chances: u32,
     /// Of those, replies that took less than half of what was given.
     pub missed: u32,
+    /// Winning chances given up, summed over the moves: divided by the
+    /// moves, the average loss per move (how accurate the play is).
+    #[serde(default)]
+    pub loss: f32,
 }
 
 impl RateTally {
@@ -587,6 +712,7 @@ impl RateTally {
             let after = sign * seq[ply + 1];
             let drop = before - after;
             self.moves += 1;
+            self.loss += drop.max(0.0);
             if drop >= BLUNDER {
                 self.blunders += 1;
             } else if drop >= MISTAKE {
@@ -615,6 +741,7 @@ impl RateTally {
         self.blunders += other.blunders;
         self.chances += other.chances;
         self.missed += other.missed;
+        self.loss += other.loss;
     }
 
     /// The rates: blunder and mistake per move, miss per chance.
@@ -624,6 +751,24 @@ impl RateTally {
             blunder: per(self.blunders, self.moves),
             mistake: per(self.mistakes, self.moves),
             miss: per(self.missed, self.chances),
+        }
+    }
+
+    /// Inaccuracies (0.1 to 0.2 lost) per move.
+    pub fn inaccuracy_rate(&self) -> f32 {
+        if self.moves == 0 {
+            0.0
+        } else {
+            self.inaccuracies as f32 / self.moves as f32
+        }
+    }
+
+    /// Average winning chances lost per move.
+    pub fn mean_loss(&self) -> f32 {
+        if self.moves == 0 {
+            0.0
+        } else {
+            self.loss / self.moves as f32
         }
     }
 
@@ -713,11 +858,22 @@ mod tests {
     #[test]
     fn rates_interpolate_and_hold_flat() {
         assert_eq!(measured_rates(300), measured_rates(500));
-        assert_eq!(measured_rates(2400), measured_rates(1900));
+        assert_eq!(measured_rates(3000), measured_rates(2700));
+        assert!(measured_rates(2400).blunder < measured_rates(1900).blunder);
         let r = measured_rates(800);
         assert!((r.blunder - (0.125 + 0.109) / 2.0).abs() < 1e-6);
         assert!(measured_rates(700).blunder > measured_rates(1500).blunder);
         assert!(measured_rates(700).miss > measured_rates(1500).miss);
+    }
+
+    #[test]
+    fn tilt_is_zero_up_to_maia_and_grows_above() {
+        assert_eq!(strong_tilt(700), 0.0);
+        assert_eq!(strong_tilt(1900), 0.0);
+        assert!(strong_tilt(2400) > 0.0);
+        assert!(strong_tilt(2400) > strong_tilt(2200));
+        assert_eq!(strong_tilt(BOT_HIGHEST), TILT[TILT.len() - 1].1);
+        assert_eq!(strong_tilt(3000), TILT[TILT.len() - 1].1);
     }
 
     #[test]
@@ -947,7 +1103,14 @@ mod tests {
     #[test]
     fn no_bot_above_maia() {
         let Some(model) = model() else { return };
-        assert!(HumanBot::new(2200, &model, 1).is_none());
+        let strong = HumanBot::new(2200, &model, 1).unwrap();
+        assert_eq!(strong.network, model.range().unwrap().1);
+        assert!(strong.tilt >= 0.0 && strong.options.depth == STRONG_DEPTH);
+        assert!(HumanBot::new(2500, &model, 1).unwrap().tilt > 0.0);
+        assert!(HumanBot::new(BOT_HIGHEST, &model, 1).is_some());
+        assert!(HumanBot::new(BOT_HIGHEST + 1, &model, 1).is_none());
+        let at_maia = HumanBot::new(1900, &model, 1).unwrap();
+        assert_eq!((at_maia.tilt, at_maia.options.clone()), (0.0, BotOptions::default()));
         let low = HumanBot::new(600, &model, 1).unwrap();
         assert_eq!(low.network, 1100);
         assert_eq!(HumanBot::new(1450, &model, 1).unwrap().network, 1500);
