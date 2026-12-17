@@ -119,8 +119,12 @@ struct UnitPracticeScreenshots {
         #expect(model.stage == .summary)
         try await shoot(content(model), theme: theme, size: size, as: "\(prefix)-5-summary", in: dir)
 
-        // 6. The unit card on the Learn path, with its practice row.
-        try await shoot(LearnScreen(model: learn), theme: theme, size: size, as: "\(prefix)-6-path", in: dir, nav: false)
+        // 6. The unit's card on the Learn path, with its practice row.
+        let card = ScrollView {
+            UnitCard(model: learn, unit: unit, suggestedID: nil, open: { _ in }, practise: {}).padding()
+        }
+        .themedScreen(theme)
+        try await shoot(card, theme: theme, size: size, as: "\(prefix)-6-path", in: dir, nav: false)
     }
 
     private func content(_ model: UnitPracticeModel) -> some View {

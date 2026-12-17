@@ -118,7 +118,8 @@ struct UnitPracticeIntro: View {
     }
 
     private var intro: String {
-        "\(model.count) positions from real games where this unit's ideas come up, mixed together, with one or two from the unit before. Play each one out against the bot, like Practice. Some have a tempting idea that doesn't work. A strong move that isn't the lesson's idea still counts."
+        let before = model.unit.number > 1 ? ", with one or two from the unit before" : ""
+        return "\(model.count) positions where this unit's ideas come up, mixed together\(before). Play each one out against the bot, like Practice. Some have a tempting idea that doesn't work. A strong move that isn't the lesson's idea still counts."
     }
 }
 

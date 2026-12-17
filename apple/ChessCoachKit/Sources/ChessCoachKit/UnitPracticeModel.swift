@@ -149,7 +149,10 @@ public final class UnitPracticeModel {
         case .draw: "You're worse here. Find the way to hold the draw."
         default: nil
         }
-        return [goal, "An idea from this unit fits here, but play the best move you see."]
+        let fits = p.lesson.hasPrefix(unit.id + "/")
+            ? "An idea from this unit fits here, but play the best move you see."
+            : "An idea from the unit before fits here, but play the best move you see."
+        return [goal, fits]
             .compactMap { $0 }.joined(separator: " ")
     }
 
