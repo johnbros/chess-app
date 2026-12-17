@@ -79,10 +79,14 @@ compare against.
   explainer for the key move first, then the rest in order, and shows each
   as it arrives. The template stays as the fallback for each move.
 - **Game review:** the key moments are explained as soon as the review
-  finishes. "Go through the whole game" then steps through every move, and
-  "Explain this move" works on any of them, either side's, a key moment or
-  not, so a good reply by the opponent can be explained even when the player
-  was the other side. Those words are written only when asked, so a long game
+  finishes. "Watch the whole game" plays the game with the board fixed at
+  the top, stops at each key moment (whose words are already there), and has
+  buttons to jump between key moments. "Explain this move" works on any move,
+  either side's, a key moment or not, so a good reply by the opponent can be
+  explained even when the player was the other side. Its words are a short
+  summary; "Step through what follows" (or, for a mistake, "Step through this
+  and the better move") opens the same board-and-lines view as a key moment,
+  told from the player's side. Those words are written only when asked, so a long game
   costs nothing until the player is curious, and they are rewritten with the
   others when the player changes side or turns notation on.
 

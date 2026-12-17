@@ -24,13 +24,21 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     public var ply: UInt32 { judgement.ply }
     public var fenBefore: String { judgement.fenBefore }
 
-    public init(kind: Kind, judgement: MoveJudgement) {
+    /// The side the reader played, when it isn't the mover's: the lines'
+    /// words and the headline are then told from that side ("They move ...").
+    public let player: Side?
+
+    /// - Parameter player: the side the reader played; nil tells the moment
+    ///   from the mover's side.
+    public init(kind: Kind, judgement: MoveJudgement, player: Side? = nil) {
         self.kind = kind
         self.judgement = judgement
+        self.player = player
         let fen = judgement.fenBefore
-        let played = (try? BoardPlayback.line(from: fen, moves: [judgement.played.uci] + judgement.refutation))
+        let reader = player ?? judgement.mover
+        let played = (try? BoardPlayback.line(from: fen, moves: [judgement.played.uci] + judgement.refutation, player: reader))
         self.refutation = played ?? BoardPlayback(startFen: fen, steps: [])
-        let best = try? BoardPlayback.line(from: fen, moves: judgement.shownBestLine)
+        let best = try? BoardPlayback.line(from: fen, moves: judgement.shownBestLine, player: reader)
         self.bestLine = best ?? BoardPlayback(startFen: fen, steps: [])
         self.bestLineIsLikely = judgement.likelyBestLine != nil
     }
@@ -52,8 +60,12 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     /// What went wrong (or right), in a few plain words, from the engine's
     /// reading of the move: "Leaves a piece to be taken".
     public var headline: String {
-        kind == .great ? "Finds the only move that holds" : judgement.headline
+        if let player, player != judgement.mover { return judgement.headline(for: player) }
+        return kind == .great ? "Finds the only move that holds" : judgement.headline
     }
+
+    /// True when the move was the reader's own (or no side was given).
+    public var isMine: Bool { player.map { $0 == judgement.mover } ?? true }
 
     /// The key moments and great moves of a review, in game order.
     public static func moments(in review: GameReview) -> [KeyMoment] {

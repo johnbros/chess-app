@@ -176,7 +176,7 @@ struct Screenshots {
                 Divider()
                 NavigationStack {
                     GameMovesView(model: model, review: review, flipped: true, startAt: index)
-                        .navigationTitle("The whole game")
+                        .navigationTitle("Watch the game")
                 }
             }
             .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false)
@@ -210,6 +210,30 @@ struct Screenshots {
         #expect(model.explanation(for: asked) != nil)
         try await save(wholeGame(), size: phone, dark: false, as: "lagoon-whole-game-2-explained", in: dir)
         try await save(wholeGame(), size: phone, dark: true, as: "lagoon-whole-game-2-explained-dark", in: dir)
+        // Stopped at a key moment: its words are there at once.
+        if let key = model.moments.first(where: { $0.kind == .miss }) {
+            try await save(
+                NavigationStack {
+                    GameMovesView(model: model, review: review, flipped: true, startAt: Int(key.ply) + 1)
+                        .toolbar(.hidden, for: .navigationBar)
+                }
+                .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false),
+                size: phone, dark: false, as: "lagoon-whole-game-3-key-moment", in: dir
+            )
+        }
+        // "Step through what follows" on the explained move, told as Black.
+        try await save(
+            NavigationStack {
+                MomentDetailView(
+                    moment: KeyMoment(kind: .miss, judgement: asked, player: .black),
+                    explanation: model.explanation(for: asked), service: service,
+                    flipped: true, known: model.judgements(at: asked.fenBefore)
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            }
+            .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false),
+            size: phone, dark: false, as: "lagoon-whole-game-4-step-through", in: dir
+        )
         #endif
     }
 }

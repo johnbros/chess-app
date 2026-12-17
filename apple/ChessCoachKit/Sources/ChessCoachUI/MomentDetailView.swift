@@ -44,7 +44,11 @@ public struct MomentDetailView: View {
         return played
     }
 
-    private var hasBetterMove: Bool { moment.kind == .miss && !moment.bestLine.steps.isEmpty }
+    /// Only a mistake has a better move: a good move's other strong
+    /// options are not corrections.
+    private var hasBetterMove: Bool {
+        moment.kind == .miss && moment.judgement.verdict.isError && !moment.bestLine.steps.isEmpty
+    }
 
     public var body: some View {
         ScrollView {
@@ -111,7 +115,7 @@ public struct MomentDetailView: View {
             if let tip = explanation?.tip {
                 TipLine(text: tip)
             }
-            if moment.kind == .miss {
+            if moment.kind == .miss && moment.judgement.verdict.isError {
                 StandingChange(before: moment.judgement.standingBefore, after: moment.judgement.standingAfter)
             }
         }
@@ -149,7 +153,7 @@ public struct MomentDetailView: View {
                 LinePlayerView(
                     playback: $refutation,
                     flipped: flipped,
-                    isGoodLine: moment.kind == .great,
+                    isGoodLine: !moment.judgement.verdict.isError,
                     startHint: "This is the position before the move.",
                     showsNotation: showsNotation
                 )
@@ -173,7 +177,7 @@ public struct MomentDetailView: View {
                 tryingIt = true
             } label: {
                 Label(
-                    moment.kind == .miss ? "Try to find a better move" : "Try this position yourself",
+                    hasBetterMove && moment.isMine ? "Try to find a better move" : "Try this position yourself",
                     systemImage: "hand.tap"
                 )
             }
