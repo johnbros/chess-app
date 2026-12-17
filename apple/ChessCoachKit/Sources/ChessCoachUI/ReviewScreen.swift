@@ -48,7 +48,7 @@ public struct ReviewScreen: View {
                 #endif
             } else if model.showsWholeGame, let review = model.review {
                 GameMovesView(model: model, review: review, flipped: model.player == .black)
-                    .navigationTitle("The whole game")
+                    .navigationTitle("Watch the game")
             } else {
                 ContentUnavailableView(
                     "Pick a moment",

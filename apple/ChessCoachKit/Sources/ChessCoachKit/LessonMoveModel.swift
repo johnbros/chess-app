@@ -65,7 +65,9 @@ public final class LessonMoveModel {
         self.explainer = explainer
         self.level = level
         self.usesNotation = usesNotation
-        var leadIn = (try? BoardPlayback.line(from: step.fen, moves: step.leadIn))
+        // Told from the side the player will move: the lead-in's moves are
+        // mostly the opponent's.
+        var leadIn = (try? BoardPlayback.line(from: step.fen, moves: step.leadIn, player: step.playFen.sideToMove))
             ?? BoardPlayback(startFen: step.playFen, steps: [])
         leadIn.goToEnd()
         self.leadIn = leadIn

@@ -1033,8 +1033,29 @@ impl LiveReview {
                 line.extend(rest.uci);
                 story::settle_line(&self.positions[ply], &line, mover).without_first_move()
             });
+            // The better move against an opponent at their level: what it
+            // would most likely come to, not only against perfect defence.
+            let best_likely_line = j.best.as_ref().filter(|_| is_key).and_then(|best| {
+                if answer.engine_share >= 0.5 {
+                    return j.best_story.clone().map(LineStory::without_first_move);
+                }
+                let before = &self.positions[ply];
+                let m = facts::parse_uci(before, &best.uci)?;
+                let mut next = before.clone();
+                next.play_unchecked(m);
+                if next.is_game_over() {
+                    return None;
+                }
+                let mut history = before_history.to_vec();
+                history.push(next);
+                let rest = story::settle_with(&history, mover, &mut |h| likely(h));
+                let mut line = vec![best.uci.clone()];
+                line.extend(rest.uci);
+                Some(story::settle_line(before, &line, mover).without_first_move())
+            });
             let opponent = (answer.level != pick.level).then_some(answer);
-            let view = HumanView { pick, opponent, played_chance, find_chance, punish_chance, likely_line };
+            let view =
+                HumanView { pick, opponent, played_chance, find_chance, punish_chance, likely_line, best_likely_line };
             if let Some(j) = self.judgements[ply].as_mut() {
                 j.human = Some(view);
             }

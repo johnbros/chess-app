@@ -79,10 +79,14 @@ compare against.
   explainer for the key move first, then the rest in order, and shows each
   as it arrives. The template stays as the fallback for each move.
 - **Game review:** the key moments are explained as soon as the review
-  finishes. "Go through the whole game" then steps through every move, and
-  "Explain this move" works on any of them, either side's, a key moment or
-  not, so a good reply by the opponent can be explained even when the player
-  was the other side. Those words are written only when asked, so a long game
+  finishes. "Watch the whole game" plays the game with the board fixed at
+  the top, stops at each key moment (whose words are already there), and has
+  buttons to jump between key moments. "Explain this move" works on any move,
+  either side's, a key moment or not, so a good reply by the opponent can be
+  explained even when the player was the other side. Its words are a short
+  summary; "Step through what follows" (or, for a mistake, "Step through this
+  and the better move") opens the same board-and-lines view as a key moment,
+  told from the player's side. Those words are written only when asked, so a long game
   costs nothing until the player is curious, and they are rewritten with the
   others when the player changes side or turns notation on.
 
@@ -91,23 +95,45 @@ compare against.
 The core builds the whole prompt, so every platform sends the same thing:
 
 - `model_prompt(request)` returns the instructions (explain the move yourself
-  in two to four sentences, plain words, no notation, no numbers, nothing the
+  in three to five sentences, plain words, no notation, no numbers, nothing the
   moves and facts don't support, who "you" is, the reader's level), the
   prompt for this moment, and the template draft.
+- When there was a better move, its sequence is the heart of the
+  explanation: the model is told to walk through it move by move, say why
+  each side answers the way it does, and end on exactly what is won or lost,
+  naming the pieces, then say in a sentence what happens after the move
+  played instead. The proof is the moves themselves: the model is told never
+  to mention an engine, a computer or analysis, and never to guess what the
+  player was thinking or trying to do.
+- The better move is followed with the replies a player at the reader's level
+  would most likely make (`HumanView.best_likely_line`, from Maia), not only
+  the engine's perfect defence, so the line shows how it would really go. When
+  the likely replies give away more than the strongest ones, the prompt adds
+  what the strongest replies would still leave. The app's "Play through the
+  better move" button under the explanation steps through the same line.
 - The prompt is everything the model needs, already in words: what kind of
   moment it is ("Your move was a blunder"), how the position changed
   ("slightly better before the move and is losing after it"), what happens
   after the move played and after the better move (for a good move, the
-  engine's first choice), move by move, with the idea of
+  strongest move), move by move, with the idea of
   each move ("They move their knight. The idea: to go after your queen with
-  their knight."), what the two moves are for, and the engine's facts as
-  sentences ("Following the moves after this one, you lose a piece.").
+  their knight."), where the material stands after each capture ("They take
+  your queen with their bishop. That makes the material even again."), how
+  each line ends up ("You win a bishop, after trading queens."), what the two
+  moves are for, and the other facts about the position as sentences.
 - The model does not see the template draft, so it doesn't just reword it.
   The draft is kept for when the model is missing or its answer fails the
-  check, and the habit tip always comes from the templates.
+  check, and the habit tip always comes from the templates. When a better
+  move wins something in a short line, the template draft walks through it
+  too ("A better move was to take their queen with your pawn. That leaves you
+  a queen up for now. Here's how it goes on: They take your queen with their
+  bishop. That makes the material even again. You take back with your king.
+  That leaves you a bishop up.").
 - `check_plain(request, text)` reads the model's answer and lists problems:
   chess notation, engine symbols or percentages, numbers the facts don't give,
-  checkmate the engine didn't see, pieces that aren't involved. If it finds
+  checkmate the engine didn't see, pieces that aren't involved, any mention
+  of an engine, a computer or analysis, and guesses at what the player was
+  thinking or hoping. If it finds
   any, the app shows the template draft instead. The prompt's own sentences
   are written to pass this check, so a model that only repeats what it is
   told passes too.

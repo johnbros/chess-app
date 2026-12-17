@@ -266,13 +266,13 @@ struct StretchResultsView: View {
             line = model.replay
         case .yours:
             guard let j = model.keyMove?.judgement else { return }
-            var p = (try? BoardPlayback.line(from: j.fenBefore, moves: [j.played.uci] + j.refutation))
+            var p = (try? BoardPlayback.line(from: j.fenBefore, moves: [j.played.uci] + j.refutation, player: model.player))
                 ?? BoardPlayback(startFen: j.fenBefore, steps: [])
             p.go(to: 1)
             line = p
         case .better:
             guard let j = model.keyMove?.judgement else { line = model.replay; return }
-            line = (try? BoardPlayback.line(from: j.fenBefore, moves: j.bestLine))
+            line = (try? BoardPlayback.line(from: j.fenBefore, moves: j.shownBestLine, player: model.player))
                 ?? BoardPlayback(startFen: report.startFen, steps: [])
         }
     }

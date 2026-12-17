@@ -83,6 +83,32 @@ extension MoveJudgement {
         }
     }
 
+    /// A few words on the move, from the reader's side: their own move gets
+    /// the usual headline; the other side's says whose it was.
+    public func headline(for player: Side?) -> String {
+        guard let player, mover != player else { return headline }
+        switch verdict {
+        case .best: return "They found the best move"
+        case .excellent: return "An excellent move by them"
+        case .good: return "A good move by them"
+        case .inaccuracy: return "They had something better"
+        case .mistake: return "A mistake by them"
+        case .blunder: return "A big mistake by them"
+        }
+    }
+
+    /// How the better move would most likely play out against an opponent
+    /// at the player's level, when the review worked that out.
+    public var likelyBestLine: [String]? {
+        guard let best, let line = human?.bestLikelyLine, !line.uci.isEmpty else { return nil }
+        return [best.uci] + line.uci
+    }
+
+    /// The better move and what follows, as shown on the board: the replies a
+    /// player at their level would most likely make when known, otherwise the
+    /// strongest replies. The words explain the same line.
+    public var shownBestLine: [String] { likelyBestLine ?? bestLine }
+
     /// "Black, move 12".
     public var whoAndWhen: String { "\(mover.name), move \(moveNumber)" }
 

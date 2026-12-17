@@ -246,6 +246,13 @@ pub struct HumanView {
     /// What players at this level would most likely play next, both sides,
     /// until things settle, from the mover's side. Only for key moments.
     pub likely_line: Option<LineStory>,
+    /// How the better move would most likely play out against an opponent
+    /// at their level: their likely replies and the mover's, until things
+    /// settle, from the mover's side. The moves start after the better move;
+    /// the material counts from before it. Only for key moments with a
+    /// better move.
+    #[serde(default)]
+    pub best_likely_line: Option<LineStory>,
 }
 
 /// Words for a chance, as a coach would say them: "almost always",

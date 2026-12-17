@@ -230,7 +230,7 @@ public final class StretchModel {
     public var replay: BoardPlayback {
         guard let report else { return BoardPlayback(startFen: fen, steps: []) }
         let moves = report.review.moves.map(\.played.uci)
-        return (try? BoardPlayback.line(from: report.startFen, moves: moves)) ?? BoardPlayback(startFen: report.startFen, steps: [])
+        return (try? BoardPlayback.line(from: report.startFen, moves: moves, player: player)) ?? BoardPlayback(startFen: report.startFen, steps: [])
     }
 
     // MARK: - Running
@@ -347,7 +347,7 @@ public final class StretchModel {
     public func play(_ move: BoardMove) {
         guard stage == .yourMove, let stretch, legalMoves.contains(move) else { return }
         // Show it at once; the core takes it once the engine is free.
-        if let step = try? playLine(fen: fen, moves: [move.uci]).first {
+        if let step = try? playLineFor(fen: fen, moves: [move.uci], player: player).first {
             fen = step.fenAfter
             lastMoveWords = step.words
         }
@@ -393,7 +393,7 @@ public final class StretchModel {
             guard isCurrent(gen) else { return }
             target = Int(after.target)
             lastBotMove = bot
-            let words = try? playLine(fen: fen, moves: [bot.uci]).first?.words
+            let words = try? playLineFor(fen: fen, moves: [bot.uci], player: player).first?.words
             if after.end != nil {
                 fen = after.fen
                 lastMove = MoveSquares(uci: bot.uci)
@@ -424,7 +424,7 @@ public final class StretchModel {
             playerMoves = Int(state.playerMoves)
             target = Int(state.target)
             let last = state.lastMove
-            let words = last.flatMap { try? playLine(fen: fen, moves: [$0]).first?.words }
+            let words = last.flatMap { try? playLineFor(fen: fen, moves: [$0], player: self.player).first?.words }
             if state.end != nil {
                 if state.fen != fen {
                     fen = state.fen
