@@ -47,7 +47,7 @@ public final class SkillStore {
 
     /// True once there is something to go on: a reviewed game or a rating
     /// the player gave.
-    public var hasEvidence: Bool { summary.games > 0 || summary.seedRating != nil }
+    public var hasEvidence: Bool { summary.games > 0 || summary.practice > 0 || summary.seedRating != nil }
 
     /// The level to pitch reviews and explanations at, once there is
     /// something to go on.
@@ -81,6 +81,16 @@ public final class SkillStore {
         refresh()
     }
 
+    /// The player's level set by hand, at first start or later to bump it:
+    /// the estimate starts again from it, reading the games and practice
+    /// so far as if played there, and what comes after moves it on.
+    public func setLevel(_ rating: UInt16) {
+        setSeed(rating, source: LevelChoice.source)
+    }
+
+    /// True when the level the estimate starts from was set by hand.
+    public var levelWasSet: Bool { summary.seedSource == LevelChoice.source }
+
     /// Adds a reviewed game, played as `side`. `opponentRating` is the
     /// opponent's rating on the app's scale (or the bot's level), when known.
     /// `hintedPlies` are the moves the player asked for a hint on.
@@ -110,6 +120,17 @@ public final class SkillStore {
         lastRecorded = token
         refresh()
         return token
+    }
+
+    /// Counts a finished practice stretch a little toward the rating: its
+    /// moves weigh half a game move each and it has no result
+    /// (docs/SKILL.md). Runs the Maia networks, so off the main thread.
+    public func recordPractice(stretch: PracticeStretch, report: StretchReport, players: HumanPlayers) async {
+        let tracker = self.tracker
+        await Task.detached(priority: .utility) {
+            tracker.recordPractice(stretch: stretch, report: report, players: players)
+        }.value
+        refresh()
     }
 
     /// Takes back the game `record` returned `token` for, if no game was
@@ -151,5 +172,40 @@ extension Standing {
         case .needsWork: "needs work"
         case .notEnoughYet: "not enough games yet"
         }
+    }
+}
+
+/// The levels the player can set by hand, and words for them.
+public enum LevelChoice {
+    public static let lowest = 400
+    public static let highest = 2200
+    public static let step = 50
+    /// Where the picker starts for someone new.
+    public static let defaultRating = 800
+    /// The seed's source for a level set by hand.
+    public static let source = "set by hand"
+
+    public struct Preset: Sendable, Equatable {
+        public let name: String
+        public let rating: Int
+    }
+
+    public static let presets: [Preset] = [
+        Preset(name: "New to chess", rating: 400),
+        Preset(name: "Know the moves", rating: 700),
+        Preset(name: "Play now and then", rating: 1000),
+        Preset(name: "Club player", rating: 1400),
+        Preset(name: "Strong player", rating: 1800),
+    ]
+
+    /// To the nearest step, within the range.
+    public static func snapped(_ rating: Int) -> Int {
+        let r = Int((Double(rating) / Double(step)).rounded()) * step
+        return min(max(r, lowest), highest)
+    }
+
+    /// "Know the moves" and so on: the nearest preset at or below.
+    public static func words(for rating: Int) -> String {
+        (presets.last { $0.rating <= rating } ?? presets[0]).name
     }
 }

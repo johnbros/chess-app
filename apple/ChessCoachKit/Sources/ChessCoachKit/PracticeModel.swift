@@ -97,10 +97,11 @@ public final class PracticeModel {
     /// before there's anything to go on.
     public var levelWords: String? { skill.hasEvidence ? skill.levelWords : nil }
 
-    /// A few words on the position for the start card: "Middlegame · 4 moves".
+    /// A few words on the position for the start card: "Middlegame ·
+    /// tactics". No length: practice works it out as it goes.
     public var positionWords: String? {
         guard let p = pick?.position else { return nil }
-        return "\(Self.phaseName(p.phase).capitalized) · \(p.length) moves"
+        return "\(Self.phaseName(p.phase).capitalized) · \(p.area.name.lowercased())"
     }
 
     /// "opening", "middlegame", "endgame".
@@ -180,10 +181,15 @@ public final class PracticeModel {
             pacing: pacing
         )
         let difficulty = self.difficulty
-        stretch.onFinish = { [weak self] report in
+        stretch.onFinish = { [weak self, weak stretch] report in
             guard let self else { return }
             self.history.record(practiceRecord(position: pick.position, report: report, difficulty: difficulty))
             self.finished += 1
+            // Practice counts a little toward the rating (docs/SKILL.md).
+            if let core = stretch?.practiceStretch, let players = service.humanPlayers {
+                let skill = self.skill
+                Task { await skill.recordPractice(stretch: core, report: report, players: players) }
+            }
         }
         self.stretch = stretch
         stage = .playing

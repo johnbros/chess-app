@@ -58,16 +58,24 @@ public struct StretchView: View {
                     .font(theme.titleFont(.title2))
                     .contentTransition(.opacity)
                 Spacer()
-                Text("Move \(model.moveNumber) of \(model.target)")
+                Text(moveCount)
                     .font(.system(.subheadline, design: theme.titleDesign, weight: .heavy))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .accessibilityLabel("Move \(model.moveNumber) of \(model.target)")
+                    .accessibilityLabel(moveCount)
             }
-            MoveDots(done: model.playerMoves, total: model.target)
+            // Practice works its length out as it goes, so it shows no
+            // total: it would change under the player.
+            if model.showsLength {
+                MoveDots(done: model.playerMoves, total: model.target)
+            }
             subtitle
         }
         .animation(.easeInOut(duration: 0.15), value: model.stage)
+    }
+
+    private var moveCount: String {
+        model.showsLength ? "Move \(model.moveNumber) of \(model.target)" : "Move \(model.moveNumber)"
     }
 
     private var title: String {
@@ -395,9 +403,7 @@ struct StretchResultsView: View {
                         Text(j.played.san).font(.footnote.monospaced()).foregroundStyle(.secondary)
                     }
                 }
-                Text(move.note)
-                    .font(.subheadline)
-                    .fixedSize(horizontal: false, vertical: true)
+                moveWords(move, isKey: model.keyMove?.judgement.ply == j.ply)
             }
             Spacer(minLength: 0)
             if moment != nil {
@@ -415,6 +421,36 @@ struct StretchResultsView: View {
                 .accessibilityHint("Opens this move on its own board")
         } else {
             row
+        }
+    }
+
+    /// What the coach says about one of the player's moves: the short
+    /// verdict for a miss, then the explanation (the key move's is in the
+    /// card above).
+    @ViewBuilder
+    private func moveWords(_ move: StretchMove, isKey: Bool) -> some View {
+        let explanation = model.explanation(for: move)
+        if move.judgement.verdict.isError || explanation == nil || isKey {
+            Text(move.note)
+                .font(.subheadline.weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        if isKey {
+            Text("The coach talks you through this one above.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let explanation {
+            Text(explanation.text)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if model.isExplaining(move) {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Writing about this move…")
+            }
+            .font(.footnote)
+            .foregroundStyle(.secondary)
         }
     }
 

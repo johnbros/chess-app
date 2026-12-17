@@ -21,12 +21,21 @@ public final class ReviewModel {
     public private(set) var review: GameReview?
     public private(set) var moments: [KeyMoment] = []
     public var selectedMomentID: KeyMoment.ID?
+    /// The review screen shows the whole game, move by move, instead of a
+    /// key moment.
+    public var showsWholeGame = false
     /// Select the first key moment when a review finishes. On by default on
     /// the Mac, where it sits beside the list; off on iPhone, where selecting
     /// opens the moment and would skip the summary.
     public var selectsFirstMoment: Bool
     /// Explanations by ply, filled in after the review.
     public private(set) var explanations: [UInt32: Explanation] = [:]
+    /// Moves the player asked about with "Explain this move" whose words are
+    /// still being written.
+    public private(set) var explainingMoves: Set<UInt32> = []
+    /// Moves the player asked about, by ply, so a change of side or notation
+    /// rewrites them too.
+    @ObservationIgnored private var askedMoves: Set<UInt32> = []
     /// Explanations name moves in chess notation ("Nf6") instead of words
     /// ("your knight"). Off by default: most players learning don't read it.
     public private(set) var usesNotation = false
@@ -94,6 +103,36 @@ public final class ReviewModel {
         explanations[moment.ply]
     }
 
+    /// The words on any move of the game, once written: a key moment's, or
+    /// one the player asked about.
+    public func explanation(for move: MoveJudgement) -> Explanation? {
+        explanations[move.ply]
+    }
+
+    public func isExplaining(_ move: MoveJudgement) -> Bool {
+        explainingMoves.contains(move.ply)
+    }
+
+    /// "Explain this move": any move of the game, either side's, a key
+    /// moment or not. Written on request, not ahead of time, so a long game
+    /// costs nothing until the player is curious.
+    public func explainMove(_ move: MoveJudgement) {
+        guard phase == .done, explanations[move.ply] == nil, !explainingMoves.contains(move.ply) else { return }
+        askedMoves.insert(move.ply)
+        let mine = generation
+        Task { await self.explain(move) { mine == self.generation } }
+    }
+
+    private func explain(_ move: MoveJudgement, while current: () -> Bool) async {
+        explainingMoves.insert(move.ply)
+        defer { if current() { explainingMoves.remove(move.ply) } }
+        var request = move.explainRequest(playerLevel: review?.options.level, player: player)
+        request.notation = usesNotation
+        let text = try? await explainer.explain(request)
+        guard current() else { return }
+        if let text { explanations[move.ply] = text }
+    }
+
     /// Switches explanations between plain words and notation, and redoes
     /// the ones already written.
     public func setUsesNotation(_ on: Bool) {
@@ -149,9 +188,20 @@ public final class ReviewModel {
         // setting go nowhere.
         generation += 1
         let mine = generation
+        let asked = review?.moves.filter { askedMoves.contains($0.ply) } ?? []
+        explainingMoves = Set(asked.map(\.ply))
         task = Task {
             self.explanations = [:]
             await self.explainMoments { mine == self.generation }
+            // Then the moves the player asked about, in the new words.
+            for move in asked {
+                guard !Task.isCancelled, mine == self.generation else { return }
+                if self.explanations[move.ply] == nil {
+                    await self.explain(move) { mine == self.generation }
+                } else {
+                    self.explainingMoves.remove(move.ply)
+                }
+            }
         }
     }
 
@@ -189,8 +239,12 @@ public final class ReviewModel {
         recordedSide = nil
         recordedToken = nil
         gameRun += 1
+        generation += 1
         explanations = [:]
+        askedMoves = []
+        explainingMoves = []
         moments = []
+        showsWholeGame = false
         review = nil
         game = nil
         selectedMomentID = nil
@@ -201,6 +255,7 @@ public final class ReviewModel {
         task?.cancel()
         task = nil
         generation += 1
+        explainingMoves = []
         if isBusy { phase = .idle }
     }
 
@@ -219,6 +274,9 @@ public final class ReviewModel {
         gameRun += 1
         reviewedPgn = pgn
         explanations = [:]
+        askedMoves = []
+        explainingMoves = []
+        showsWholeGame = false
         moments = []
         review = nil
         game = nil
@@ -248,8 +306,10 @@ public final class ReviewModel {
                 }
             }
             guard current() else { return }
+            // Showing a new review starts a new generation of explanations.
             show(review)
-            await explainMoments(while: current)
+            let shown = generation
+            await explainMoments { shown == self.generation }
         } catch is CancellationError {
             if current(), isBusy { phase = .idle }
         } catch {
@@ -267,6 +327,12 @@ public final class ReviewModel {
 
     /// Shows a finished review, e.g. one made elsewhere.
     public func show(_ review: GameReview) {
+        if review != self.review {
+            generation += 1
+            explanations = [:]
+            askedMoves = []
+            explainingMoves = []
+        }
         self.review = review
         moments = KeyMoment.moments(in: review)
         selectedMomentID = selectsFirstMoment ? moments.first?.id : nil

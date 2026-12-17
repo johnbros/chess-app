@@ -43,11 +43,17 @@ struct SkillCard: View {
     }
 
     private func basis(_ s: SkillSummary) -> String {
-        let games = s.games == 1 ? "1 game" : "\(s.games) games"
-        switch (s.games, s.seedRating) {
-        case (0, let seed?): return "From the \(seed) rating you gave. Reviews will sharpen it."
-        case (_, let seed?): return "From \(games) reviewed and the \(seed) rating you gave."
-        default: return "From \(games) reviewed. Reviews are pitched at this level."
+        var played: [String] = []
+        if s.games > 0 { played.append(s.games == 1 ? "1 game reviewed" : "\(s.games) games reviewed") }
+        if s.practice > 0 { played.append(s.practice == 1 ? "1 practice" : "\(s.practice) practices") }
+        let what = played.joined(separator: " and ")
+        let start: String? = s.seedRating.map { seed in
+            s.seedSource == LevelChoice.source ? "the \(seed) you set" : "the \(seed) rating you gave"
+        }
+        switch (what.isEmpty, start) {
+        case (true, let start?): return "From \(start). Games and practice will sharpen it."
+        case (false, let start?): return "Starting from \(start), then \(what)."
+        default: return "From \(what). Reviews are pitched at this level."
         }
     }
 }

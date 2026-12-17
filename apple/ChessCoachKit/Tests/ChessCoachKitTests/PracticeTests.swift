@@ -44,7 +44,8 @@ struct PracticeTests {
         let right = try! #require(model.pick)
         #expect(right.windowLow <= 750 && right.windowHigh >= 750)
         #expect(model.levelWords?.hasPrefix("about ") == true)
-        #expect(model.positionWords?.contains("moves") == true)
+        #expect(model.positionWords?.contains("·") == true)
+        #expect(model.positionWords?.contains("moves") == false)
         model.choose(.harder)
         let harder = try! #require(model.pick)
         #expect(harder.windowLow > right.windowLow)
@@ -196,6 +197,14 @@ struct StretchTests {
         #expect(model.moments.count <= 2)
         #expect(model.replay.steps.count == 3)
         #expect(model.replay.steps.first?.san == "Nc6")
+
+        // Every move gets its own words, not just the key one.
+        try await wait(model) { $0.explaining.isEmpty }
+        for move in report.moves {
+            #expect(move.explanation != nil, "the core writes fallback words for each move")
+            #expect(model.explanation(for: move)?.text.isEmpty == false)
+            #expect(!model.isExplaining(move))
+        }
     }
 
     /// The screen goes away mid-stretch (another tab) and comes back.
@@ -262,7 +271,11 @@ struct StretchTests {
         let pick = try #require(model.pick)
         model.begin()
         let stretch = try #require(model.stretch)
+        // The position's length is a first guess, worked out again as the
+        // stretch goes, and not shown.
         #expect(stretch.target == Int(pick.position.length))
+        #expect(stretch.setup.untilSettled)
+        #expect(!stretch.showsLength)
         // Play the first legal move every turn until it's reviewed.
         for _ in 0..<1200 where stretch.stage != .done {
             if case .failed(let message) = stretch.stage { Issue.record("failed: \(message)"); break }
@@ -275,6 +288,12 @@ struct StretchTests {
         #expect(history.count == 1)
         #expect(history.records.first?.id == pick.position.id)
         #expect(model.finished == 1)
+        // It counts a little toward the rating.
+        for _ in 0..<200 where skill.summary.practice == 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(skill.summary.practice == 1)
+        #expect(skill.summary.games == 0)
         model.next()
         #expect(model.stage == .playing)
         #expect(model.pick?.position.id != pick.position.id)

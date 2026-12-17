@@ -41,16 +41,28 @@ public final class StretchModel {
     public private(set) var legalMoves: [BoardMove] = []
     /// The moves to choose between when a pawn promotes (queen first).
     public private(set) var promotionChoices: [BoardMove]?
-    /// The player's moves made, and how many the stretch asks for.
+    /// The player's moves made, and how many the stretch asks for. A
+    /// practice stretch works its length out as it goes (`untilSettled`), so
+    /// `target` can change after each of the bot's moves and isn't shown.
     public private(set) var playerMoves: Int = 0
-    public let target: Int
+    public private(set) var target: Int
     /// The side the player has.
     public private(set) var player: Side
     /// The bot's last move.
     public private(set) var lastBotMove: BotMove?
     public private(set) var report: StretchReport?
+    /// Each of the player's moves explained by the explainer (Apple's
+    /// on-device model where there is one), by ply. The key move is written
+    /// before the results show; the others follow in order while the
+    /// player reads.
+    public private(set) var explanations: [UInt32: Explanation] = [:]
+    /// The moves still being explained.
+    public private(set) var explaining: Set<UInt32> = []
     /// The key move explained (by the explainer, else the templates).
-    public private(set) var explanation: Explanation?
+    public var explanation: Explanation? {
+        guard let key = keyMove else { return report?.explanation }
+        return explanation(for: key)
+    }
     /// The plain-words line for the move just played on the board.
     public private(set) var lastMoveWords: String?
     /// Called once with the report when the review is done.
@@ -63,6 +75,8 @@ public final class StretchModel {
     @ObservationIgnored private var stretch: PracticeStretch?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var analysis: Task<Void, Never>?
+    /// Explaining the player's other moves after the results show.
+    @ObservationIgnored private var explainingTask: Task<Void, Never>?
     @ObservationIgnored private var cancelled = false
     /// Set while the screen is away (`pause()`).
     @ObservationIgnored private var paused = false
@@ -96,8 +110,10 @@ public final class StretchModel {
         self.player = setup.leadIn.count % 2 == 0 ? first : (first == .white ? .black : .white)
     }
 
-    /// A stretch on a practice position: its lead-in, length and the pick's
-    /// bot, judged at the player's `level`.
+    /// A stretch on a practice position: its lead-in and the pick's bot,
+    /// judged at the player's `level`. The position's length is only a
+    /// first guess: the stretch ends once something consequential has
+    /// happened and the position has calmed down (docs/PRACTICE.md).
     public convenience init(
         pick: PracticePick,
         level: UInt16?,
@@ -122,7 +138,8 @@ public final class StretchModel {
             seed: seed,
             teach: teach,
             teachTopics: [],
-            options: o
+            options: o,
+            untilSettled: true
         )
         self.init(setup: setup, service: service, explainer: explainer, usesNotation: usesNotation,
                   pacing: pacing, onFinish: onFinish)
@@ -153,6 +170,14 @@ public final class StretchModel {
     /// "Move 2 of 5": the move the player is on (or just made, once done).
     public var moveNumber: Int { min(max(playerMoves + (stage == .yourMove ? 1 : 0), 1), target) }
 
+    /// False for practice, whose length is worked out as it goes: it changes
+    /// too often to be worth showing.
+    public var showsLength: Bool { !setup.untilSettled }
+
+    /// The stretch in the core, for counting it toward the skill profile
+    /// once it's reviewed (`SkillStore.recordPractice`).
+    public var practiceStretch: PracticeStretch? { stretch }
+
     /// True while the player can move.
     public var isPlayersTurn: Bool { stage == .yourMove }
 
@@ -181,6 +206,18 @@ public final class StretchModel {
     /// The moment for one of the player's moves, if it is worth opening.
     public func moment(for move: StretchMove) -> KeyMoment? {
         moments.first { $0.ply == move.judgement.ply }
+    }
+
+    /// A move's explanation: the explainer's once written, else the
+    /// templates' once the explainer has given up (nil while it writes).
+    public func explanation(for move: StretchMove) -> Explanation? {
+        if let e = explanations[move.judgement.ply] { return e }
+        return explaining.contains(move.judgement.ply) ? nil : move.explanation
+    }
+
+    /// True while the explainer is still writing about this move.
+    public func isExplaining(_ move: StretchMove) -> Bool {
+        explaining.contains(move.judgement.ply)
     }
 
     /// The key move of the review.
@@ -354,6 +391,7 @@ public final class StretchModel {
             let waited = ContinuousClock.now - started
             if waited < pacing { try? await Task.sleep(for: pacing - waited) }
             guard isCurrent(gen) else { return }
+            target = Int(after.target)
             lastBotMove = bot
             let words = try? playLine(fen: fen, moves: [bot.uci]).first?.words
             if after.end != nil {
@@ -384,6 +422,7 @@ public final class StretchModel {
             }
             pendingMove = nil
             playerMoves = Int(state.playerMoves)
+            target = Int(state.target)
             let last = state.lastMove
             let words = last.flatMap { try? playLine(fen: fen, moves: [$0]).first?.words }
             if state.end != nil {
@@ -429,23 +468,40 @@ public final class StretchModel {
         do {
             let report = try await service.perform { try stretch.finish(engine: $0) }
             if cancelled { return }
+            // Every move gets explained, the key move first so the results
+            // open with it; the rest are written while the player reads.
+            explaining = Set(report.moves.map(\.judgement.ply))
             self.report = report
-            explanation = report.explanation
             if let key = keyMove {
-                var request = key.judgement.explainRequest(playerLevel: setup.options.level, player: player)
-                request.notation = usesNotation
-                if let better = try? await explainer.explain(request), !cancelled {
-                    explanation = better
-                }
+                await explain(key)
             }
             if cancelled { return }
             stage = .done
             onFinish?(report)
+            let rest = report.moves.filter { $0.judgement.ply != keyMove?.judgement.ply }
+            explainingTask = Task { [weak self] in
+                for move in rest {
+                    guard let self, !self.cancelled, !Task.isCancelled else { return }
+                    await self.explain(move)
+                }
+            }
         } catch is CancellationError {
             return
         } catch {
             if !cancelled { stage = .failed(userMessage(for: error)) }
         }
+    }
+
+    /// Has the explainer write about one of the player's moves; the
+    /// templates' words stand if it fails.
+    private func explain(_ move: StretchMove) async {
+        let ply = move.judgement.ply
+        var request = move.judgement.explainRequest(playerLevel: setup.options.level, player: player)
+        request.notation = usesNotation
+        let written = try? await explainer.explain(request)
+        if cancelled { return }
+        if let written { explanations[ply] = written }
+        explaining.remove(ply)
     }
 
     // MARK: - Leaving the screen
@@ -504,8 +560,10 @@ public final class StretchModel {
         cancelled = true
         task?.cancel()
         analysis?.cancel()
+        explainingTask?.cancel()
         task = nil
         analysis = nil
+        explainingTask = nil
     }
 }
 

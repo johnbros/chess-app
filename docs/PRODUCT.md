@@ -39,10 +39,14 @@ or a pin to play out, analysed afterwards.
 ### Practice
 
 Freeform short reps. You get a position from public databases and "your move",
-with no stated goal. You play 3 to 7 moves against a bot at a difficulty tier.
+with no stated goal. You play on against a bot a little above your level until
+something consequential happens, then see how it went.
 
-- **Length** comes from how deep the position's top 3 or 4 engine lines take to
-  pay off.
+- **Length** isn't set ahead: it starts from how deep the engine's line takes
+  to pay off and is worked out again after every move, ending once material
+  has changed hands and the position is calm (at most 10 moves). It isn't
+  shown, since it can change as you play. Practice counts a little toward your
+  rating.
 - **Difficulty** comes from how many good moves there are, how deep the payoff
   is, and how much the second-best move costs.
 - **Sources:** the Lichess game and puzzle databases (CC0). Puzzle ratings and

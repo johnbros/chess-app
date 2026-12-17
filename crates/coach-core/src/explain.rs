@@ -724,10 +724,18 @@ pub fn model_prompt(r: &ExplainRequest) -> ModelPrompt {
         explainer: "template".into(),
     });
     let v = Voice::of(r);
-    let who = if v.mine {
-        "The player made this move: talk to them as \"you\"."
-    } else {
-        "Their opponent made this move: talk to the player as \"you\" and call the opponent \"they\"."
+    let who = match (v.mine, r.verdict.is_error()) {
+        (true, _) => "The player made this move: talk to them as \"you\".",
+        (false, true) => {
+            "Their opponent made this move: talk to the player as \"you\" and call the opponent \"they\"."
+        }
+        // A good move by the opponent, asked about by the player: why it
+        // works, and what it leaves them to deal with.
+        (false, false) => {
+            "Their opponent made this move, and it was a good one: talk to the player as \"you\" and call the opponent \"they\". \
+Explain why their move is good and what it means for the player, using the moves given: what it goes after, \
+or what the player has to deal with next."
+        }
     };
     let level = r
         .player_level
@@ -1731,6 +1739,66 @@ mod tests {
         let theirs = model_prompt(&req.clone().for_player(Some(Side::White)));
         assert!(theirs.prompt.contains("Their move was a blunder"), "{}", theirs.prompt);
         assert!(theirs.prompt.contains("can checkmate them"), "{}", theirs.prompt);
+    }
+
+    #[test]
+    fn an_opponents_good_move_is_explained_as_theirs_and_good() {
+        // 3. Bc4 by White, asked about by the player who had Black: not a
+        // mistake, so the words are "they" and why it is good.
+        let j = judged(
+            "1. e4 e5 2. Nf3 Nc6 3. Bc4 *",
+            4,
+            analysis(vec![
+                (Score::Cp(40), vec!["d2d4", "e5d4", "f3d4"]),
+                (Score::Cp(35), vec!["f1c4", "f8c5"]),
+                (Score::Cp(30), vec!["f1b5", "a7a6"]),
+            ]),
+            analysis(vec![(Score::Cp(-35), vec!["f8c5", "c2c3"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, Some(700)).for_player(Some(Side::Black));
+        assert!(!req.verdict.is_error());
+        let mp = model_prompt(&req);
+        assert!(
+            mp.prompt.starts_with("Their move was a good move"),
+            "{}",
+            mp.prompt
+        );
+        assert!(
+            mp.instructions.contains("it was a good one"),
+            "{}",
+            mp.instructions
+        );
+        assert!(
+            mp.instructions.contains("what it means for the player"),
+            "{}",
+            mp.instructions
+        );
+        assert!(
+            mp.prompt.contains("They move their bishop"),
+            "{}",
+            mp.prompt
+        );
+        prompt_passes_the_checker(&req);
+        let e = TemplateExplainer.explain(&req).unwrap();
+        assert!(e.text.contains("their bishop"), "{}", e.text);
+        assert!(!e.text.contains("your bishop"), "{}", e.text);
+        assert!(
+            check_plain(&req, &e.text).is_empty(),
+            "{:?}",
+            check_plain(&req, &e.text)
+        );
+        // Their own good move keeps the usual words.
+        let mine = model_prompt(&req.clone().for_player(Some(Side::White)));
+        assert!(
+            mine.instructions.contains("The player made this move"),
+            "{}",
+            mine.instructions
+        );
+        assert!(
+            !mine.instructions.contains("it was a good one"),
+            "{}",
+            mine.instructions
+        );
     }
 
     /// A model that only repeats the prompt must pass the checker.

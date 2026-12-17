@@ -1,7 +1,8 @@
 //! A stretch: a few moves played out against the bot from a position, then
 //! reviewed.
 //!
-//! Practice uses it with no goal ("your move", 3 to 7 moves), and a
+//! Practice uses it with no goal ("your move"), ending once something
+//! consequential happens (see [`StretchSetup::until_settled`]), and a
 //! lesson's `play_out` step with the lesson's goal and bot. The player
 //! moves, the bot ([`HumanBot`]) answers, and a [`LiveReview`] from the start
 //! position judges the moves as they come (analyse it while the player
@@ -16,10 +17,10 @@ use shakmaty::san::SanPlus;
 use shakmaty::{CastlingMode, Chess, Color, Move, Position};
 
 use crate::bot::{BotMove, HumanBot, Teaching};
-use crate::engine::{Engine, EngineError};
+use crate::engine::{Engine, EngineError, SearchLimits};
 use crate::explain::{ExplainRequest, Explainer, Explanation, TemplateExplainer};
 use crate::facts::{Fact, parse_uci};
-use crate::game::{Side, fen};
+use crate::game::{Game, GameHeaders, Side, fen};
 use crate::human::HumanModel;
 use crate::lesson::Goal;
 use crate::practice::PAYOFF_MATERIAL;
@@ -27,6 +28,10 @@ use crate::review::{GameReview, LiveReview, MissKind, MoveJudgement, ReviewOptio
 
 /// Most player moves a stretch can ask for.
 pub const MAX_MOVES: u8 = 20;
+
+/// Most player moves a stretch that ends when it settles can run to, so a
+/// position where nothing ever happens still ends.
+pub const SETTLE_CAP: u8 = 10;
 
 /// How to start a stretch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -37,8 +42,18 @@ pub struct StretchSetup {
     /// move), SAN or UCI. The player takes the side to move after them.
     #[serde(default)]
     pub lead_in: Vec<String>,
-    /// How many of the player's moves to play.
+    /// How many of the player's moves to play. With `until_settled`, only
+    /// the first guess.
     pub moves: u8,
+    /// End when something consequential happens instead of after a fixed
+    /// number of moves (practice). After each of the bot's moves the stretch
+    /// looks at the engine's best line from there: once material has
+    /// changed hands for good (two pawns or more, either way) and nothing is
+    /// left hanging, it ends; otherwise the length is worked out again from
+    /// where that line pays off, up to [`SETTLE_CAP`]. The player isn't told
+    /// the length, since it can change every move.
+    #[serde(default)]
+    pub until_settled: bool,
     /// The bot's level (400 to 1900).
     pub bot_level: u16,
     /// A lesson's goal; practice has none.
@@ -79,6 +94,9 @@ pub enum StretchError {
 pub enum StretchEnd {
     /// The player made all their moves.
     MovesPlayed,
+    /// Something consequential happened (material won or lost for good) and
+    /// the position calmed down.
+    Settled,
     Checkmate {
         winner: Side,
     },
@@ -106,6 +124,9 @@ pub struct Stretch {
     model: Arc<HumanModel>,
     bot_moves: Vec<BotMove>,
     live: LiveReview,
+    until_settled: bool,
+    settled: bool,
+    limits: SearchLimits,
 }
 
 /// A move in UCI or SAN, if legal.
@@ -148,6 +169,11 @@ impl Stretch {
             .ok_or_else(|| StretchError::NoBot("no Maia networks are loaded for the bot".into()))?
             .with_teaching(setup.teaching.clone());
         let player = pos.turn();
+        let target = if setup.until_settled {
+            setup.moves.clamp(1, SETTLE_CAP)
+        } else {
+            setup.moves.clamp(1, MAX_MOVES)
+        };
         let mut options = setup.options.clone();
         options.side = Some(player.into());
         options.opponent_level = Some(level);
@@ -156,7 +182,7 @@ impl Stretch {
         live.set_human(model.clone());
         Ok(Stretch {
             player,
-            target: setup.moves.clamp(1, MAX_MOVES),
+            target,
             goal: setup.goal,
             start: pos,
             lead_in_moves: setup.lead_in.len(),
@@ -166,6 +192,9 @@ impl Stretch {
             model,
             bot_moves: Vec::new(),
             live,
+            until_settled: setup.until_settled,
+            settled: false,
+            limits: setup.options.limits.clone(),
         })
     }
 
@@ -196,7 +225,8 @@ impl Stretch {
         self.bot.level
     }
 
-    /// The player's moves so far, and how many the stretch asks for.
+    /// The player's moves so far, and how many the stretch asks for (for a
+    /// stretch that ends when it settles, the current guess).
     pub fn player_moves(&self) -> u8 {
         self.moves.len().div_ceil(2) as u8
     }
@@ -227,6 +257,9 @@ impl Stretch {
         }
         if pos.is_insufficient_material() {
             return Some(StretchEnd::Draw);
+        }
+        if self.settled {
+            return Some(StretchEnd::Settled);
         }
         (self.player_moves() >= self.target && !self.players_turn())
             .then_some(StretchEnd::MovesPlayed)
@@ -272,7 +305,41 @@ impl Stretch {
         })?;
         self.push(m);
         self.bot_moves.push(chosen.clone());
+        if self.until_settled && !self.position().is_game_over() {
+            self.reassess(engine)?;
+        }
         Ok(chosen)
+    }
+
+    /// For a stretch that ends when it settles, after the bot's move: has
+    /// something consequential happened, and if not, how long should it
+    /// run from here?
+    fn reassess(&mut self, engine: &mut dyn Engine) -> Result<(), StretchError> {
+        let pos = self.position().clone();
+        let analysis = engine.analyse(&fen(&pos), &self.limits, 1)?;
+        let Some(best) = analysis.best() else {
+            return Ok(());
+        };
+        let balance = |p: &Chess| crate::report::material_balance(p, self.player);
+        let changed = balance(&pos) - balance(&self.start);
+        let first = best.pv.first().and_then(|u| parse_uci(&pos, u));
+        let calm = !pos.is_check() && first.is_none_or(|m| !m.is_capture());
+        if calm && changed.abs() >= PAYOFF_MATERIAL {
+            self.settled = true;
+            return Ok(());
+        }
+        let done = self.player_moves();
+        let next = match settles_in(&pos, &best.pv, best.score) {
+            // The player's moves until the line settles, and one more to
+            // see it through (the bot's answer shows whether it holds).
+            Some(plies) => done + (plies.div_ceil(2) as u8) + 1,
+            // Nothing concrete coming: keep the guess so far.
+            None => self.target,
+        };
+        // The bot only answers before the target, so `done` is below the
+        // cap here and there is always room for one more move.
+        self.target = next.clamp(done + 1, SETTLE_CAP);
+        Ok(())
     }
 
     /// Analyse one more position for the review, while the player thinks.
@@ -295,6 +362,12 @@ impl Stretch {
         Ok(report(self, review, ended))
     }
 
+    /// The stretch so far as a game from its start (no headers), for the
+    /// skill profile ([`crate::profile::practice_evidence`]).
+    pub fn game(&self) -> Game {
+        Game { headers: GameHeaders::default(), start: self.start.clone(), moves: self.moves.clone() }
+    }
+
     /// Lead-in moves played before the start.
     pub fn lead_in_moves(&self) -> usize {
         self.lead_in_moves
@@ -308,6 +381,11 @@ pub struct StretchMove {
     /// A few plain words on it: "The best move.", "Leaves a piece where it
     /// can be taken."
     pub note: String,
+    /// The move explained in plain words by the templates. Every move gets
+    /// one, not only the key move; an app with a model explainer writes its
+    /// own from the same request and keeps this as the fallback.
+    #[serde(default)]
+    pub explanation: Option<Explanation>,
     /// The bot's answer (SAN), if it had one.
     pub reply: Option<String>,
 }
@@ -323,7 +401,8 @@ pub struct StretchReport {
     /// The move to look at first (index into `moves`): the worst mistake,
     /// or a great find, or the first move when all were fine.
     pub key: Option<usize>,
-    /// The key move explained, from the templates.
+    /// The key move explained, from the templates (the same as its move's
+    /// `explanation`).
     pub explanation: Option<Explanation>,
     /// One line on how it went: "One big mistake to learn from".
     pub headline: String,
@@ -353,6 +432,44 @@ pub fn standing(chance: f32) -> &'static str {
         c if c >= 0.3 => "a bit worse",
         c if c >= 0.1 => "clearly worse",
         _ => "losing",
+    }
+}
+
+/// One of the player's moves explained by the templates, told to them.
+fn explain_move(j: &MoveJudgement, level: Option<u16>, player: Side) -> Option<Explanation> {
+    let request = ExplainRequest::from_judgement(j, level).for_player(Some(player));
+    TemplateExplainer.explain(&request).ok()
+}
+
+/// Plies until the line from `pos` settles: a checkmate, or the first calm
+/// point (not in check, no capture next) where material has moved by
+/// [`PAYOFF_MATERIAL`] or more either way. None for a quiet line.
+fn settles_in(pos: &Chess, pv: &[String], score: crate::engine::Score) -> Option<u32> {
+    let side = pos.turn();
+    let balance = |p: &Chess| crate::report::material_balance(p, side);
+    let base = balance(pos);
+    let mut moves = Vec::new();
+    let mut p = pos.clone();
+    for uci in pv {
+        let Some(m) = parse_uci(&p, uci) else { break };
+        p.play_unchecked(m);
+        moves.push(m);
+    }
+    let mut p = pos.clone();
+    for (i, &m) in moves.iter().enumerate() {
+        p.play_unchecked(m);
+        let plies = i as u32 + 1;
+        if p.is_checkmate() {
+            return Some(plies);
+        }
+        let quiet_next = moves.get(i + 1).is_none_or(|n| !n.is_capture()) && !p.is_check();
+        if quiet_next && (balance(&p) - base).abs() >= PAYOFF_MATERIAL {
+            return Some(plies);
+        }
+    }
+    match score {
+        crate::engine::Score::Mate(n) => Some((2 * n.unsigned_abs()).saturating_sub(1)),
+        _ => None,
     }
 }
 
@@ -397,12 +514,14 @@ fn count(n: u8, one: &str, many: &str) -> String {
 
 fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
     let player: Side = s.player.into();
+    let level = review.options.level;
     let mine: Vec<&MoveJudgement> = review.moves.iter().filter(|j| j.mover == player).collect();
     let moves: Vec<StretchMove> = mine
         .iter()
         .map(|j| StretchMove {
             judgement: (*j).clone(),
             note: move_note(j),
+            explanation: explain_move(j, level, player),
             reply: review.moves.get(j.ply + 1).map(|r| r.played.san.clone()),
         })
         .collect();
@@ -426,11 +545,7 @@ fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
             .any(|f| matches!(f, Fact::OnlyMove { found: true, .. }))
     });
     let key = worst.or(great).or((!mine.is_empty()).then_some(0));
-    let level = review.options.level;
-    let explanation = key.and_then(|i| {
-        let request = ExplainRequest::from_judgement(mine[i], level).for_player(Some(player));
-        TemplateExplainer.explain(&request).ok()
-    });
+    let explanation = key.and_then(|i| moves[i].explanation.clone());
 
     let chance_before = mine.first().map_or(0.5, |j| j.win_chance_before);
     let chance_after = match ended {
@@ -614,6 +729,7 @@ mod tests {
             fen: fen.into(),
             lead_in: lead_in.iter().map(|s| s.to_string()).collect(),
             moves,
+            until_settled: false,
             bot_level: 800,
             goal,
             seed: 7,
@@ -663,9 +779,62 @@ mod tests {
         assert!(r.moves[1].reply.is_none());
         assert!(r.key.is_some());
         assert!(r.explanation.is_some());
+        // Every move is explained, not only the key one, and told to the
+        // player as "you".
+        for m in &r.moves {
+            let e = m.explanation.as_ref().expect("every move explained");
+            assert!(!e.text.is_empty());
+        }
+        assert_eq!(r.explanation, r.moves[r.key.unwrap()].explanation);
         assert!(!r.headline.is_empty());
         assert!(r.summary.starts_with("You started "));
         assert_eq!(r.goal_met, None);
+        // The player's moves count toward the skill profile, the bot's don't.
+        let ev = crate::profile::practice_evidence(&st, &r.review.moves, &st.model);
+        assert_eq!(ev.side, Side::Black);
+        assert_eq!(ev.overall().map(|a| a.moves), Some(2));
+        assert!(ev.result.is_none());
+    }
+
+    #[test]
+    fn practice_ends_once_material_changes_hands_for_good() {
+        let Some(model) = model() else {
+            eprintln!("skipped: no Maia networks in nets/");
+            return;
+        };
+        // White's rook takes the queen; nothing can take it back.
+        let mut s = setup("4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1", &[], 5, None);
+        s.until_settled = true;
+        let mut st = Stretch::new(&s, model.clone()).unwrap();
+        assert_eq!(st.target(), 5);
+        st.play("Rxd5").unwrap();
+        assert_eq!(st.end(), None, "the bot answers first");
+        st.bot_move(&mut Fake).unwrap();
+        assert_eq!(st.end(), Some(StretchEnd::Settled));
+        assert!(matches!(st.play("Kd2"), Err(StretchError::Over)));
+        let r = st.finish(&mut Fake).unwrap();
+        assert_eq!(r.ended, StretchEnd::Settled);
+        assert_eq!(r.moves.len(), 1);
+        assert!(r.summary.contains("won material"), "{}", r.summary);
+
+        // A quiet position doesn't settle: it keeps going past the first
+        // guess while the line shows something coming, and never past the
+        // cap.
+        let mut s = setup("4k3/pppp4/8/8/8/8/PPPP4/4K3 w - - 0 1", &[], 1, None);
+        s.until_settled = true;
+        let mut st = Stretch::new(&s, model).unwrap();
+        let mut played = 0;
+        while st.end().is_none() {
+            if st.players_turn() {
+                let m = st.position().legal_moves()[0];
+                st.play(&shakmaty::uci::UciMove::from_standard(m).to_string()).unwrap();
+                played += 1;
+            } else {
+                st.bot_move(&mut Fake).unwrap();
+                assert!(st.target() > st.player_moves() || st.end().is_some());
+            }
+        }
+        assert!(played <= SETTLE_CAP as usize);
     }
 
     #[test]

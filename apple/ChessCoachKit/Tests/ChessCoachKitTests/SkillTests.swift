@@ -16,6 +16,23 @@ struct SkillTests {
         #expect(skill.levelWords.hasPrefix("about "))
     }
 
+    @Test func theLevelCanBeSetByHand() {
+        let skill = SkillStore(url: nil)
+        #expect(!skill.levelWasSet)
+        skill.setLevel(1100)
+        #expect(skill.levelWasSet)
+        #expect(skill.hasEvidence)
+        #expect((1050...1150).contains(skill.level ?? 0))
+        skill.setLevel(1500)
+        #expect((1450...1550).contains(skill.level ?? 0))
+        #expect(LevelChoice.snapped(1123) == 1100)
+        #expect(LevelChoice.snapped(90) == LevelChoice.lowest)
+        #expect(LevelChoice.snapped(9000) == LevelChoice.highest)
+        #expect(LevelChoice.words(for: 300) == "New to chess")
+        #expect(LevelChoice.words(for: 1250) == "Play now and then")
+        #expect(LevelChoice.presets.allSatisfy { LevelChoice.snapped($0.rating) == $0.rating })
+    }
+
     @Test func theProfileIsSavedAndLoaded() throws {
         let file = FileManager.default.temporaryDirectory.appending(path: "skill-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: file) }

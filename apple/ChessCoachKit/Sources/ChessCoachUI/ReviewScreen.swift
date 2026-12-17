@@ -46,6 +46,9 @@ public struct ReviewScreen: View {
                 #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)
                 #endif
+            } else if model.showsWholeGame, let review = model.review {
+                GameMovesView(model: model, review: review, flipped: model.player == .black)
+                    .navigationTitle("The whole game")
             } else {
                 ContentUnavailableView(
                     "Pick a moment",
@@ -161,6 +164,16 @@ public struct ReviewSidebar: View {
                     MomentRow(moment: moment, isSelected: model.selectedMomentID == moment.id)
                         .row()
                         .tag(moment.id)
+                }
+                if !review.moves.isEmpty {
+                    Button {
+                        model.selectedMomentID = nil
+                        model.showsWholeGame = true
+                    } label: {
+                        WholeGameRow(isSelected: model.showsWholeGame && model.selectedMomentID == nil)
+                    }
+                    .buttonStyle(.plain)
+                    .row()
                 }
             }
         }

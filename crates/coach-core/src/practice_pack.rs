@@ -152,14 +152,24 @@ pub fn window(level: u16, difficulty: Difficulty) -> (u16, u16) {
     (clamp(lo + shift), clamp(hi + shift))
 }
 
-/// The bot's level for a stretch: the profile's challenge level (a bit
-/// above the player) for "right for you", 150 below the player for easier,
-/// 150 above the challenge for harder. The human-like bot plays 400 to 1900.
+/// How far above the player the bot plays in practice ("right for you"):
+/// a little more than in a game, so practice pushes them up slowly (an 1100
+/// player meets an 1150 bot).
+pub const PRACTICE_ABOVE: i32 = 50;
+
+/// The bot's level for a stretch: [`PRACTICE_ABOVE`] the player, moved by the
+/// same nudges as the game bot's challenge (recent results against it, easing
+/// after a run of losses), for "right for you"; 150 below the player for
+/// easier; 150 above that for harder. The human-like bot plays 400 to 1900.
 pub fn bot_level(level: u16, challenge: u16, difficulty: Difficulty) -> u16 {
+    // The challenge is the level plus the game bot's own step up, plus the
+    // nudges; keep the nudges and use practice's step up.
+    let nudges = i32::from(challenge) - i32::from(level) - crate::bot::base_stretch();
+    let right = i32::from(level) + PRACTICE_ABOVE + nudges;
     let l = match difficulty {
         Difficulty::Easier => i32::from(level) - 150,
-        Difficulty::RightForYou => i32::from(challenge),
-        Difficulty::Harder => i32::from(challenge) + 150,
+        Difficulty::RightForYou => right,
+        Difficulty::Harder => right + 150,
     };
     l.clamp(400, 1900) as u16
 }
@@ -380,7 +390,7 @@ mod tests {
     fn prefs(level: u16, difficulty: Difficulty) -> PickPrefs {
         PickPrefs {
             level,
-            challenge: level + 35,
+            challenge: level + crate::bot::base_stretch() as u16,
             areas: vec![
                 (Focus::Tactics, Standing::NeedsWork),
                 (Focus::Endgames, Standing::AboutYourLevel),
@@ -437,10 +447,16 @@ mod tests {
         assert_eq!(window(750, Difficulty::Easier), (450, 750));
         assert_eq!(window(750, Difficulty::Harder), (850, 1150));
         assert_eq!(window(450, Difficulty::Easier), (400, 450));
-        assert_eq!(bot_level(750, 785, Difficulty::RightForYou), 785);
-        assert_eq!(bot_level(750, 785, Difficulty::Easier), 600);
-        assert_eq!(bot_level(750, 785, Difficulty::Harder), 935);
-        assert_eq!(bot_level(1900, 1935, Difficulty::Harder), 1900);
+        let base = crate::bot::base_stretch() as u16;
+        // Practice plays 50 above the player (the game bot's step up is
+        // replaced), keeping the challenge's nudges.
+        assert_eq!(bot_level(1100, 1100 + base, Difficulty::RightForYou), 1150);
+        assert_eq!(bot_level(750, 750 + base, Difficulty::RightForYou), 800);
+        assert_eq!(bot_level(750, 750 + base + 20, Difficulty::RightForYou), 820);
+        assert_eq!(bot_level(750, 750 + base - 60, Difficulty::RightForYou), 740);
+        assert_eq!(bot_level(750, 750 + base, Difficulty::Easier), 600);
+        assert_eq!(bot_level(750, 750 + base, Difficulty::Harder), 950);
+        assert_eq!(bot_level(1900, 1900 + base, Difficulty::Harder), 1900);
     }
 
     #[test]
@@ -481,7 +497,7 @@ mod tests {
                 "picked {} outside the window",
                 p.position.id
             );
-            assert_eq!(p.bot_level, 785);
+            assert_eq!(p.bot_level, 800);
             if p.position.area == Focus::Tactics {
                 tactics += 1;
             }

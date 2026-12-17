@@ -34,7 +34,9 @@ holds everything an explainer may say, and nothing else:
   of plan, not right and wrong.
 - **Who is reading:** `player` is the side the reader played. When the move is
   their opponent's, the words say "they" and "their knight". Left empty, the
-  person who made the move is "you".
+  person who made the move is "you". An opponent's good move is explained as
+  theirs and good: why it works and what it leaves the reader to deal with,
+  not as a mistake the reader made.
 - **Level:** `player_level`, the reader's rating (the app is for 400 to 1600),
   from their skill profile ([SKILL.md](SKILL.md)), and `detail`, how much to
   spell out: `full` under 1000 (the moves walked through when the text doesn't
@@ -69,6 +71,20 @@ first, then Windows, Linux and Android.
 All of these are pretrained models. We don't train or fine-tune our own. That
 is only a possible experiment for later, once there are real explanations to
 compare against.
+
+## Which moves get explained
+
+- **Practice:** every move the player makes in a stretch. The core writes
+  template words for each one (`StretchMove.explanation`); the app asks the
+  explainer for the key move first, then the rest in order, and shows each
+  as it arrives. The template stays as the fallback for each move.
+- **Game review:** the key moments are explained as soon as the review
+  finishes. "Go through the whole game" then steps through every move, and
+  "Explain this move" works on any of them, either side's, a key moment or
+  not, so a good reply by the opponent can be explained even when the player
+  was the other side. Those words are written only when asked, so a long game
+  costs nothing until the player is curious, and they are rewritten with the
+  others when the player changes side or turns notation on.
 
 ## How a model explainer works
 
@@ -108,6 +124,9 @@ cargo run --release -p coach-cli -- review samples/club-game.pgn --you black
 `--you` says which side you played. Each key moment prints the idea of the
 move played and of the better move, the coach's words, and the tip. If the
 checker finds a problem in the words, it is printed after them.
+
+`--explain 11,12...` explains moves that aren't key moments too, like the
+app's "Explain this move": "11" is White's 11th move, "12..." Black's.
 
 `--model-prompt` also prints what a model explainer is given for each
 explained moment, so you can paste it into a model by hand. Any line of the

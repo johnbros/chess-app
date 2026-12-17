@@ -16,6 +16,7 @@ use coach_core::report::Focus;
 use coach_core::review as cr;
 
 use crate::{CoachError, HumanPlayers, lock};
+use crate::practice::{PracticeStretch, StretchReport};
 use crate::types::{Band, MoveJudgement, Side};
 
 /// The five areas the profile tracks.
@@ -125,6 +126,8 @@ pub struct SkillSummary {
     pub moves: u32,
     /// Games with a result against an opponent of known strength.
     pub rated_results: u32,
+    /// Practice stretches counted (a minor part of the estimate).
+    pub practice: u32,
     pub seed_rating: Option<u16>,
     pub seed_source: Option<String>,
     /// Change over the last 10 games, once there are 15.
@@ -141,6 +144,7 @@ impl From<cp::SkillSummary> for SkillSummary {
             games: s.games,
             moves: s.moves,
             rated_results: s.rated_results,
+            practice: s.practice,
             seed_rating: s.seed.as_ref().map(|x| x.rating),
             seed_source: s.seed.map(|x| x.source),
             trend: s.trend,
@@ -266,7 +270,7 @@ impl SkillTracker {
     /// A rating the player gives to start from (say their chess.com rapid
     /// rating), or nil to clear it. Games count more as they come in.
     pub fn set_seed(&self, rating: Option<u16>, source: String) {
-        lock(&self.inner).set_seed(rating.map(|rating| cp::Seed { rating, source }));
+        lock(&self.inner).set_seed(rating.map(|rating| cp::Seed::new(rating, source)));
     }
 
     /// Record a reviewed game: `pgn` is the game, `judgements` the review's
@@ -301,6 +305,15 @@ impl SkillTracker {
         );
         lock(&self.inner).add_game(ev);
         Ok(())
+    }
+
+    /// Record a finished practice stretch: its moves count a little toward
+    /// the rating (half a game move each, no result; docs/SKILL.md).
+    /// `report` is the stretch's `finish` result.
+    pub fn record_practice(&self, stretch: Arc<PracticeStretch>, report: StretchReport, players: Arc<HumanPlayers>) {
+        let moves: Vec<cr::MoveJudgement> = report.review.moves.into_iter().map(Into::into).collect();
+        let ev = stretch.evidence(&moves, &players.inner);
+        lock(&self.inner).add_practice(ev);
     }
 
     /// Takes back the newest game (recorded as the wrong side, say).

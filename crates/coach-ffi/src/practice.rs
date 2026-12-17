@@ -448,6 +448,12 @@ pub struct StretchSetup {
     pub teach_topics: Vec<String>,
     /// How the moves are judged; set `level` to the player's level.
     pub options: ReviewOptions,
+    /// End when something consequential happens instead of after `moves`
+    /// (practice): `moves` is then only the first guess, and
+    /// `StretchState.target` changes as the stretch goes. Don't show the
+    /// player the length.
+    #[uniffi(default = false)]
+    pub until_settled: bool,
 }
 
 impl From<StretchSetup> for cs::StretchSetup {
@@ -456,6 +462,7 @@ impl From<StretchSetup> for cs::StretchSetup {
             fen: s.fen,
             lead_in: s.lead_in,
             moves: s.moves,
+            until_settled: s.until_settled,
             bot_level: s.bot_level,
             goal: s.goal.map(Into::into),
             seed: s.seed,
@@ -477,6 +484,8 @@ impl From<StretchSetup> for cs::StretchSetup {
 pub enum StretchEnd {
     /// The player made all their moves.
     MovesPlayed,
+    /// Material changed hands for good and the position calmed down.
+    Settled,
     Checkmate {
         winner: Side,
     },
@@ -491,6 +500,7 @@ impl From<cs::StretchEnd> for StretchEnd {
     fn from(e: cs::StretchEnd) -> Self {
         match e {
             cs::StretchEnd::MovesPlayed => StretchEnd::MovesPlayed,
+            cs::StretchEnd::Settled => StretchEnd::Settled,
             cs::StretchEnd::Checkmate { winner } => StretchEnd::Checkmate {
                 winner: winner.into(),
             },
@@ -505,6 +515,7 @@ impl From<StretchEnd> for cs::StretchEnd {
     fn from(e: StretchEnd) -> Self {
         match e {
             StretchEnd::MovesPlayed => cs::StretchEnd::MovesPlayed,
+            StretchEnd::Settled => cs::StretchEnd::Settled,
             StretchEnd::Checkmate { winner } => cs::StretchEnd::Checkmate {
                 winner: winner.into(),
             },
@@ -538,6 +549,9 @@ pub struct StretchMove {
     pub judgement: MoveJudgement,
     /// A few plain words: "The best move.", "Walks into a trick."
     pub note: String,
+    /// The move explained by the templates. Every move has one; an app with
+    /// a model explainer writes its own and keeps this as the fallback.
+    pub explanation: Option<Explanation>,
     /// The bot's answer (SAN), if it had one.
     pub reply: Option<String>,
 }
@@ -547,6 +561,7 @@ impl From<cs::StretchMove> for StretchMove {
         StretchMove {
             judgement: m.judgement.into(),
             note: m.note,
+            explanation: m.explanation.map(Into::into),
             reply: m.reply,
         }
     }
@@ -557,13 +572,14 @@ impl From<StretchMove> for cs::StretchMove {
         cs::StretchMove {
             judgement: m.judgement.into(),
             note: m.note,
+            explanation: m.explanation.map(Into::into),
             reply: m.reply,
         }
     }
 }
 
-/// How a stretch went: each of the player's moves with a short verdict, the
-/// key one explained, and a headline and summary in plain words.
+/// How a stretch went: each of the player's moves with a short verdict and
+/// its explanation, the key one picked out, and a headline and summary in plain words.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct StretchReport {
     pub start_fen: String,
@@ -737,6 +753,18 @@ impl PracticeStretch {
     }
 }
 
+impl PracticeStretch {
+    /// The player's moves so far as skill evidence (see
+    /// `SkillTracker::record_practice`).
+    pub(crate) fn evidence(
+        &self,
+        judgements: &[coach_core::review::MoveJudgement],
+        model: &coach_core::human::HumanModel,
+    ) -> coach_core::profile::GameEvidence {
+        coach_core::profile::practice_evidence(&lock(&self.inner), judgements, model)
+    }
+}
+
 fn state(s: &cs::Stretch) -> StretchState {
     let end = s.end();
     StretchState {
@@ -839,6 +867,7 @@ mod tests {
             teach: vec![SkillArea::Tactics],
             teach_topics: vec!["fork".into(), "no_such_topic".into()],
             options: crate::default_review_options(),
+            until_settled: false,
         };
         let core: cs::StretchSetup = s.into();
         assert_eq!(core.goal, Some(cl::Goal::Checkmate));

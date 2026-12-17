@@ -1,9 +1,11 @@
 # Practice
 
 Practice puts you in a position from a real game, says "your move", and has you
-play a few moves (3 to 7) against the bot. Then it reviews those moves the way a
-game review does: a short verdict for each, the key moment explained in plain
-words, and the better line to play through. Then the next position.
+play on against a bot a little stronger than you until something consequential
+happens: material changes hands for good, a mate, or the position runs out of
+ideas. Then it reviews those moves the way a game review does: a short verdict for each, every move explained in plain
+words (the key moment at the top), and the better line to play through. Then
+the next position.
 
 The same play-a-stretch-against-the-bot piece is what a lesson's `play_out`
 step uses (see [LESSONS.md](LESSONS.md)), so it lives on its own in the core
@@ -22,7 +24,7 @@ offline from the first launch. Each one has:
 | `lead_in_fen`, `lead_in` | the position one move earlier and the opponent's move that led here (SAN), so the app can show the move being answered |
 | `side`, `phase` | the player's side; opening, middlegame or endgame |
 | `band`, `rating` | the game's rating band (400-599 is `400`) and the position's own difficulty as a rating, used to pick |
-| `length` | how many of the player's moves the stretch lasts |
+| `length` | a first guess at how many of the player's moves it takes to settle, from the engine's best line (3 to 7); practice works the real length out as it goes (below) |
 | `tier`, `payoff` | `practice.rs`'s difficulty tier and what the best move wins (mate, material, convert, positional) |
 | `area` | the skill area it trains (`profile::Focus`), used to favour weak areas |
 | `best`, `good_moves`, `pitfall` | the engine's best move, every move as good, and for a pitfall the move played in the game and what it lost |
@@ -89,20 +91,54 @@ level + 200):
   before is less likely). The history is a small JSON file
   (`PracticeHistory`, last 300 records), saved by the app in Application
   Support as `ChessCoach/practice-history.json`.
-- **Difficulty.** *Easier* moves the window down 200 and the bot to 150 below
-  your level; *Right for you* uses the window and the bot's usual challenge
-  level (`SkillTracker::challenge()`); *Harder* moves the window up 200 and the
-  bot 150 above that.
+- **Difficulty.** *Right for you* uses the window, and the bot plays a little
+  above you: your level + `PRACTICE_ABOVE` (50), so an 1100 player meets an
+  1150 bot, plus any nudge from recent results against the bot
+  (`SkillTracker::challenge()`, docs/BOT.md). *Easier* moves the window down
+  200 and the bot to 150 below your level; *Harder* moves the window up 200
+  and the bot 150 above *Right for you*. Bots run 400 to 1900.
 
 ## The stretch
 
 `stretch::Stretch` plays the lead-in, then alternates the player's moves with
 `HumanBot` answers, and reviews each player move with `LiveReview` in the
-background while the player thinks. It ends after the given number of player
-moves, or at mate, stalemate or a draw. `finish` returns a `StretchReport`:
-each player move with its judgement and a short note, the key moment, its
-plain-words explanation (template explainer), a headline and summary, the
+background while the player thinks. It ends at mate, stalemate or a draw, and
+otherwise in one of two ways:
+
+- **Practice (`until_settled`).** The length isn't fixed ahead: there's too
+  much variation in what the player and the bot actually play. The position's
+  `length` is only the first guess. After each of the bot's moves the stretch
+  looks at the position again (one engine line at the review's depth) and
+  works it out again, the way review lines settle in
+  [JUDGING.md](JUDGING.md):
+  - if material has changed hands by `PAYOFF_MATERIAL` (2 pawns) or more
+    since the start and the position is calm (no check, the best move isn't
+    a capture), it has **settled** (`StretchEnd::Settled`) and goes to the
+    review;
+  - otherwise, if the engine's line wins material or mates, the length
+    becomes the moves played so far plus the player's moves until that
+    payoff, plus one to hold on to it;
+  - with nothing concrete in the line, the guess stays.
+
+  The length never goes past `SETTLE_CAP` (10 of the player's moves), so a
+  quiet position still ends, and the player isn't shown it ("Move 2", no
+  total): it can change after every move.
+- **A lesson's play-out.** Exactly the step's number of moves, shown as "Move
+  2 of 5" with dots. `finish` returns a `StretchReport`:
+each player move with its judgement, a short note and its plain-words
+explanation (template explainer), the key moment, a headline and summary, the
 chances before and after, and whether a lesson goal was met.
+
+When a practice stretch is reviewed, its moves also count a little toward the
+player's rating (`SkillTracker::record_practice`, see [SKILL.md](SKILL.md)):
+half a game move each, no result, so practising nudges the level along as the
+player gets better without outweighing their games. A lesson's play-out
+doesn't count.
+
+The app's `StretchModel` then asks its explainer (Apple's model where there is
+one) for the key move first, shows the results, and writes the other moves'
+words one by one in the background. Each move shows its template words until
+the model's arrive, and keeps them if the model fails the check.
 
 ### For a lesson's play-out
 
@@ -129,4 +165,7 @@ StretchView(model: model, prompt: playOut.prompt, continueTitle: "Continue") { n
 ```
 
 `StretchView` shows the board with tap-to-move (legal-move dots, promotion
-choice, flipped for Black), "Move 2 of 5", and then the results in place.
+choice, flipped for Black), the move count ("Move 2 of 5" for a play-out,
+just "Move 2" for practice: `StretchModel.showsLength`), and then the results
+in place. Practice's `StretchModel(pick:…)` sets `untilSettled`, and its
+`target` follows the core's after each of the bot's moves.

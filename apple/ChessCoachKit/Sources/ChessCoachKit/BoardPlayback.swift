@@ -18,6 +18,12 @@ public struct BoardPlayback: Hashable, Sendable {
         BoardPlayback(startFen: fen, steps: try playLine(fen: fen, moves: moves))
     }
 
+    /// Plays a whole game from `fen`, with each move's words told from
+    /// `player`'s side: "You move" for theirs, "They move" for the other side's.
+    public static func line(from fen: String, moves: [String], player: Side) throws -> BoardPlayback {
+        BoardPlayback(startFen: fen, steps: try playLineFor(fen: fen, moves: moves, player: player))
+    }
+
     public var fen: String { index == 0 ? startFen : steps[index - 1].fenAfter }
     /// The step that produced the current position, if any.
     public var currentStep: LineStep? { index == 0 ? nil : steps[index - 1] }

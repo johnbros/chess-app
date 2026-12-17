@@ -84,7 +84,39 @@ struct PracticeScreenshots {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(stretch.stage == .done)
+        // Every move gets its own words: wait for the last of them.
+        for _ in 0..<1200 where !stretch.explaining.isEmpty {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(stretch.explaining.isEmpty)
         try await shoot(stretchScreen(stretch, theme), theme: theme, as: "lagoon-practice-3-results", in: dir)
+        #if os(iOS)
+        // The whole results screen, scrolled down to each move's words.
+        try await save(
+            NavigationStack { stretchScreen(stretch, theme).toolbar(.hidden, for: .navigationBar) }
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+            size: CGSize(width: 393, height: 2200), dark: false, as: "lagoon-practice-4-results-full", in: dir
+        )
+        #endif
+
+        // 5. Setting your level by hand: at first start, and later to bump
+        // it (the practice above counted a little toward it).
+        #if os(macOS)
+        let sheetSize = CGSize(width: 520, height: 640)
+        let platform = "-mac"
+        #else
+        let sheetSize = CGSize(width: 393, height: 852)
+        let platform = ""
+        #endif
+        for (name, store) in [("5-set-level", SkillStore(url: nil)), ("6-change-level", skill)] {
+            for dark in [false, true] {
+                try await save(
+                    LevelSheet(skill: store).environment(\.chessTheme, theme).tint(theme.accent),
+                    size: sheetSize, dark: dark,
+                    as: "lagoon-practice\(platform)-\(name)\(dark ? "-dark" : "")", in: dir
+                )
+            }
+        }
     }
 
     /// Waits up to five minutes for the player's turn, and says what the

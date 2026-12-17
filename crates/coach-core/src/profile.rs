@@ -33,6 +33,7 @@ use crate::lesson::{Topic, Unit};
 use crate::practice::PracticePosition;
 use crate::report::Focus;
 use crate::review::{MoveJudgement, Verdict};
+use crate::stretch::Stretch;
 
 /// Ratings the belief covers, every [`GRID_STEP`].
 pub const GRID_MIN: u16 = 400;
@@ -48,6 +49,14 @@ pub const SMOOTHING: f32 = 75.0;
 pub const HALF_LIFE_GAMES: f32 = 25.0;
 /// Games kept; older ones hardly count any more.
 pub const KEEP_GAMES: usize = 100;
+/// A move in a practice stretch counts this much of a game move: practice
+/// is a minor part of the rating, so doing it nudges the estimate along as
+/// the player improves without outweighing their games.
+pub const PRACTICE_WEIGHT: f32 = 0.5;
+/// A stretch counts half as much once this many newer stretches are in.
+pub const HALF_LIFE_PRACTICE: f32 = 40.0;
+/// Practice stretches kept.
+pub const KEEP_PRACTICE: usize = 150;
 /// Without a seed: a broad guess centred in the app's audience.
 pub const DEFAULT_PRIOR: (f32, f32) = (1000.0, 450.0);
 /// How far a seed rating is trusted (standard deviation).
@@ -74,12 +83,31 @@ pub fn grid() -> Vec<u16> {
 pub const AREAS: [Focus; 5] =
     [Focus::BlunderCheck, Focus::OpeningPrinciples, Focus::Tactics, Focus::Converting, Focus::Endgames];
 
-/// A rating the player gave, to start from.
+/// A rating the player gave, to start from, or set by hand later on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Seed {
     pub rating: u16,
     /// Where it came from, e.g. "chess.com rapid" or "my guess".
     pub source: String,
+    /// Games and practice stretches already kept when it was set. A level
+    /// set by hand is where the estimate starts again: these are read as if
+    /// played at the level set (their evidence moved by `shift`), so they
+    /// still say which areas are stronger or weaker, and what comes after
+    /// moves the level on from there.
+    #[serde(default)]
+    pub earlier_games: u32,
+    #[serde(default)]
+    pub earlier_practice: u32,
+    /// How far the level set is from the estimate it replaced, in grid
+    /// steps ([`GRID_STEP`]).
+    #[serde(default)]
+    pub shift: i32,
+}
+
+impl Seed {
+    pub fn new(rating: u16, source: impl Into<String>) -> Seed {
+        Seed { rating, source: source.into(), earlier_games: 0, earlier_practice: 0, shift: 0 }
+    }
 }
 
 /// A game's result against an opponent of known strength.
@@ -138,6 +166,11 @@ pub struct SkillProfile {
     pub seed: Option<Seed>,
     /// Oldest first, at most [`KEEP_GAMES`].
     pub games: Vec<GameEvidence>,
+    /// Practice stretches, oldest first, at most [`KEEP_PRACTICE`]: their
+    /// moves only (a stretch has no result), each counting
+    /// [`PRACTICE_WEIGHT`] of a game move.
+    #[serde(default)]
+    pub practice: Vec<GameEvidence>,
 }
 
 /// A rating estimate with its range.
@@ -202,6 +235,9 @@ pub struct SkillSummary {
     pub moves: u32,
     /// Games with a result against an opponent of known strength.
     pub rated_results: u32,
+    /// Practice stretches counted (a minor part of the estimate).
+    #[serde(default)]
+    pub practice: u32,
     pub seed: Option<Seed>,
     /// Change in the rating over the last 10 games, once there are 15.
     pub trend: Option<i32>,
@@ -246,18 +282,50 @@ impl SkillProfile {
     }
 
     pub fn with_seed(rating: u16, source: impl Into<String>) -> SkillProfile {
-        SkillProfile { version: VERSION, seed: Some(Seed { rating, source: source.into() }), games: Vec::new() }
+        SkillProfile { version: VERSION, seed: Some(Seed::new(rating, source)), ..Default::default() }
     }
 
+    /// A rating to start from, or the player's level set by hand (nil
+    /// clears it). With games or practice already kept, the level set is
+    /// where the estimate starts again: those are read as if played at it
+    /// (see [`Seed::shift`]), and what comes after moves it on.
     pub fn set_seed(&mut self, seed: Option<Seed>) {
-        self.seed = seed;
+        let Some(mut s) = seed else {
+            self.seed = None;
+            return;
+        };
+        s.earlier_games = self.games.len() as u32;
+        s.earlier_practice = self.practice.len() as u32;
+        s.shift = 0;
+        if s.earlier_games + s.earlier_practice > 0 {
+            // The estimate from the kept evidence alone, without the old seed.
+            let mut without = self.clone();
+            without.seed = None;
+            let now = estimate(&without.belief(&without.games, None, Some(DEFAULT_PRIOR))).rating;
+            s.shift = ((f32::from(s.rating) - f32::from(now)) / f32::from(GRID_STEP)).round() as i32;
+        }
+        self.seed = Some(s);
+    }
+
+    /// The grid shift for the kept game (or stretch) at `index`: the
+    /// level-set-by-hand's, for evidence from before it.
+    fn shift_for(&self, index: usize, practice: bool) -> i32 {
+        match &self.seed {
+            Some(s) if (index as u32) < if practice { s.earlier_practice } else { s.earlier_games } => s.shift,
+            _ => 0,
+        }
     }
 
     /// Add a game. The oldest is dropped past [`KEEP_GAMES`].
     /// Takes back the newest game, e.g. when the player recorded it as the
     /// wrong side.
     pub fn remove_last_game(&mut self) -> Option<GameEvidence> {
-        self.games.pop()
+        let last = self.games.pop();
+        let kept = self.games.len() as u32;
+        if let Some(s) = &mut self.seed {
+            s.earlier_games = s.earlier_games.min(kept);
+        }
+        last
     }
 
     pub fn add_game(&mut self, evidence: GameEvidence) {
@@ -265,6 +333,24 @@ impl SkillProfile {
         if self.games.len() > KEEP_GAMES {
             let extra = self.games.len() - KEEP_GAMES;
             self.games.drain(..extra);
+            if let Some(s) = &mut self.seed {
+                s.earlier_games = s.earlier_games.saturating_sub(extra as u32);
+            }
+        }
+    }
+
+    /// Add a practice stretch's moves (see [`practice_evidence`]). The
+    /// oldest is dropped past [`KEEP_PRACTICE`].
+    pub fn add_practice(&mut self, mut evidence: GameEvidence) {
+        // Moves only: a stretch ends mid-game, so it has no result.
+        evidence.result = None;
+        self.practice.push(evidence);
+        if self.practice.len() > KEEP_PRACTICE {
+            let extra = self.practice.len() - KEEP_PRACTICE;
+            self.practice.drain(..extra);
+            if let Some(s) = &mut self.seed {
+                s.earlier_practice = s.earlier_practice.saturating_sub(extra as u32);
+            }
         }
     }
 
@@ -344,6 +430,7 @@ impl SkillProfile {
             games: self.games.len() as u32,
             moves: self.games.iter().filter_map(GameEvidence::overall).map(|a| a.moves).sum(),
             rated_results: self.games.iter().filter(|g| g.result.is_some()).count() as u32,
+            practice: self.practice.len() as u32,
             seed: self.seed.clone(),
             trend,
             areas,
@@ -375,9 +462,7 @@ impl SkillProfile {
             if let Some(ev) = ev
                 && ev.log_chances.len() == grid.len()
             {
-                for (l, c) in moves.iter_mut().zip(&ev.log_chances) {
-                    *l += weight * MOVE_WEIGHT * c;
-                }
+                add_shifted(&mut moves, &ev.log_chances, weight * MOVE_WEIGHT, self.shift_for(i, false));
             }
             // A result says something about the whole player, not one area.
             if area.is_none()
@@ -390,6 +475,21 @@ impl SkillProfile {
                 }
             }
         }
+        // Practice: moves only, each a fraction of a game move, newer
+        // stretches counting more.
+        let m = self.practice.len();
+        for (i, g) in self.practice.iter().enumerate() {
+            let weight = PRACTICE_WEIGHT * 0.5f32.powf((m - 1 - i) as f32 / HALF_LIFE_PRACTICE);
+            let ev = match area {
+                None => g.overall(),
+                Some(a) => g.area(a),
+            };
+            if let Some(ev) = ev
+                && ev.log_chances.len() == grid.len()
+            {
+                add_shifted(&mut moves, &ev.log_chances, weight * MOVE_WEIGHT, self.shift_for(i, true));
+            }
+        }
         let moves = smooth(&moves, SMOOTHING / f32::from(GRID_STEP));
         let anchored = any_result || mean > f32::from(MAIA_HIGHEST);
         let log = grid
@@ -398,6 +498,17 @@ impl SkillProfile {
             .map(|(i, &r)| -0.5 * ((f32::from(r) - mean) / sd).powi(2) + moves[i] + results[i])
             .collect();
         (log, anchored)
+    }
+}
+
+/// Adds `weight` times `curve` to `total`, moved `shift` grid steps up
+/// (the value at each rating is the curve's `shift` steps lower); the ends
+/// are held.
+fn add_shifted(total: &mut [f32], curve: &[f32], weight: f32, shift: i32) {
+    let n = curve.len() as i32;
+    for (i, l) in total.iter_mut().enumerate() {
+        let j = (i as i32 - shift).clamp(0, n - 1) as usize;
+        *l += weight * curve[j];
     }
 }
 
@@ -549,6 +660,13 @@ pub fn game_evidence(
     opponent: Option<(u16, bool)>,
 ) -> GameEvidence {
     game_evidence_with_hints(game, judgements, side, model, opponent, &[])
+}
+
+/// A practice stretch's moves, for [`SkillProfile::add_practice`]: the
+/// player's moves from the stretch's start, `judgements` being its review's
+/// moves (`StretchReport::review`). A stretch has no result.
+pub fn practice_evidence(stretch: &Stretch, judgements: &[MoveJudgement], model: &HumanModel) -> GameEvidence {
+    game_evidence(&stretch.game(), judgements, stretch.player(), model, None)
 }
 
 /// [`game_evidence`] for a game against the bot where the player asked for
@@ -937,6 +1055,69 @@ mod tests {
         assert_eq!(p.games.len(), 1);
         let newer = p.to_json().replacen(&format!("\"version\":{VERSION}"), "\"version\":99", 1);
         assert!(SkillProfile::from_json(&newer).is_err());
+    }
+
+    /// A practice stretch of `moves` moves that fit `rating`.
+    fn stretch_at(rating: u16, moves: u32) -> GameEvidence {
+        let per_move = move |r: u16| -0.004 * ((f32::from(r) - f32::from(rating)) / 10.0).powi(2) / 10.0 / 3.0;
+        evidence(move |r| per_move(r) * moves as f32, moves, None)
+    }
+
+    #[test]
+    fn practice_nudges_the_rating_a_little() {
+        let mut p = SkillProfile::with_seed(1000, "guess");
+        for _ in 0..20 {
+            p.add_game(game_at(1000));
+        }
+        let before = p.summary().overall.rating;
+        let mut as_games = p.clone();
+        for _ in 0..40 {
+            p.add_practice(stretch_at(1300, 5));
+            as_games.add_game(stretch_at(1300, 5));
+        }
+        let (after, full) = (p.summary(), as_games.summary());
+        assert!(after.overall.rating > before, "practice moves it up: {before} -> {:?}", after.overall);
+        assert!(
+            after.overall.rating < full.overall.rating,
+            "less than the same moves in games: {:?} vs {:?}",
+            after.overall,
+            full.overall
+        );
+        assert_eq!((after.practice, after.games), (40, 20));
+        // No result is kept from practice, and old profiles without practice read.
+        let mut with_result = stretch_at(1300, 5);
+        with_result.result = Some(ResultEvidence { opponent: 1200, score: 1.0, bot: true });
+        p.add_practice(with_result);
+        assert!(p.practice.last().unwrap().result.is_none());
+        let old = r#"{"version":1,"seed":null,"games":[]}"#;
+        assert!(SkillProfile::from_json(old).unwrap().practice.is_empty());
+        for _ in 0..KEEP_PRACTICE {
+            p.add_practice(stretch_at(1300, 5));
+        }
+        assert_eq!(p.practice.len(), KEEP_PRACTICE);
+    }
+
+    #[test]
+    fn a_level_set_by_hand_starts_again_and_play_moves_it() {
+        let mut p = SkillProfile::new();
+        for _ in 0..20 {
+            p.add_game(game_at(800));
+        }
+        assert!(p.summary().overall.rating < 900);
+        // The player bumps their level up: the estimate starts there.
+        p.set_seed(Some(Seed::new(1100, "set by hand")));
+        let set = p.summary().overall.rating;
+        assert!((1000..=1150).contains(&set), "{set}");
+        // And their games from then on move it.
+        let mut down = p.clone();
+        for _ in 0..15 {
+            down.add_game(game_at(800));
+        }
+        let after = down.summary().overall.rating;
+        assert!(after < 950, "games after it move it: {set} -> {after}");
+        // Old profiles' seeds read, counting nothing as earlier.
+        let old = r#"{"version":1,"seed":{"rating":900,"source":"guess"},"games":[]}"#;
+        assert_eq!(SkillProfile::from_json(old).unwrap().seed.unwrap().earlier_games, 0);
     }
 
     #[test]

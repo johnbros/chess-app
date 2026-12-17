@@ -56,6 +56,12 @@ enum Command {
         /// each explained moment, to try the prompt with a model by hand.
         #[arg(long, conflicts_with = "json")]
         model_prompt: bool,
+        /// Also explain these moves, like the app's "Explain this move"
+        /// button: any move, either side, a key moment or not. "12" is
+        /// White's 12th move, "12..." Black's. Repeat or separate with
+        /// commas.
+        #[arg(long, value_delimiter = ',')]
+        explain: Vec<String>,
         /// Folder with Maia networks (maia-1100.pb.gz, ...; see
         /// scripts/fetch-maia.sh), used to say how players at --level (or
         /// the players' ratings) would play each mistake.
@@ -411,7 +417,20 @@ fn run(cli: Cli) -> Result<()> {
         Command::MistakeRates { pgn, by_rating, likely_network, maia, json, engine } => {
             run_mistake_rates(&pgn, by_rating, likely_network.map(|n| (n, maia)), json, &engine)?;
         }
-        Command::Review { pgn, side, moments, deepen, you, json, model_prompt, maia, no_maia, opponent_level, engine } => {
+        Command::Review {
+            pgn,
+            side,
+            moments,
+            deepen,
+            you,
+            json,
+            model_prompt,
+            explain: asked,
+            maia,
+            no_maia,
+            opponent_level,
+            engine,
+        } => {
             let text = if pgn.as_os_str() == "-" {
                 std::io::read_to_string(std::io::stdin())?
             } else {
@@ -457,7 +476,8 @@ fn run(cli: Cli) -> Result<()> {
                 eprintln!();
             }
             let level = |s: Side| engine.level.or(review.headers.elo(s.into()));
-            let explained: Vec<(usize, Explanation)> = review
+            let asked: Vec<usize> = asked.iter().map(|a| move_index(&review, a)).collect::<Result<_>>()?;
+            let mut explained: Vec<(usize, Explanation)> = review
                 .key_moments
                 .iter()
                 .chain(&review.great_moves)
@@ -466,10 +486,27 @@ fn run(cli: Cli) -> Result<()> {
                     explain(m, level(you.map_or(m.mover, Side::from)), you.map(Side::from)).map(|e| (i, e))
                 })
                 .collect::<Result<_>>()?;
+            for &i in &asked {
+                if !explained.iter().any(|(j, _)| *j == i) {
+                    let m = &review.moves[i];
+                    explained.push((i, explain(m, level(you.map_or(m.mover, Side::from)), you.map(Side::from))?));
+                }
+            }
             if json {
                 print_json(&ReviewOutput { review: &review, explanations: &explained })?;
             } else {
                 print_review(&review, &explained);
+                if !asked.is_empty() {
+                    println!("\nMoves you asked about");
+                    for &i in &asked {
+                        println!();
+                        print!("  > ");
+                        print_moment(
+                            &review.moves[i],
+                            explained.iter().find(|(j, _)| *j == i).map(|(_, e)| e),
+                        );
+                    }
+                }
                 if model_prompt {
                     print_model_prompts(&review, &explained, level, you.map(Side::from));
                 }
@@ -653,7 +690,7 @@ fn run_profile(
         None => SkillProfile::new(),
     };
     if let Some(r) = args.seed {
-        prof.set_seed(Some(profile::Seed { rating: r, source: args.seed_source.clone() }));
+        prof.set_seed(Some(profile::Seed::new(r, args.seed_source.clone())));
     }
 
     let mut eng = engine.open()?;
@@ -1749,6 +1786,24 @@ fn print_model_prompts(
             }
         }
     }
+}
+
+/// The index into `review.moves` of a move named like "12" (White's 12th
+/// move) or "12..." (Black's).
+fn move_index(review: &GameReview, name: &str) -> Result<usize> {
+    let name = name.trim();
+    let (number, side) = match name.strip_suffix("...") {
+        Some(n) => (n, Side::Black),
+        None => (name.trim_end_matches('.'), Side::White),
+    };
+    let number: u32 = number
+        .parse()
+        .with_context(|| format!("{name}: name a move like 12 or 12..."))?;
+    review
+        .moves
+        .iter()
+        .position(|m| m.move_number == number && m.mover == side)
+        .with_context(|| format!("{name}: no such move in this game's review"))
 }
 
 fn explain(m: &MoveJudgement, level: Option<u16>, you: Option<Side>) -> Result<Explanation> {

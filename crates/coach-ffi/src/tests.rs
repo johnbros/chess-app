@@ -185,6 +185,16 @@ fn play_line_takes_san_or_uci_and_stops_at_illegal() {
 }
 
 #[test]
+fn a_whole_game_is_told_from_the_players_side() {
+    let moves: Vec<String> = vec!["e4".into(), "e5".into()];
+    let white = play_line(START.into(), moves.clone()).unwrap();
+    let black = play_line_for(START.into(), moves, Side::Black).unwrap();
+    assert!(white[0].words.starts_with("You"), "{}", white[0].words);
+    assert!(black[0].words.starts_with("They"), "{}", black[0].words);
+    assert!(black[1].words.starts_with("You"), "{}", black[1].words);
+}
+
+#[test]
 fn imports_pgn() {
     let g = import_pgn(sample("scholars-trap.pgn")).unwrap();
     assert_eq!(g.headers.white_elo, Some(750));
