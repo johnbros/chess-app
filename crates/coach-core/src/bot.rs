@@ -25,11 +25,11 @@
 //!    the player scores a bit under half, nudged by recent results against
 //!    it, and eases off after a run of losses.
 //! 5. **Stronger than Maia, still human.** Above Maia's top network (1900)
-//!    the candidates still come from the 1900 network, plus the engine's
-//!    choice with a small share of its own, and the bot leans towards the
-//!    candidates the engine likes more the higher its level
-//!    ([`strong_tilt`]), up to [`BOT_HIGHEST`]. Its slips stay at the rates
-//!    real players at its level make them.
+//!    the candidates still come from the 1900 network, it searches deeper,
+//!    and its slips follow strong players' rates. From 2150 it also leans
+//!    towards the candidates the engine likes, more the higher its level
+//!    ([`strong_tilt`]), with the engine's choice always among them at a
+//!    small share. Up to [`BOT_HIGHEST`].
 
 use serde::{Deserialize, Serialize};
 use shakmaty::uci::UciMove;
@@ -355,12 +355,14 @@ pub fn rate_scales(level: u16) -> (f32, f32, f32) {
 
 impl HumanBot {
     /// A bot at `level`, its candidates from the nearest Maia network (the
-    /// lowest one below Maia's range, the highest above it). None without
-    /// networks, or above [`BOT_HIGHEST`] (play Stockfish there, see
+    /// lowest one below Maia's range, the 1900 one above it). None without
+    /// networks, above Maia's range without the 1900 network, or above
+    /// [`BOT_HIGHEST`] (play Stockfish there, see
     /// [`crate::profile::bot_for`]).
     pub fn new(level: u16, model: &HumanModel, seed: u64) -> Option<HumanBot> {
-        let (lowest, _) = model.range()?;
-        if level > BOT_HIGHEST {
+        let (lowest, highest) = model.range()?;
+        // Above Maia's range only with the 1900 network to propose moves.
+        if level > BOT_HIGHEST || (level > MAIA_HIGHEST && highest < MAIA_HIGHEST) {
             return None;
         }
         let network = model.ratings().into_iter().min_by_key(|r| r.abs_diff(level.max(lowest)))?;
@@ -466,26 +468,20 @@ impl HumanBot {
             candidates.push(Candidate { mv: m, share: p, chances: score, drop: 0.0, after_lines: lines });
         }
         // When it leans towards the engine (above Maia's range), the engine's
-        // choice is always on the list: a strong player can find a move a
-        // 1900 player rarely would.
+        // choice is always on the list, weighted as if Maia gave it at least
+        // ENGINE_FLOOR: a strong player can find a move a 1900 player rarely
+        // would. Its share stays Maia's, which is what the move reports.
+        let mut engine_pick = None;
         if self.tilt > 0.0
             && let Some(best_move) = now.best().and_then(|l| l.pv.first()).and_then(|u| parse_uci(&pos, u))
         {
-            match candidates.iter_mut().find(|c| c.mv == best_move) {
-                Some(c) => c.share = c.share.max(ENGINE_FLOOR),
-                None => {
-                    let p = probs.iter().find(|(m, _)| *m == best_move).map_or(0.0, |(_, p)| *p);
-                    let mut after = pos.clone();
-                    after.play_unchecked(best_move);
-                    let (score, lines) = score_after(&after, engine, &limits)?;
-                    candidates.push(Candidate {
-                        mv: best_move,
-                        share: p.max(ENGINE_FLOOR),
-                        chances: score,
-                        drop: 0.0,
-                        after_lines: lines,
-                    });
-                }
+            engine_pick = Some(best_move);
+            if !candidates.iter().any(|c| c.mv == best_move) {
+                let p = probs.iter().find(|(m, _)| *m == best_move).map_or(0.0, |(_, p)| *p);
+                let mut after = pos.clone();
+                after.play_unchecked(best_move);
+                let (score, lines) = score_after(&after, engine, &limits)?;
+                candidates.push(Candidate { mv: best_move, share: p, chances: score, drop: 0.0, after_lines: lines });
             }
         }
         for c in &candidates {
@@ -578,7 +574,11 @@ impl HumanBot {
         // Above Maia's range, leaning towards the ones the engine likes.
         let sound: Vec<Candidate> = candidates.iter().filter(|c| c.drop < MISTAKE).cloned().collect();
         let tilt = self.tilt;
-        if let Some(c) = self.sample(&sound, |c| c.share * (-tilt * c.drop).exp()).cloned() {
+        let weight = |c: &Candidate| {
+            let share = if engine_pick == Some(c.mv) { c.share.max(ENGINE_FLOOR) } else { c.share };
+            share * (-tilt * c.drop).exp()
+        };
+        if let Some(c) = self.sample(&sound, weight).cloned() {
             return Ok(self.made(&pos, c.mv, BotMoveKind::Natural, c.share, c.drop, None, false));
         }
         let engine_move = now.best().and_then(|l| l.pv.first()).and_then(|u| parse_uci(&pos, u)).unwrap_or(legal[0]);
@@ -1103,11 +1103,16 @@ mod tests {
     #[test]
     fn no_bot_above_maia() {
         let Some(model) = model() else { return };
-        let strong = HumanBot::new(2200, &model, 1).unwrap();
-        assert_eq!(strong.network, model.range().unwrap().1);
-        assert!(strong.tilt >= 0.0 && strong.options.depth == STRONG_DEPTH);
-        assert!(HumanBot::new(2500, &model, 1).unwrap().tilt > 0.0);
-        assert!(HumanBot::new(BOT_HIGHEST, &model, 1).is_some());
+        if model.range().unwrap().1 == MAIA_HIGHEST {
+            let strong = HumanBot::new(2200, &model, 1).unwrap();
+            assert_eq!(strong.network, MAIA_HIGHEST);
+            assert!(strong.tilt >= 0.0 && strong.options.depth == STRONG_DEPTH);
+            assert!(HumanBot::new(2500, &model, 1).unwrap().tilt > 0.0);
+            assert!(HumanBot::new(BOT_HIGHEST, &model, 1).is_some());
+        } else {
+            // Without the 1900 network there is no strong bot.
+            assert!(HumanBot::new(2200, &model, 1).is_none());
+        }
         assert!(HumanBot::new(BOT_HIGHEST + 1, &model, 1).is_none());
         let at_maia = HumanBot::new(1900, &model, 1).unwrap();
         assert_eq!((at_maia.tilt, at_maia.options.clone()), (0.0, BotOptions::default()));

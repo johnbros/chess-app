@@ -940,7 +940,7 @@ impl Player {
                 let mut bot = coach_core::bot::HumanBot::new(level()?, model, seed)
                     .with_context(|| format!("no bot for {spec:?} (it plays up to {highest}; Maia networks loaded?)"))?
                     .with_teaching(coach_core::bot::Teaching { areas: teach.to_vec(), topics: Vec::new() });
-                if let Some(t) = tilt.filter(|_| bot.tilt > 0.0) {
+                if let Some(t) = tilt.filter(|_| bot.level > coach_core::profile::MAIA_HIGHEST) {
                     bot.tilt = t;
                 }
                 Player::Bot(Box::new(bot))
