@@ -178,8 +178,9 @@ extension Standing {
 /// The levels the player can set by hand, and words for them.
 public enum LevelChoice {
     public static let lowest = 400
-    /// The bot's top level (`PlayModel.levels`), so a strong player can
-    /// start where the bot can still stretch them.
+    /// The human-like bot's top level (`BOT_HIGHEST` in coach-core's
+    /// bot.rs; `PlayModel.levels` and practice stop here too), so a strong
+    /// player can start where the bot can still stretch them.
     public static let highest = 2600
     public static let step = 50
     /// Where the picker starts for someone new.
