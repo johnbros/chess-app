@@ -46,7 +46,7 @@ struct UnitPracticeTests {
             } else {
                 #expect(setup.untilSettled)
             }
-            #expect((400...1900).contains(setup.botLevel))
+            #expect((400...2600).contains(setup.botLevel))
         }
         // The endings: a draw to hold is played until it settles.
         let behind = try model("endgames-behind")

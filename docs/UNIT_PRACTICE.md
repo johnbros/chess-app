@@ -43,7 +43,13 @@ offline. Each position has:
 | `trap`, `note` | for a bundled position: the tempting move, the lesson it looks like, the engine's answer and what it loses; and the two ideas side by side |
 | `source` | the puzzle or game on Lichess, empty for a made-up ending |
 
-POOL_NUMBERS
+The bundled pack (`data/unit_practice/positions.json`) holds **1,083
+positions in 580 KB**, from 39,833 candidates (13,391 puzzles, 24,000 game
+positions and 2,442 made-up endings). Every lesson has between 10 and 30;
+the plan lessons that real games show less cleanly are the thinnest (trading
+when ahead 20, using the extra material 21, what to trade when behind 13, too
+little material to mate 10). 459 positions (42%) bundle a trap. Half are
+White to move and half Black.
 
 ### Where they come from
 
@@ -61,13 +67,13 @@ POOL_NUMBERS
   real games rarely show cleanly: the queen, rook and ladder mates, a queen
   that must not stalemate, king and pawn against king from both sides, the
   wrong bishop, a queen against a pawn on its last step, and rook and pawn
-  against rook. Placed at random with a fixed seed and kept only when the
+  against rook, and giving a minor piece for their last pawn. Placed at random with a fixed seed and kept only when the
   engine confirms them.
 
 ### How a position is checked
 
 `coach unit-pack` (in `crates/coach-cli/src/unit_pack/`) runs every candidate
-through Stockfish (depth 14, four lines) and keeps it for a lesson only when:
+through Stockfish (depth 14, four lines, capped at 30 million nodes) and keeps it for a lesson only when:
 
 1. the best move, or a move as good, does what the lesson teaches, by a
    detector that reads the board (`detect.rs`): a fork attacks two things
@@ -77,14 +83,20 @@ through Stockfish (depth 14, four lines) and keeps it for a lesson only when:
 2. it matters: the best move is clearly better than the rest (a tactic must
    win material or mate, and be at least 12 points of winning chance clear of
    the next move; a draw to save must be the only way to hold), with gates per
-   lesson in `matches()`.
+   lesson in `matches()`. For the plan lessons (central pawn moves, trading
+   when ahead, using the extra material, what to trade when behind) the idea
+   may be the second or third of the good moves rather than the very best,
+   since several moves are usually about as good there. A mate in one is
+   never counted as a fork or pin, and a pin made by taking a piece is
+   counted as the capture.
 
 Then it looks for a trap: a move that looks like another idea from this unit
 or an earlier one (a fork, a pin, a capture, a check, a stalemate when
 winning), plays it, and keeps it when the engine's answer costs at least 20
 points of winning chance. At most half a lesson's positions carry a trap, so
 the set isn't all trick questions (the safety-check lesson, where the trap is
-the point, keeps them all).
+the point, keeps them all). A move that simply hangs the piece it moved
+isn't counted as a tempting idea: the next tempting move is tried instead.
 
 Selection fills each lesson up to 30 positions, scarce lessons first, spread
 over 200-point rating bands, no position twice.

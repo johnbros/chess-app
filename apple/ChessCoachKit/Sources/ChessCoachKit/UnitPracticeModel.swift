@@ -209,7 +209,7 @@ public final class UnitPracticeModel {
             fen: p.leadInFen ?? p.fen,
             leadIn: p.leadInFen == nil ? [] : p.leadIn,
             moves: mates ? min(p.length + 1, 10) : p.length,
-            botLevel: min(max(bot, 400), 1900),
+            botLevel: min(max(bot, 400), UInt16(LevelChoice.highest)),
             goal: p.goal,
             seed: seeds(),
             teach: skill?.teachingAreas ?? [],
