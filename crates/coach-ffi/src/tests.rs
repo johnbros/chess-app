@@ -69,7 +69,7 @@ fn explanations_from_a_judgement() {
     assert!(check_explanation(req.clone(), text.text.clone()).is_empty(), "{}", text.text);
     assert!(!check_explanation(req.clone(), "Ng5?? loses to Qg5".into()).is_empty());
     // A model's answer is also held to a few sentences.
-    let long = vec!["Your knight goes where their queen can take it."; 6].join(" ");
+    let long = ["Your knight goes where their queen can take it."; 6].join(" ");
     assert!(check_explanation(req.clone(), long.clone()).is_empty(), "{long}");
     assert!(!check_model_explanation(req.clone(), long).is_empty());
 
