@@ -2,8 +2,9 @@
 
 Practice puts you in a position from a real game, says "your move", and has you
 play a few moves (3 to 7) against the bot. Then it reviews those moves the way a
-game review does: a short verdict for each, the key moment explained in plain
-words, and the better line to play through. Then the next position.
+game review does: a short verdict for each, every move explained in plain
+words (the key moment at the top), and the better line to play through. Then
+the next position.
 
 The same play-a-stretch-against-the-bot piece is what a lesson's `play_out`
 step uses (see [LESSONS.md](LESSONS.md)), so it lives on its own in the core
@@ -100,9 +101,14 @@ level + 200):
 `HumanBot` answers, and reviews each player move with `LiveReview` in the
 background while the player thinks. It ends after the given number of player
 moves, or at mate, stalemate or a draw. `finish` returns a `StretchReport`:
-each player move with its judgement and a short note, the key moment, its
-plain-words explanation (template explainer), a headline and summary, the
+each player move with its judgement, a short note and its plain-words
+explanation (template explainer), the key moment, a headline and summary, the
 chances before and after, and whether a lesson goal was met.
+
+The app's `StretchModel` then asks its explainer (Apple's model where there is
+one) for the key move first, shows the results, and writes the other moves'
+words one by one in the background. Each move shows its template words until
+the model's arrive, and keeps them if the model fails the check.
 
 ### For a lesson's play-out
 

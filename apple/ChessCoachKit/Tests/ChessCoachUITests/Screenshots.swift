@@ -153,6 +153,64 @@ struct Screenshots {
             )
             #endif
         }
+
+        // The whole game, read as Black: a good White move that is not a
+        // key moment, before and after "Explain this move".
+        model.setPlayer(.black)
+        for _ in 0..<400 where model.moments.contains(where: { model.explanation(for: $0) == nil }) {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let review = try #require(model.review)
+        let keyPlies = Set(model.moments.map(\.ply))
+        let asked = try #require(
+            review.moves.first { $0.mover == .white && $0.moveNumber == 11 && !keyPlies.contains($0.ply) }
+                ?? review.moves.first { $0.mover == .white && !$0.verdict.isError && !keyPlies.contains($0.ply) && $0.moveNumber > 5 }
+        )
+        let index = Int(asked.ply) + 1
+        let lagoon = ChessTheme.lagoon
+        #if os(macOS)
+        func wholeGame() -> some View {
+            HStack(spacing: 0) {
+                NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
+                    .frame(width: 360)
+                Divider()
+                NavigationStack {
+                    GameMovesView(model: model, review: review, flipped: true, startAt: index)
+                        .navigationTitle("The whole game")
+                }
+            }
+            .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false)
+        }
+        model.showsWholeGame = true
+        try await save(wholeGame(), size: CGSize(width: 1280, height: 860), dark: false, as: "lagoon-mac-whole-game-1-ask", in: dir)
+        model.explainMove(asked)
+        for _ in 0..<400 where model.explanation(for: asked) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await save(wholeGame(), size: CGSize(width: 1280, height: 860), dark: false, as: "lagoon-mac-whole-game-2-explained", in: dir)
+        #else
+        let phone = CGSize(width: 393, height: 852)
+        func wholeGame() -> some View {
+            NavigationStack {
+                GameMovesView(model: model, review: review, flipped: true, startAt: index)
+                    .toolbar(.hidden, for: .navigationBar)
+            }
+            .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false)
+        }
+        try await save(
+            NavigationStack { ReviewSidebar(model: model).navigationTitle("Review") }
+                .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false),
+            size: CGSize(width: 393, height: 1900), dark: false, as: "lagoon-whole-game-0-list", in: dir
+        )
+        try await save(wholeGame(), size: phone, dark: false, as: "lagoon-whole-game-1-ask", in: dir)
+        model.explainMove(asked)
+        for _ in 0..<400 where model.explanation(for: asked) == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(model.explanation(for: asked) != nil)
+        try await save(wholeGame(), size: phone, dark: false, as: "lagoon-whole-game-2-explained", in: dir)
+        try await save(wholeGame(), size: phone, dark: true, as: "lagoon-whole-game-2-explained-dark", in: dir)
+        #endif
     }
 }
 

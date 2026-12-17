@@ -84,7 +84,20 @@ struct PracticeScreenshots {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(stretch.stage == .done)
+        // Every move gets its own words: wait for the last of them.
+        for _ in 0..<1200 where !stretch.explaining.isEmpty {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(stretch.explaining.isEmpty)
         try await shoot(stretchScreen(stretch, theme), theme: theme, as: "lagoon-practice-3-results", in: dir)
+        #if os(iOS)
+        // The whole results screen, scrolled down to each move's words.
+        try await save(
+            NavigationStack { stretchScreen(stretch, theme).toolbar(.hidden, for: .navigationBar) }
+                .environment(\.chessTheme, theme).environment(\.animatesMoves, false),
+            size: CGSize(width: 393, height: 2200), dark: false, as: "lagoon-practice-4-results-full", in: dir
+        )
+        #endif
     }
 
     /// Waits up to five minutes for the player's turn, and says what the

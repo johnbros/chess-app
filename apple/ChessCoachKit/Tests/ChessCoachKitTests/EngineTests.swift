@@ -146,6 +146,41 @@ struct EngineTests {
         #expect(skill.summary.games == 0)
     }
 
+    /// "Explain this move" on a move that is not a key moment: the
+    /// opponent's good move, told to the player as theirs.
+    @MainActor @Test func anyMoveIsExplainedOnRequest() async throws {
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        let model = ReviewModel(options: quickOptions, explainer: TemplateExplainer(), service: service)
+        model.pgnText = try sample("club-game.pgn")
+        await model.reviewNow()
+        #expect(model.phase == .done)
+        model.setPlayer(.black)
+        let review = try #require(model.review)
+        let keyPlies = Set(model.moments.map(\.ply))
+        // A good White move that is not a key moment.
+        let move = try #require(review.moves.first {
+            $0.mover == .white && !$0.verdict.isError && !keyPlies.contains($0.ply) && $0.moveNumber > 5
+        })
+        #expect(model.explanation(for: move) == nil)
+        model.explainMove(move)
+        for _ in 0..<200 where model.explanation(for: move) == nil {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let theirs = try #require(model.explanation(for: move))
+        #expect(!theirs.text.isEmpty)
+        #expect(!model.isExplaining(move))
+        #expect(!theirs.text.contains(" your \(move.played.san)"))
+
+        // Changing sides rewrites it, now as the player's own move.
+        model.setPlayer(.white)
+        for _ in 0..<400 where model.explanation(for: move) == nil || model.explanation(for: move) == theirs {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let mine = try #require(model.explanation(for: move))
+        #expect(mine != theirs)
+        #expect(!model.isExplaining(move))
+    }
+
     @MainActor @Test func replacingAReviewKeepsTheNewOne() async throws {
         let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
         let model = ReviewModel(options: quickOptions, explainer: TemplateExplainer(), service: service)
