@@ -49,6 +49,7 @@ public final class CoachAppModel {
         library: GameLibrary,
         learnProgress: LearnProgressStore,
         practiceHistory: PracticeHistoryStore,
+        unitPractice: UnitPracticeStore = UnitPracticeStore(url: nil),
         importer: ChessComImporter = ChessComImporter(),
         explainer: any Explainer = Explainers.best(),
         defaults: UserDefaults = .standard,
@@ -64,7 +65,8 @@ public final class CoachAppModel {
             defaults: defaults, makeService: makeService
         )
         self.learn = LearnModel(
-            skill: skill, progress: learnProgress, explainer: explainer, makeService: makeService
+            skill: skill, progress: learnProgress, unitPractice: unitPractice, explainer: explainer,
+            makeService: makeService
         )
         self.practice = PracticeModel(
             skill: skill, history: practiceHistory, explainer: explainer, makeService: makeService
@@ -84,7 +86,8 @@ public final class CoachAppModel {
             skill: SkillStore(),
             library: library,
             learnProgress: LearnProgressStore(),
-            practiceHistory: PracticeHistoryStore()
+            practiceHistory: PracticeHistoryStore(),
+            unitPractice: UnitPracticeStore()
         )
     }
 

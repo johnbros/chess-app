@@ -617,13 +617,35 @@ struct LessonEndView: View {
                     .background(theme.inset, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.6, style: .continuous))
             }
             .card()
-            if let next = model.nextLesson {
-                Button {
-                    withAnimation { model.startNextLesson() }
-                } label: {
-                    Label("Next lesson: \(next.title)", systemImage: "arrow.right")
+            if model.offersUnitPractice {
+                VStack(alignment: .leading, spacing: 10) {
+                    CoachSays {
+                        Text("That's the unit. Try its ideas in real positions, mixed together, against the bot.")
+                    }
+                    Button {
+                        model.startUnitPractice()
+                    } label: {
+                        Label("Practice this unit", systemImage: "square.grid.3x3.fill")
+                    }
+                    .buttonStyle(.chunky)
                 }
-                .buttonStyle(.chunky)
+            }
+            if let next = model.nextLesson {
+                if model.offersUnitPractice {
+                    Button {
+                        withAnimation { model.startNextLesson() }
+                    } label: {
+                        Label("Next lesson: \(next.title)", systemImage: "arrow.right")
+                    }
+                    .buttonStyle(.chunkyQuiet)
+                } else {
+                    Button {
+                        withAnimation { model.startNextLesson() }
+                    } label: {
+                        Label("Next lesson: \(next.title)", systemImage: "arrow.right")
+                    }
+                    .buttonStyle(.chunky)
+                }
             } else {
                 Label("That's every lesson on the path. Well done!", systemImage: "trophy.fill")
                     .font(theme.titleFont(.headline, weight: .bold))

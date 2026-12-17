@@ -22,6 +22,7 @@ use coach_core::report::{self, PlayerReport};
 use coach_core::review::{self, GameReview, MoveJudgement, ReviewOptions, SideSummary};
 
 mod practice_pack;
+mod unit_pack;
 
 #[derive(Parser)]
 #[command(name = "coach", version, about = "Offline chess coach: game review powered by Stockfish")]
@@ -257,6 +258,37 @@ enum Command {
         /// At most this many positions per rating band and phase.
         #[arg(long, default_value_t = 18)]
         per_cell: usize,
+        #[command(flatten)]
+        engine: EngineArgs,
+    },
+    /// Build the unit practice pack: positions for each lesson's idea, from
+    /// Lichess puzzles and games and made-up endings (docs/UNIT_PRACTICE.md).
+    UnitPack {
+        /// Puzzle candidates, one per line (scripts/lichess/unit_candidates.py).
+        #[arg(long)]
+        puzzles: Option<PathBuf>,
+        /// Game candidates, one per line.
+        #[arg(long)]
+        games: Option<PathBuf>,
+        /// Where to write the pack.
+        #[arg(long, default_value = "data/unit_practice/positions.json")]
+        out: PathBuf,
+        /// Folder for the analysis cache (shared by shards).
+        #[arg(long)]
+        cache: PathBuf,
+        /// Only analyse every n-th candidate, starting at i ("i/n"), and
+        /// write nothing but the cache.
+        #[arg(long)]
+        shard: Option<String>,
+        /// Build from the cache alone, without the engine.
+        #[arg(long)]
+        offline: bool,
+        /// At most this many positions per lesson.
+        #[arg(long, default_value_t = 30)]
+        per_lesson: usize,
+        /// At most this many positions from games.
+        #[arg(long, default_value_t = 24000)]
+        game_positions: usize,
         #[command(flatten)]
         engine: EngineArgs,
     },
@@ -532,6 +564,40 @@ fn run(cli: Cli) -> Result<()> {
                 engine_name,
             };
             practice_pack::run(opts, eng.as_mut())?;
+        }
+        Command::UnitPack { puzzles, games, out, cache, shard, offline, per_lesson, game_positions, engine } => {
+            let shard = match shard {
+                Some(s) => {
+                    let (i, n) = s.split_once('/').context("--shard wants i/n")?;
+                    Some((i.parse()?, n.parse()?))
+                }
+                None => None,
+            };
+            // A node cap too: now and then a made-up ending sends a
+            // depth-limited search on for an hour.
+            let cap = Some(30_000_000);
+            let limits = SearchLimits { nodes: cap, ..engine.limits_or(14) };
+            let depth = limits.depth.unwrap_or(0);
+            let engine_name = format!("Stockfish, depth {depth}, 4 lines; traps depth {}", depth.saturating_sub(2));
+            let opts = unit_pack::Options {
+                puzzles: puzzles.as_deref(),
+                games: games.as_deref(),
+                out: &out,
+                cache_dir: &cache,
+                shard,
+                offline,
+                per_lesson,
+                trap_limits: SearchLimits { nodes: cap, ..SearchLimits::depth(depth.saturating_sub(2).max(8)) },
+                limits,
+                engine_name,
+                game_positions,
+            };
+            if offline {
+                unit_pack::run(opts, None)?;
+            } else {
+                let mut eng = engine.open()?;
+                unit_pack::run(opts, Some(eng.as_mut()))?;
+            }
         }
         Command::Practice { fen, file, pgn, player, side, limit, json, engine } => {
             run_practice(fen, file, pgn, player, side.map(Side::from), limit, json, &engine)?;
