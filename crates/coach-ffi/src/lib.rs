@@ -648,15 +648,21 @@ pub fn play_line_for(fen: String, moves: Vec<String>, player: types::Side) -> Re
 }
 
 fn line_steps(fen: &str, moves: &[String], you: shakmaty::Color) -> Result<Vec<LineStep>, CoachError> {
-    let mut pos = position(fen)?;
-    let mut previous = None;
-    let mut out = Vec::new();
+    let start = position(fen)?;
+    let mut pos = start.clone();
+    let mut parsed = Vec::new();
     for mv in moves {
         let Ok(m) = parse_move(&pos, mv) else { break };
+        pos.play_unchecked(m);
+        parsed.push(m);
+    }
+    // Each move in words, with where the material stands after a capture.
+    let said = coach_core::explain::narrate_line(&start, &parsed, you);
+    let mut pos = start;
+    let mut out = Vec::new();
+    for (m, words) in parsed.into_iter().zip(said) {
         let uci = UciMove::from_standard(m).to_string();
-        let words = words::describe_move(&pos, m, you, previous, words::Form::Narrate);
         let san = SanPlus::from_move_and_play_unchecked(&mut pos, m).to_string();
-        previous = Some(m);
         out.push(LineStep {
             uci,
             san,

@@ -46,7 +46,7 @@ public struct AppleExplainer: Explainer {
 
 @Generable
 struct CoachNote {
-    @Guide(description: "Three to five short sentences for the player: walk through the better move's sequence move by move and what it wins or loses, then what happens after the move played, from the moves and facts given, following the rules on wording.")
+    @Guide(description: "Three to five short sentences for the player, from the moves and facts given, following the instructions. When a better move is given: why the move played falls short, then the better move and what it comes to, in one sentence. Otherwise: only what the move played does.")
     var text: String
 }
 #endif

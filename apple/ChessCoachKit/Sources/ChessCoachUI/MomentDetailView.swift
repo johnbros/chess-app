@@ -123,7 +123,7 @@ public struct MomentDetailView: View {
     }
 
     private var betterLineButton: String {
-        moment.bestLine.steps.count > 1 ? "Play through the better move" : "Show the better move"
+        moment.bestLine.steps.count > 1 ? "See how a better move plays out" : "Show the better move"
     }
 
     private var betterLineHint: String {

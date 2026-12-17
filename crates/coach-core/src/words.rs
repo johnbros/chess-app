@@ -5,7 +5,7 @@
 //! the board shows where the pieces go.
 
 use shakmaty::san::San;
-use shakmaty::{Chess, Color, Move, Position, Role};
+use shakmaty::{Chess, Color, Move, Piece, Position, Rank, Role, attacks};
 
 use crate::facts::{PieceKind, parse_uci};
 
@@ -84,6 +84,43 @@ pub fn describe_move(pos: &Chess, m: Move, you: Color, previous: Option<Move>, f
         }
         phrase
     }
+}
+
+/// A move for a step label under the board: the move in words and, for a
+/// quiet move, its point when the board shows it plainly: the piece it goes
+/// after, or a knight or bishop brought out. Captures and checks say enough.
+pub fn describe_step(pos: &Chess, m: Move, you: Color, previous: Option<Move>) -> String {
+    let base = describe_move(pos, m, you, previous, Form::Narrate);
+    let mut after = pos.clone();
+    after.play_unchecked(m);
+    if after.is_check() || m.is_capture() || m.is_promotion() {
+        return base;
+    }
+    let mine = pos.turn() == you;
+    let (who, own, other) = if mine { ("You", "your", "their") } else { ("They", "their", "your") };
+    if m.is_castle() {
+        return format!("{who} castle, tucking {own} king away.");
+    }
+    let mover = pos.turn();
+    let board = after.board();
+    let piece_on = Piece { color: mover, role: m.role() };
+    let hits = attacks::attacks(m.to(), piece_on, board.occupied()) & board.by_color(!mover) & !board.kings();
+    let before = m.from().map(|f| attacks::attacks(f, piece_on, pos.board().occupied())).unwrap_or_default();
+    let value = crate::facts::value;
+    let target = (hits & !before)
+        .into_iter()
+        .filter_map(|sq| board.role_at(sq).map(|r| (sq, r)))
+        // A real threat: a bigger piece, or one nothing guards.
+        .filter(|&(sq, r)| value(r) > value(m.role()) || !board.attacks_to(sq, !mover, board.occupied()).any())
+        .max_by_key(|&(_, r)| value(r));
+    if let Some((_, r)) = target {
+        return format!("{}, going after {other} {}.", base.trim_end_matches('.'), piece(r));
+    }
+    let back = if mover == Color::White { Rank::First } else { Rank::Eighth };
+    if matches!(m.role(), Role::Knight | Role::Bishop) && m.from().is_some_and(|f| f.rank() == back) {
+        return format!("{who} bring out {own} {}.", piece(m.role()));
+    }
+    base
 }
 
 /// Describe `m` without a "you": "White takes a bishop with a knight.", for
@@ -190,6 +227,24 @@ mod tests {
 
     fn line(fen: &str, moves: &[&str], you: Color) -> Vec<String> {
         describe_line(&pos(fen), &moves.iter().map(|s| s.to_string()).collect::<Vec<_>>(), you)
+    }
+
+    #[test]
+    fn step_labels_say_the_point_of_a_quiet_move() {
+        let step = |fen: &str, mv: &str, you: Color| {
+            let p = pos(fen);
+            let m = parse_any(&p, mv).unwrap();
+            describe_step(&p, m, you, None)
+        };
+        let start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+        assert_eq!(step(start, "g1f3", Color::White), "You bring out your knight.");
+        assert_eq!(step(start, "g1f3", Color::Black), "They bring out their knight.");
+        assert_eq!(step(start, "e2e4", Color::White), "You push your pawn.");
+        // A knight hop that hits a bigger piece says so.
+        let fork = "4k3/8/8/8/3q4/8/8/2N1K3 w - - 0 1";
+        assert_eq!(step(fork, "c1e2", Color::White), "You move your knight, going after their queen.");
+        let castle = "4k3/8/8/8/8/8/8/4K2R w K - 0 1";
+        assert_eq!(step(castle, "e1g1", Color::White), "You castle, tucking your king away.");
     }
 
     #[test]

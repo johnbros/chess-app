@@ -5,28 +5,43 @@ import ChessCoachKit
 /// one after another and stop at each key moment, and the buttons jump
 /// between key moments. Under the board, the move on it: a key moment shows
 /// its words at once; any other move, either side's, is explained when the
-/// player asks, in a short summary with a button that steps through the
-/// move and what follows (and the better move, for a mistake).
+/// player asks, in a short summary of what the move does. For a mistake, a
+/// button turns the board, in place, to the better move: its own moves to
+/// step through, each with its words, and a button back to the same spot in
+/// the game.
 public struct GameMovesView: View {
     let model: ReviewModel
     let review: GameReview
     var flipped: Bool
     @State private var playback: BoardPlayback
     @State private var playing = false
-    /// The move opened to step through, in a sheet.
-    @State private var steppingThrough: KeyMoment?
+    /// The better move and what follows, while the board shows it in place
+    /// of the game.
+    @State private var betterLine: BoardPlayback?
     @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
-    /// - Parameter startAt: how many moves in to open the board, e.g. a
-    ///   move to look at first. 0 opens on the starting position.
-    public init(model: ReviewModel, review: GameReview, flipped: Bool = false, startAt: Int = 0) {
+    /// - Parameters:
+    ///   - startAt: how many moves in to open the board, e.g. a move to look
+    ///     at first. 0 opens on the starting position.
+    ///   - betterLineAt: for a mistake at `startAt`, opens on its better
+    ///     move this many moves in, as if asked to see it.
+    public init(model: ReviewModel, review: GameReview, flipped: Bool = false, startAt: Int = 0, betterLineAt: Int? = nil) {
         self.model = model
         self.review = review
         self.flipped = flipped
         var line = Self.line(of: review, player: model.player ?? .white)
         line.go(to: startAt)
         _playback = State(initialValue: line)
+        var better: BoardPlayback?
+        if let at = betterLineAt, startAt > 0, startAt <= review.moves.count {
+            let move = review.moves[startAt - 1]
+            if move.verdict.isError && !move.shownBestLine.isEmpty {
+                better = try? BoardPlayback.line(from: move.fenBefore, moves: move.shownBestLine, player: model.player ?? move.mover)
+                better?.go(to: at)
+            }
+        }
+        _betterLine = State(initialValue: better)
     }
 
     /// The game's moves, worded from the player's side.
@@ -44,6 +59,14 @@ public struct GameMovesView: View {
     /// Where each key moment sits in the line: the board just after its move.
     private var keyStops: [Int] {
         model.moments.map { Int($0.ply) + 1 }.filter { $0 <= playback.steps.count }.sorted()
+    }
+
+    /// What the board shows: the game, or the better move's line.
+    private var shown: BoardPlayback { betterLine ?? playback }
+
+    /// Changes whichever line the board shows.
+    private func onShown(_ change: (inout BoardPlayback) -> Void) {
+        if betterLine != nil { change(&betterLine!) } else { change(&playback) }
     }
 
     private var keyMoment: KeyMoment? {
@@ -68,16 +91,29 @@ public struct GameMovesView: View {
         }
         .themedScreen(theme)
         .onChange(of: review) {
+            betterLine = nil
             playback = Self.line(of: review, player: model.player ?? .white)
         }
         .onChange(of: model.player) {
+            betterLine = nil
             var line = Self.line(of: review, player: model.player ?? .white)
             line.go(to: playback.index)
             playback = line
         }
         .task(id: playing) {
-            // Plays on and stops at the next key moment, so it can be read.
             guard playing else { return }
+            if betterLine != nil {
+                // The better move's line, to its end.
+                if shown.isAtEnd { onShown { $0.goToStart() } }
+                while playing, betterLine != nil, !shown.isAtEnd {
+                    try? await Task.sleep(for: .milliseconds(1300))
+                    guard playing, !Task.isCancelled else { return }
+                    onShown { $0.stepForward() }
+                }
+                playing = false
+                return
+            }
+            // Plays on and stops at the next key moment, so it can be read.
             if playback.isAtEnd { playback.goToStart() }
             while playing, !playback.isAtEnd {
                 try? await Task.sleep(for: .milliseconds(1100))
@@ -86,9 +122,6 @@ public struct GameMovesView: View {
                 if keyStops.contains(playback.index) { break }
             }
             playing = false
-        }
-        .sheet(item: $steppingThrough) { moment in
-            stepThrough(moment)
         }
         #if os(iOS)
         .navigationTitle("Watch the game")
@@ -100,18 +133,27 @@ public struct GameMovesView: View {
 
     private var boardCard: some View {
         VStack(spacing: 12) {
+            lineChoice
             BoardView(
-                board: try? boardState(fen: playback.fen),
+                board: try? boardState(fen: shown.fen),
                 geometry: BoardGeometry(flipped: flipped),
-                lastMove: playback.lastMove,
-                arrow: nil,
+                lastMove: shown.lastMove,
+                arrow: betterLine.flatMap { $0.isAtStart ? $0.nextStep.flatMap { MoveSquares(uci: $0.uci) } : nil },
                 arrowIsGood: true,
                 animatesLastMove: true
             )
             .boardFrame()
             caption
             controls
-            if review.moves.count > 1 {
+            if betterLine != nil {
+                Button {
+                    playing = false
+                    withAnimation { betterLine = nil }
+                } label: {
+                    Label("Back to your game", systemImage: "arrow.uturn.backward")
+                }
+                .buttonStyle(.chunky)
+            } else if review.moves.count > 1 {
                 Slider(
                     value: Binding(
                         get: { Double(playback.index) },
@@ -129,17 +171,36 @@ public struct GameMovesView: View {
         .boardSection()
     }
 
+    /// Your game or the better move, on the same board, as in practice.
+    /// Always there, so the board never moves; the better move only opens
+    /// on a mistake that has one.
+    private var lineChoice: some View {
+        Picker("Line", selection: Binding(
+            get: { betterLine != nil },
+            set: { better in
+                playing = false
+                if better, let move = current { showBetterLine(for: move) } else { withAnimation { betterLine = nil } }
+            }
+        )) {
+            Text("Your game").tag(false)
+            Text("Better move").tag(true)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+        .disabled(betterLine == nil && !(current.map(hasBetterMove) ?? false))
+    }
+
     /// One line, always the same height: "Move 21 of 55", the move in words.
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(playback.index == 0 ? "Start" : "Move \(playback.index) of \(playback.steps.count)")
+            Text(captionTitle)
                 .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
-            Text(playback.currentStep?.words ?? "The game's starting position.")
+            Text(captionWords)
                 .font(.body.weight(.semibold))
-                .lineLimit(2, reservesSpace: true)
-            if showsNotation, let move = current {
+                .lineLimit(3, reservesSpace: true)
+            if showsNotation, betterLine == nil, let move = current {
                 Text("\(move.moveNumber)\(move.mover == .white ? "." : "...") \(move.played.san)")
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
@@ -148,10 +209,28 @@ public struct GameMovesView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var captionTitle: String {
+        if let line = betterLine {
+            return line.isAtStart ? "Before the move" : "Better move · \(line.index) of \(line.steps.count)"
+        }
+        return playback.index == 0 ? "Start" : "Move \(playback.index) of \(playback.steps.count)"
+    }
+
+    private var captionWords: String {
+        if let line = betterLine {
+            if let step = line.currentStep { return step.words }
+            let likely = current?.likelyBestLine != nil
+            return likely
+                ? "The arrow shows the better move. Step through to see how a player at your level would most likely answer."
+                : "The arrow shows the better move. Step through to see what follows."
+        }
+        return playback.currentStep?.words ?? "The game's starting position."
+    }
+
     private var controls: some View {
         HStack(spacing: 0) {
-            control("backward.end.fill", "Start of the game", disabled: playback.isAtStart) { playback.goToStart() }
-            control("chevron.backward", "Back one move", disabled: playback.isAtStart) { playback.stepBack() }
+            control("backward.end.fill", "Back to the start", disabled: shown.isAtStart) { onShown { $0.goToStart() } }
+            control("chevron.backward", "Back one move", disabled: shown.isAtStart) { onShown { $0.stepBack() } }
             Button {
                 playing.toggle()
             } label: {
@@ -170,11 +249,11 @@ public struct GameMovesView: View {
                     }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(playing ? "Pause" : "Play to the next key moment")
-            .disabled(playback.steps.isEmpty)
+            .accessibilityLabel(playing ? "Pause" : betterLine == nil ? "Play to the next key moment" : "Play the better move through")
+            .disabled(shown.steps.isEmpty)
             .frame(maxWidth: .infinity)
-            control("chevron.forward", "Forward one move", disabled: playback.isAtEnd) { playback.stepForward() }
-            control("forward.end.fill", "End of the game", disabled: playback.isAtEnd) { playback.goToEnd() }
+            control("chevron.forward", "Forward one move", disabled: shown.isAtEnd) { onShown { $0.stepForward() } }
+            control("forward.end.fill", "To the end", disabled: shown.isAtEnd) { onShown { $0.goToEnd() } }
         }
     }
 
@@ -263,13 +342,14 @@ public struct GameMovesView: View {
     private func words(for move: MoveJudgement) -> some View {
         if let explanation = model.explanation(for: move) {
             CoachSays { Text(explanation.text) }
-            Button {
-                playing = false
-                steppingThrough = moment(for: move)
-            } label: {
-                Label(stepLabel(move), systemImage: "play.circle.fill")
+            if hasBetterMove(move) && betterLine == nil {
+                Button {
+                    showBetterLine(for: move)
+                } label: {
+                    Label("See how a better move plays out", systemImage: "play.circle.fill")
+                }
+                .buttonStyle(.bordered)
             }
-            .buttonStyle(.bordered)
             if let tip = explanation.tip {
                 TipLine(text: tip)
             }
@@ -291,40 +371,19 @@ public struct GameMovesView: View {
         }
     }
 
-    private func stepLabel(_ move: MoveJudgement) -> String {
-        move.verdict.isError && !move.shownBestLine.isEmpty ? "Step through this and the better move" : "Step through what follows"
+    /// Only a mistake gets a better move: a good move's other strong options
+    /// are not corrections.
+    private func hasBetterMove(_ move: MoveJudgement) -> Bool {
+        move.verdict.isError && !move.shownBestLine.isEmpty
     }
 
-    /// The move as a moment to step through: its key moment when it is one,
-    /// told from the player's side.
-    private func moment(for move: MoveJudgement) -> KeyMoment {
-        let kind = model.moments.first { $0.ply == move.ply }?.kind ?? .miss
-        return KeyMoment(kind: kind, judgement: move, player: model.player)
-    }
-
-    private func stepThrough(_ moment: KeyMoment) -> some View {
-        NavigationStack {
-            MomentDetailView(
-                moment: moment,
-                explanation: model.explanation(for: moment.judgement),
-                service: model.service,
-                flipped: flipped,
-                known: model.judgements(at: moment.fenBefore)
-            )
-            .navigationTitle(moment.judgement.whoAndWhen)
-            #if os(iOS)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { steppingThrough = nil }
-                }
-            }
-        }
-        .environment(\.chessTheme, theme)
-        #if os(macOS)
-        .frame(minWidth: 900, minHeight: 760)
-        #endif
+    /// Turns the board to the better move, from the position before the
+    /// move; the game stays where it was for the way back.
+    private func showBetterLine(for move: MoveJudgement) {
+        playing = false
+        guard let line = try? BoardPlayback.line(from: move.fenBefore, moves: move.shownBestLine, player: model.player ?? move.mover)
+        else { return }
+        withAnimation { betterLine = line }
     }
 }
 
