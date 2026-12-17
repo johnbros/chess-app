@@ -306,8 +306,10 @@ public final class ReviewModel {
                 }
             }
             guard current() else { return }
+            // Showing a new review starts a new generation of explanations.
             show(review)
-            await explainMoments(while: current)
+            let shown = generation
+            await explainMoments { shown == self.generation }
         } catch is CancellationError {
             if current(), isBusy { phase = .idle }
         } catch {
