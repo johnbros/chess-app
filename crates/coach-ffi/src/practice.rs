@@ -538,6 +538,9 @@ pub struct StretchMove {
     pub judgement: MoveJudgement,
     /// A few plain words: "The best move.", "Walks into a trick."
     pub note: String,
+    /// The move explained by the templates. Every move has one; an app with
+    /// a model explainer writes its own and keeps this as the fallback.
+    pub explanation: Option<Explanation>,
     /// The bot's answer (SAN), if it had one.
     pub reply: Option<String>,
 }
@@ -547,6 +550,7 @@ impl From<cs::StretchMove> for StretchMove {
         StretchMove {
             judgement: m.judgement.into(),
             note: m.note,
+            explanation: m.explanation.map(Into::into),
             reply: m.reply,
         }
     }
@@ -557,13 +561,14 @@ impl From<StretchMove> for cs::StretchMove {
         cs::StretchMove {
             judgement: m.judgement.into(),
             note: m.note,
+            explanation: m.explanation.map(Into::into),
             reply: m.reply,
         }
     }
 }
 
-/// How a stretch went: each of the player's moves with a short verdict, the
-/// key one explained, and a headline and summary in plain words.
+/// How a stretch went: each of the player's moves with a short verdict and
+/// its explanation, the key one picked out, and a headline and summary in plain words.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct StretchReport {
     pub start_fen: String,

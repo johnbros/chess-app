@@ -308,6 +308,11 @@ pub struct StretchMove {
     /// A few plain words on it: "The best move.", "Leaves a piece where it
     /// can be taken."
     pub note: String,
+    /// The move explained in plain words by the templates. Every move gets
+    /// one, not only the key move; an app with a model explainer writes its
+    /// own from the same request and keeps this as the fallback.
+    #[serde(default)]
+    pub explanation: Option<Explanation>,
     /// The bot's answer (SAN), if it had one.
     pub reply: Option<String>,
 }
@@ -323,7 +328,8 @@ pub struct StretchReport {
     /// The move to look at first (index into `moves`): the worst mistake,
     /// or a great find, or the first move when all were fine.
     pub key: Option<usize>,
-    /// The key move explained, from the templates.
+    /// The key move explained, from the templates (the same as its move's
+    /// `explanation`).
     pub explanation: Option<Explanation>,
     /// One line on how it went: "One big mistake to learn from".
     pub headline: String,
@@ -354,6 +360,12 @@ pub fn standing(chance: f32) -> &'static str {
         c if c >= 0.1 => "clearly worse",
         _ => "losing",
     }
+}
+
+/// One of the player's moves explained by the templates, told to them.
+fn explain_move(j: &MoveJudgement, level: Option<u16>, player: Side) -> Option<Explanation> {
+    let request = ExplainRequest::from_judgement(j, level).for_player(Some(player));
+    TemplateExplainer.explain(&request).ok()
 }
 
 /// A few plain words on a judged move.
@@ -397,12 +409,14 @@ fn count(n: u8, one: &str, many: &str) -> String {
 
 fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
     let player: Side = s.player.into();
+    let level = review.options.level;
     let mine: Vec<&MoveJudgement> = review.moves.iter().filter(|j| j.mover == player).collect();
     let moves: Vec<StretchMove> = mine
         .iter()
         .map(|j| StretchMove {
             judgement: (*j).clone(),
             note: move_note(j),
+            explanation: explain_move(j, level, player),
             reply: review.moves.get(j.ply + 1).map(|r| r.played.san.clone()),
         })
         .collect();
@@ -426,11 +440,7 @@ fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
             .any(|f| matches!(f, Fact::OnlyMove { found: true, .. }))
     });
     let key = worst.or(great).or((!mine.is_empty()).then_some(0));
-    let level = review.options.level;
-    let explanation = key.and_then(|i| {
-        let request = ExplainRequest::from_judgement(mine[i], level).for_player(Some(player));
-        TemplateExplainer.explain(&request).ok()
-    });
+    let explanation = key.and_then(|i| moves[i].explanation.clone());
 
     let chance_before = mine.first().map_or(0.5, |j| j.win_chance_before);
     let chance_after = match ended {
@@ -663,6 +673,13 @@ mod tests {
         assert!(r.moves[1].reply.is_none());
         assert!(r.key.is_some());
         assert!(r.explanation.is_some());
+        // Every move is explained, not only the key one, and told to the
+        // player as "you".
+        for m in &r.moves {
+            let e = m.explanation.as_ref().expect("every move explained");
+            assert!(!e.text.is_empty());
+        }
+        assert_eq!(r.explanation, r.moves[r.key.unwrap()].explanation);
         assert!(!r.headline.is_empty());
         assert!(r.summary.starts_with("You started "));
         assert_eq!(r.goal_met, None);

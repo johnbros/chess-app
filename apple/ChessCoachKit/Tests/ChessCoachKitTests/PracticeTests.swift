@@ -196,6 +196,14 @@ struct StretchTests {
         #expect(model.moments.count <= 2)
         #expect(model.replay.steps.count == 3)
         #expect(model.replay.steps.first?.san == "Nc6")
+
+        // Every move gets its own words, not just the key one.
+        try await wait(model) { $0.explaining.isEmpty }
+        for move in report.moves {
+            #expect(move.explanation != nil, "the core writes fallback words for each move")
+            #expect(model.explanation(for: move)?.text.isEmpty == false)
+            #expect(!model.isExplaining(move))
+        }
     }
 
     /// The screen goes away mid-stretch (another tab) and comes back.

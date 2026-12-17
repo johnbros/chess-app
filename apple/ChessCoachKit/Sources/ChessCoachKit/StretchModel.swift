@@ -49,8 +49,18 @@ public final class StretchModel {
     /// The bot's last move.
     public private(set) var lastBotMove: BotMove?
     public private(set) var report: StretchReport?
+    /// Each of the player's moves explained by the explainer (Apple's
+    /// on-device model where there is one), by ply. The key move is written
+    /// before the results show; the others follow in order while the
+    /// player reads.
+    public private(set) var explanations: [UInt32: Explanation] = [:]
+    /// The moves still being explained.
+    public private(set) var explaining: Set<UInt32> = []
     /// The key move explained (by the explainer, else the templates).
-    public private(set) var explanation: Explanation?
+    public var explanation: Explanation? {
+        guard let key = keyMove else { return report?.explanation }
+        return explanation(for: key)
+    }
     /// The plain-words line for the move just played on the board.
     public private(set) var lastMoveWords: String?
     /// Called once with the report when the review is done.
@@ -63,6 +73,8 @@ public final class StretchModel {
     @ObservationIgnored private var stretch: PracticeStretch?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var analysis: Task<Void, Never>?
+    /// Explaining the player's other moves after the results show.
+    @ObservationIgnored private var explainingTask: Task<Void, Never>?
     @ObservationIgnored private var cancelled = false
     /// Set while the screen is away (`pause()`).
     @ObservationIgnored private var paused = false
@@ -181,6 +193,18 @@ public final class StretchModel {
     /// The moment for one of the player's moves, if it is worth opening.
     public func moment(for move: StretchMove) -> KeyMoment? {
         moments.first { $0.ply == move.judgement.ply }
+    }
+
+    /// A move's explanation: the explainer's once written, else the
+    /// templates' once the explainer has given up (nil while it writes).
+    public func explanation(for move: StretchMove) -> Explanation? {
+        if let e = explanations[move.judgement.ply] { return e }
+        return explaining.contains(move.judgement.ply) ? nil : move.explanation
+    }
+
+    /// True while the explainer is still writing about this move.
+    public func isExplaining(_ move: StretchMove) -> Bool {
+        explaining.contains(move.judgement.ply)
     }
 
     /// The key move of the review.
@@ -429,23 +453,40 @@ public final class StretchModel {
         do {
             let report = try await service.perform { try stretch.finish(engine: $0) }
             if cancelled { return }
+            // Every move gets explained, the key move first so the results
+            // open with it; the rest are written while the player reads.
+            explaining = Set(report.moves.map(\.judgement.ply))
             self.report = report
-            explanation = report.explanation
             if let key = keyMove {
-                var request = key.judgement.explainRequest(playerLevel: setup.options.level, player: player)
-                request.notation = usesNotation
-                if let better = try? await explainer.explain(request), !cancelled {
-                    explanation = better
-                }
+                await explain(key)
             }
             if cancelled { return }
             stage = .done
             onFinish?(report)
+            let rest = report.moves.filter { $0.judgement.ply != keyMove?.judgement.ply }
+            explainingTask = Task { [weak self] in
+                for move in rest {
+                    guard let self, !self.cancelled, !Task.isCancelled else { return }
+                    await self.explain(move)
+                }
+            }
         } catch is CancellationError {
             return
         } catch {
             if !cancelled { stage = .failed(userMessage(for: error)) }
         }
+    }
+
+    /// Has the explainer write about one of the player's moves; the
+    /// templates' words stand if it fails.
+    private func explain(_ move: StretchMove) async {
+        let ply = move.judgement.ply
+        var request = move.judgement.explainRequest(playerLevel: setup.options.level, player: player)
+        request.notation = usesNotation
+        let written = try? await explainer.explain(request)
+        if cancelled { return }
+        if let written { explanations[ply] = written }
+        explaining.remove(ply)
     }
 
     // MARK: - Leaving the screen
@@ -504,8 +545,10 @@ public final class StretchModel {
         cancelled = true
         task?.cancel()
         analysis?.cancel()
+        explainingTask?.cancel()
         task = nil
         analysis = nil
+        explainingTask = nil
     }
 }
 
