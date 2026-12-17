@@ -26,9 +26,11 @@ The script writes `Frameworks/coach_ffiFFI.xcframework` and
 aren't committed. Run it again after changing the Rust side.
 
 Open `Package.swift` in Xcode to work on it, and pick the `ChessCoachMac`
-scheme to run the app. For the iPhone app, make an iOS app project in Xcode,
-add this package as a local dependency, and show
-`CoachAppView(model: CoachAppModel.openDefault())` in its window, as
+scheme to run the app. The iPhone app is in `apple/ChessCoachiOS`: run
+`scripts/fetch-maia.sh` too, then `xcodegen generate` there (`brew install
+xcodegen`), open `ChessCoach.xcodeproj`, set your own team and bundle ID in
+`project.yml` if you aren't the repository owner, and run it on a phone. It shows
+`CoachAppView(model: CoachAppModel.openDefault())`, as
 `ChessCoachMac/ChessCoachApp.swift` does: Home, Learn, Practice, Play and
 the game list, as tabs on iPhone and a sidebar on the Mac. Either app needs Stockfish's network file
 (`NetworkLocator.fileName`): as a bundle resource, in Application Support, at
