@@ -62,6 +62,7 @@ public struct CoachAppView: View {
 struct HomeScreen: View {
     let model: CoachAppModel
     @State private var reviewing = false
+    @State private var settingLevel = false
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
@@ -98,6 +99,13 @@ struct HomeScreen: View {
             model.play.refresh()
             model.games.refresh()
         }
+        .sheet(isPresented: $settingLevel) {
+            LevelSheet(skill: model.skill)
+                #if os(iOS)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                #endif
+        }
         #if os(iOS)
         .sheet(isPresented: $reviewing) {
             ReviewScreen(model: model.review)
@@ -109,16 +117,33 @@ struct HomeScreen: View {
     @ViewBuilder
     private var level: some View {
         if model.skill.hasEvidence {
-            SkillCard(skill: model.skill).card()
-        } else {
-            CoachSays {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Let's find your level")
-                        .font(theme.titleFont(.headline))
-                    Text("Play a game against the bot, or bring in your games from chess.com. I'll work out your level from them and pitch everything at it.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 12) {
+                SkillCard(skill: model.skill)
+                Button {
+                    settingLevel = true
+                } label: {
+                    Label("Change my level", systemImage: "slider.horizontal.3")
                 }
+                .buttonStyle(.chunkyQuiet)
+            }
+            .card()
+        } else {
+            VStack(alignment: .leading, spacing: 12) {
+                CoachSays {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Let's find your level")
+                            .font(theme.titleFont(.headline))
+                        Text("Tell me roughly where you are, or just play: a game, some practice, or your games from chess.com. I'll keep working your level out and pitch everything at it.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Button {
+                    settingLevel = true
+                } label: {
+                    Label("Set my level", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(.chunky)
             }
             .card()
         }

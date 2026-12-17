@@ -690,7 +690,7 @@ fn run_profile(
         None => SkillProfile::new(),
     };
     if let Some(r) = args.seed {
-        prof.set_seed(Some(profile::Seed { rating: r, source: args.seed_source.clone() }));
+        prof.set_seed(Some(profile::Seed::new(r, args.seed_source.clone())));
     }
 
     let mut eng = engine.open()?;

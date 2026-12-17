@@ -100,7 +100,7 @@ struct PracticeStartCard: View {
                     Text(intro(p))
                 }
                 if let words = model.positionWords {
-                    Label(words, systemImage: "clock")
+                    Label(words, systemImage: "tag")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
@@ -111,7 +111,7 @@ struct PracticeStartCard: View {
 
     private func intro(_ p: PracticePosition) -> String {
         let side = p.side == .white ? "White" : "Black"
-        return "From a real game. You're \(side) and it's your move. Play \(p.length) moves against the bot, then we'll look at them together."
+        return "From a real game. You're \(side) and it's your move. Play on against the bot. Once something happens and the position settles, we'll look at your moves together."
     }
 
     @ViewBuilder

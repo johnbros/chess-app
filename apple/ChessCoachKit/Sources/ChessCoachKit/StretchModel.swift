@@ -41,9 +41,11 @@ public final class StretchModel {
     public private(set) var legalMoves: [BoardMove] = []
     /// The moves to choose between when a pawn promotes (queen first).
     public private(set) var promotionChoices: [BoardMove]?
-    /// The player's moves made, and how many the stretch asks for.
+    /// The player's moves made, and how many the stretch asks for. A
+    /// practice stretch works its length out as it goes (`untilSettled`), so
+    /// `target` can change after each of the bot's moves and isn't shown.
     public private(set) var playerMoves: Int = 0
-    public let target: Int
+    public private(set) var target: Int
     /// The side the player has.
     public private(set) var player: Side
     /// The bot's last move.
@@ -108,8 +110,10 @@ public final class StretchModel {
         self.player = setup.leadIn.count % 2 == 0 ? first : (first == .white ? .black : .white)
     }
 
-    /// A stretch on a practice position: its lead-in, length and the pick's
-    /// bot, judged at the player's `level`.
+    /// A stretch on a practice position: its lead-in and the pick's bot,
+    /// judged at the player's `level`. The position's length is only a
+    /// first guess: the stretch ends once something consequential has
+    /// happened and the position has calmed down (docs/PRACTICE.md).
     public convenience init(
         pick: PracticePick,
         level: UInt16?,
@@ -134,7 +138,8 @@ public final class StretchModel {
             seed: seed,
             teach: teach,
             teachTopics: [],
-            options: o
+            options: o,
+            untilSettled: true
         )
         self.init(setup: setup, service: service, explainer: explainer, usesNotation: usesNotation,
                   pacing: pacing, onFinish: onFinish)
@@ -164,6 +169,14 @@ public final class StretchModel {
 
     /// "Move 2 of 5": the move the player is on (or just made, once done).
     public var moveNumber: Int { min(max(playerMoves + (stage == .yourMove ? 1 : 0), 1), target) }
+
+    /// False for practice, whose length is worked out as it goes: it changes
+    /// too often to be worth showing.
+    public var showsLength: Bool { !setup.untilSettled }
+
+    /// The stretch in the core, for counting it toward the skill profile
+    /// once it's reviewed (`SkillStore.recordPractice`).
+    public var practiceStretch: PracticeStretch? { stretch }
 
     /// True while the player can move.
     public var isPlayersTurn: Bool { stage == .yourMove }
@@ -378,6 +391,7 @@ public final class StretchModel {
             let waited = ContinuousClock.now - started
             if waited < pacing { try? await Task.sleep(for: pacing - waited) }
             guard isCurrent(gen) else { return }
+            target = Int(after.target)
             lastBotMove = bot
             let words = try? playLine(fen: fen, moves: [bot.uci]).first?.words
             if after.end != nil {
@@ -408,6 +422,7 @@ public final class StretchModel {
             }
             pendingMove = nil
             playerMoves = Int(state.playerMoves)
+            target = Int(state.target)
             let last = state.lastMove
             let words = last.flatMap { try? playLine(fen: fen, moves: [$0]).first?.words }
             if state.end != nil {

@@ -98,6 +98,25 @@ struct PracticeScreenshots {
             size: CGSize(width: 393, height: 2200), dark: false, as: "lagoon-practice-4-results-full", in: dir
         )
         #endif
+
+        // 5. Setting your level by hand: at first start, and later to bump
+        // it (the practice above counted a little toward it).
+        #if os(macOS)
+        let sheetSize = CGSize(width: 520, height: 640)
+        let platform = "-mac"
+        #else
+        let sheetSize = CGSize(width: 393, height: 852)
+        let platform = ""
+        #endif
+        for (name, store) in [("5-set-level", SkillStore(url: nil)), ("6-change-level", skill)] {
+            for dark in [false, true] {
+                try await save(
+                    LevelSheet(skill: store).environment(\.chessTheme, theme).tint(theme.accent),
+                    size: sheetSize, dark: dark,
+                    as: "lagoon-practice\(platform)-\(name)\(dark ? "-dark" : "")", in: dir
+                )
+            }
+        }
     }
 
     /// Waits up to five minutes for the player's turn, and says what the

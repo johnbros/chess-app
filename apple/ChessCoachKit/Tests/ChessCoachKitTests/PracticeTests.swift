@@ -44,7 +44,8 @@ struct PracticeTests {
         let right = try! #require(model.pick)
         #expect(right.windowLow <= 750 && right.windowHigh >= 750)
         #expect(model.levelWords?.hasPrefix("about ") == true)
-        #expect(model.positionWords?.contains("moves") == true)
+        #expect(model.positionWords?.contains("·") == true)
+        #expect(model.positionWords?.contains("moves") == false)
         model.choose(.harder)
         let harder = try! #require(model.pick)
         #expect(harder.windowLow > right.windowLow)
@@ -270,7 +271,11 @@ struct StretchTests {
         let pick = try #require(model.pick)
         model.begin()
         let stretch = try #require(model.stretch)
+        // The position's length is a first guess, worked out again as the
+        // stretch goes, and not shown.
         #expect(stretch.target == Int(pick.position.length))
+        #expect(stretch.setup.untilSettled)
+        #expect(!stretch.showsLength)
         // Play the first legal move every turn until it's reviewed.
         for _ in 0..<1200 where stretch.stage != .done {
             if case .failed(let message) = stretch.stage { Issue.record("failed: \(message)"); break }
@@ -283,6 +288,12 @@ struct StretchTests {
         #expect(history.count == 1)
         #expect(history.records.first?.id == pick.position.id)
         #expect(model.finished == 1)
+        // It counts a little toward the rating.
+        for _ in 0..<200 where skill.summary.practice == 0 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(skill.summary.practice == 1)
+        #expect(skill.summary.games == 0)
         model.next()
         #expect(model.stage == .playing)
         #expect(model.pick?.position.id != pick.position.id)

@@ -46,7 +46,7 @@ The bot does the same (below).
 ## The estimate
 
 The rating is a belief over a grid from 400 to 2600 in steps of 50, built
-from three kinds of evidence:
+from four kinds of evidence:
 
 1. **How the player's moves fit each level.** For every move the player made
    (skipping forced ones), each Maia network gives the chance a player at its
@@ -61,9 +61,24 @@ from three kinds of evidence:
    the usual Elo likelihood. Header ratings are not used: chess.com ratings
    run lower than Lichess's (Maia's scale), so they would pull the estimate
    the wrong way. Pass them only when the player says they're on this scale.
-3. **A starting rating the player gives** (`--seed`, `SkillTracker::set_seed`),
-   such as their chess.com rapid rating: a prior centred there with a spread
-   of 250. Without one, the prior is centred on 1000 with a spread of 450.
+3. **Practice, a little.** A finished practice stretch
+   (`SkillTracker::record_practice`, `profile::practice_evidence`) adds its
+   moves the same way as a game's, at half a game move's weight
+   (`PRACTICE_WEIGHT`), with no result (a stretch stops mid-game). A stretch
+   40 stretches ago counts half as much, and the newest 150 are kept. So
+   practising nudges the level along as the player gets better, without
+   outweighing their games: 40 stretches played like a 1300 player move a
+   1000 player who has 20 games to about 1040. Lessons' play-outs don't count.
+4. **A level the player gives** (`--seed`, `SkillTracker::set_seed`): their
+   chess.com rapid rating, say, or a level they set in the app at first start
+   or later to bump it ("Set my level" on Home, `SkillStore.setLevel`): a
+   prior centred there with a spread of 250. Without one, the prior is
+   centred on 1000 with a spread of 450. Set after games or practice, it's a
+   fresh start: what's already kept is read as if played at the level set
+   (its evidence moved along the grid by the gap between the level set and
+   the old estimate, `Seed::shift`), so the estimate starts at the level set,
+   the areas keep their strengths and weaknesses, and games and practice from
+   then on move it again.
 
 Newer games count more (a game 25 games ago counts half as much) and the
 newest 100 are kept. The summary gives the average of the belief, to the
@@ -136,7 +151,8 @@ more". Real players will be noisier, and there are known limits:
   for review, well above for later.
 - **Practice** (`profile::practice_window`, `rank_practice`): positions rated
   from 100 below to 200 above the player, nearest to just above them first,
-  weak areas earlier.
+  weak areas earlier, against a bot about 50 above them
+  ([PRACTICE.md](PRACTICE.md#picking)).
 - **The bot** (`profile::bot_challenge`, `bot_for`): set where the player
   scores a bit under half (about 35 above their level), nudged by recent
   results against it and eased after 3 losses in a row. Up to 1900 it is

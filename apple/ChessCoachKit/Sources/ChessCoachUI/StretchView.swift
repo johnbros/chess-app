@@ -58,16 +58,24 @@ public struct StretchView: View {
                     .font(theme.titleFont(.title2))
                     .contentTransition(.opacity)
                 Spacer()
-                Text("Move \(model.moveNumber) of \(model.target)")
+                Text(moveCount)
                     .font(.system(.subheadline, design: theme.titleDesign, weight: .heavy))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
-                    .accessibilityLabel("Move \(model.moveNumber) of \(model.target)")
+                    .accessibilityLabel(moveCount)
             }
-            MoveDots(done: model.playerMoves, total: model.target)
+            // Practice works its length out as it goes, so it shows no
+            // total: it would change under the player.
+            if model.showsLength {
+                MoveDots(done: model.playerMoves, total: model.target)
+            }
             subtitle
         }
         .animation(.easeInOut(duration: 0.15), value: model.stage)
+    }
+
+    private var moveCount: String {
+        model.showsLength ? "Move \(model.moveNumber) of \(model.target)" : "Move \(model.moveNumber)"
     }
 
     private var title: String {
