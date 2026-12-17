@@ -54,7 +54,7 @@ pub struct StretchSetup {
     /// the length, since it can change every move.
     #[serde(default)]
     pub until_settled: bool,
-    /// The bot's level (400 to 1900).
+    /// The bot's level (400 to [`crate::bot::BOT_HIGHEST`], 2600).
     pub bot_level: u16,
     /// A lesson's goal; practice has none.
     #[serde(default)]
@@ -164,7 +164,7 @@ impl Stretch {
                 fen(&pos)
             )));
         }
-        let level = setup.bot_level.clamp(400, 1900);
+        let level = setup.bot_level.clamp(400, crate::bot::BOT_HIGHEST);
         let bot = HumanBot::new(level, &model, setup.seed)
             .ok_or_else(|| StretchError::NoBot("no Maia networks are loaded for the bot".into()))?
             .with_teaching(setup.teaching.clone());

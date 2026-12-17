@@ -163,6 +163,10 @@ enum Command {
         /// Areas the bot's slips should leave chances in, e.g. tactics.
         #[arg(long, value_enum)]
         teach: Vec<FocusArg>,
+        /// Override how much a bot above 1900 leans towards the engine's
+        /// favourites (for calibrating; see docs/BOT.md).
+        #[arg(long)]
+        tilt: Option<f32>,
         #[arg(long, default_value = "nets")]
         maia: PathBuf,
         #[command(flatten)]
@@ -410,9 +414,9 @@ fn run(cli: Cli) -> Result<()> {
         Command::MaiaGames { white, black, games, seed, max_moves, maia } => {
             run_maia_games(white, black, games, seed, max_moves, &maia)?;
         }
-        Command::BotGames { white, black, games, seed, max_moves, teach, maia, engine } => {
+        Command::BotGames { white, black, games, seed, max_moves, teach, tilt, maia, engine } => {
             let teach: Vec<report::Focus> = teach.into_iter().map(Into::into).collect();
-            run_bot_games(&white, &black, games, seed, max_moves, &teach, &maia, &engine)?;
+            run_bot_games(&white, &black, games, seed, max_moves, &teach, tilt, &maia, &engine)?;
         }
         Command::MistakeRates { pgn, by_rating, likely_network, maia, json, engine } => {
             run_mistake_rates(&pgn, by_rating, likely_network.map(|n| (n, maia)), json, &engine)?;
@@ -921,14 +925,24 @@ enum Player {
 }
 
 impl Player {
-    fn parse(spec: &str, model: &coach_core::HumanModel, seed: u64, teach: &[report::Focus]) -> Result<Player> {
+    fn parse(
+        spec: &str,
+        model: &coach_core::HumanModel,
+        seed: u64,
+        teach: &[report::Focus],
+        tilt: Option<f32>,
+    ) -> Result<Player> {
         let (kind, level) = spec.split_once(':').unwrap_or((spec, ""));
         let level = || level.parse::<u16>().with_context(|| format!("bad level in {spec:?}"));
         Ok(match kind {
             "bot" => {
-                let bot = coach_core::bot::HumanBot::new(level()?, model, seed)
-                    .with_context(|| format!("no bot for {spec:?} (it plays up to 1900; Maia networks loaded?)"))?
+                let highest = coach_core::bot::BOT_HIGHEST;
+                let mut bot = coach_core::bot::HumanBot::new(level()?, model, seed)
+                    .with_context(|| format!("no bot for {spec:?} (it plays up to {highest}; Maia networks loaded?)"))?
                     .with_teaching(coach_core::bot::Teaching { areas: teach.to_vec(), topics: Vec::new() });
+                if let Some(t) = tilt.filter(|_| bot.level > coach_core::profile::MAIA_HIGHEST) {
+                    bot.tilt = t;
+                }
                 Player::Bot(Box::new(bot))
             }
             "maia" => Player::Maia(level()?),
@@ -954,6 +968,7 @@ fn run_bot_games(
     seed: u64,
     max_moves: usize,
     teach: &[report::Focus],
+    tilt: Option<f32>,
     maia: &Path,
     engine_args: &EngineArgs,
 ) -> Result<()> {
@@ -977,8 +992,8 @@ fn run_bot_games(
     for n in 0..games {
         let game_seed = seed.wrapping_mul(1000).wrapping_add(n as u64);
         let mut players = [
-            Player::parse(white, &model, game_seed.wrapping_mul(2).wrapping_add(1), teach)?,
-            Player::parse(black, &model, game_seed.wrapping_mul(2).wrapping_add(2), teach)?,
+            Player::parse(white, &model, game_seed.wrapping_mul(2).wrapping_add(1), teach, tilt)?,
+            Player::parse(black, &model, game_seed.wrapping_mul(2).wrapping_add(2), teach, tilt)?,
         ];
         engine.clear();
         engine.new_game()?;
@@ -1178,18 +1193,20 @@ fn run_mistake_rates(
         return Ok(());
     }
     println!(
-        "{:<16} {:>6} {:>7} {:>9} {:>9} {:>9} {:>8} {:>7} {:>7}",
-        "group", "games", "moves", "blunder", "mistake", "blun/game", "chances", "missed", "rare"
+        "{:<16} {:>6} {:>7} {:>9} {:>9} {:>9} {:>7} {:>9} {:>8} {:>7} {:>7}",
+        "group", "games", "moves", "blunder", "mistake", "inaccur", "loss", "blun/game", "chances", "missed", "rare"
     );
     for (k, t, c, rr) in &groups {
         let r = t.rates();
         println!(
-            "{:<16} {:>6} {:>7} {:>8.1}% {:>8.1}% {:>9.2} {:>8} {:>6.0}% {:>7}",
+            "{:<16} {:>6} {:>7} {:>8.1}% {:>8.1}% {:>8.1}% {:>7.4} {:>9.2} {:>8} {:>6.0}% {:>7}",
             k,
             t.games,
             t.moves,
             r.blunder * 100.0,
             r.mistake * 100.0,
+            t.inaccuracy_rate() * 100.0,
+            t.mean_loss(),
             t.blunders_per_game(),
             t.chances,
             r.miss * 100.0,

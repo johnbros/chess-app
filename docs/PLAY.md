@@ -8,7 +8,7 @@ Import.
 
 The player picks White, Black or Random, and the bot's level: "Matched to
 you" (the level `SkillTracker::challenge()` picks, see [SKILL.md](SKILL.md))
-or a level from 400 to 1900. The bot is the human-like bot of
+or a level from 400 to 2600. The bot is the human-like bot of
 [BOT.md](BOT.md), steered toward the player's teaching areas.
 
 While the player thinks, the review runs underneath (`LiveReview`): each
@@ -147,7 +147,7 @@ connection", and "chess.com didn't answer".
 
 - Ending an unfinished game by starting a new one counts as a loss.
 - Draws by repetition and fifty moves are automatic.
-- The bot's levels run from 400 to 1900, in steps of 100.
+- The bot's levels run from 400 to 2600, in steps of 100.
 - Imported games count toward the skill profile when first reviewed, without
   the opponent's chess.com rating (it could be passed as the opponent's
   rating).

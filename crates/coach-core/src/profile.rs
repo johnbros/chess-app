@@ -782,18 +782,16 @@ pub struct BotSettings {
 /// Stockfish's UCI_Elo goes up to this; above it, full strength.
 pub const STOCKFISH_MAX_ELO: u16 = 3190;
 
-/// The bot for a rating: [`crate::bot::HumanBot`] up to the top of Maia's
-/// range (below it too, with the lowest network's moves and beginners'
-/// mistake rates), Stockfish held to the rating above it (strong players play
-/// close to the engine), Stockfish at full strength past what UCI_Elo allows.
+/// The bot for a rating: [`crate::bot::HumanBot`] up to
+/// [`crate::bot::BOT_HIGHEST`] (below Maia's range with the lowest network's
+/// moves and beginners' mistake rates, above it with the 1900 network's
+/// moves leaning towards the engine's), Stockfish held to the rating above
+/// that, Stockfish at full strength past what UCI_Elo allows.
 pub fn bot_for(rating: u16, model: &HumanModel) -> Option<BotSettings> {
     let pick = model.pick(rating)?;
-    let player = match pick.band {
-        Band::BelowMaia | Band::Maia => match HumanBot::new(rating, model, 0) {
-            Some(bot) => BotPlayer::Human { network: bot.network, rates: measured_rates(rating) },
-            None => BotPlayer::Stockfish { elo: Some(rating) },
-        },
-        Band::AboveMaia => BotPlayer::Stockfish { elo: (rating <= STOCKFISH_MAX_ELO).then_some(rating) },
+    let player = match HumanBot::new(rating, model, 0) {
+        Some(bot) => BotPlayer::Human { network: bot.network, rates: measured_rates(rating) },
+        None => BotPlayer::Stockfish { elo: (rating <= STOCKFISH_MAX_ELO).then_some(rating) },
     };
     Some(BotSettings { rating, player, band: pick.band })
 }
@@ -1213,7 +1211,10 @@ mod tests {
         let mid = bot_for(1500, &model).unwrap();
         assert_eq!(mid.band, Band::Maia);
         let strong = bot_for(2200, &model).unwrap();
-        assert_eq!(strong.player, BotPlayer::Stockfish { elo: Some(2200) });
+        assert!(matches!(strong.player, BotPlayer::Human { network: 1900, .. }));
+        assert_eq!(strong.band, Band::AboveMaia);
+        assert!(matches!(bot_for(2600, &model).unwrap().player, BotPlayer::Human { .. }));
+        assert_eq!(bot_for(2700, &model).unwrap().player, BotPlayer::Stockfish { elo: Some(2700) });
         assert_eq!(bot_for(3300, &model).unwrap().player, BotPlayer::Stockfish { elo: None });
     }
 

@@ -178,7 +178,10 @@ extension Standing {
 /// The levels the player can set by hand, and words for them.
 public enum LevelChoice {
     public static let lowest = 400
-    public static let highest = 2200
+    /// The human-like bot's top level (`BOT_HIGHEST` in coach-core's
+    /// bot.rs; `PlayModel.levels` and practice stop here too), so a strong
+    /// player can start where the bot can still stretch them.
+    public static let highest = 2600
     public static let step = 50
     /// Where the picker starts for someone new.
     public static let defaultRating = 800
@@ -196,6 +199,7 @@ public enum LevelChoice {
         Preset(name: "Play now and then", rating: 1000),
         Preset(name: "Club player", rating: 1400),
         Preset(name: "Strong player", rating: 1800),
+        Preset(name: "Expert", rating: 2200),
     ]
 
     /// To the nearest step, within the range.

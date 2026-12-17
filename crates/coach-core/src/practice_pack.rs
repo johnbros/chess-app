@@ -160,7 +160,8 @@ pub const PRACTICE_ABOVE: i32 = 50;
 /// The bot's level for a stretch: [`PRACTICE_ABOVE`] the player, moved by the
 /// same nudges as the game bot's challenge (recent results against it, easing
 /// after a run of losses), for "right for you"; 150 below the player for
-/// easier; 150 above that for harder. The human-like bot plays 400 to 1900.
+/// easier; 150 above that for harder. The human-like bot plays 400 to
+/// [`crate::bot::BOT_HIGHEST`] (2600).
 pub fn bot_level(level: u16, challenge: u16, difficulty: Difficulty) -> u16 {
     // The challenge is the level plus the game bot's own step up, plus the
     // nudges; keep the nudges and use practice's step up.
@@ -171,7 +172,7 @@ pub fn bot_level(level: u16, challenge: u16, difficulty: Difficulty) -> u16 {
         Difficulty::RightForYou => right,
         Difficulty::Harder => right + 150,
     };
-    l.clamp(400, 1900) as u16
+    l.clamp(400, i32::from(crate::bot::BOT_HIGHEST)) as u16
 }
 
 /// What the pick goes on: the player's level and where the bot sits for
@@ -456,7 +457,8 @@ mod tests {
         assert_eq!(bot_level(750, 750 + base - 60, Difficulty::RightForYou), 740);
         assert_eq!(bot_level(750, 750 + base, Difficulty::Easier), 600);
         assert_eq!(bot_level(750, 750 + base, Difficulty::Harder), 950);
-        assert_eq!(bot_level(1900, 1900 + base, Difficulty::Harder), 1900);
+        assert_eq!(bot_level(1900, 1900 + base, Difficulty::Harder), 2100);
+        assert_eq!(bot_level(2500, 2500 + base, Difficulty::Harder), 2600);
     }
 
     #[test]

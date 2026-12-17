@@ -31,7 +31,7 @@ use crate::{CoachEngine, CoachError, HumanPlayers, legal_moves, lock};
 pub struct PlaySettings {
     /// The side the player takes.
     pub player: Side,
-    /// The bot's level, up to 1900 (`SkillTracker.challenge().level`, or the
+    /// The bot's level, up to 2600 (`SkillTracker.challenge().level`, or the
     /// player's own pick).
     pub level: u16,
     /// What the bot's slips should leave chances in
@@ -134,7 +134,7 @@ impl PlayGame {
         }
         let bot = cb::HumanBot::new(settings.level, &players.inner, settings.seed)
             .ok_or_else(|| CoachError::BadLevel {
-                message: format!("the bot plays at levels up to 1900, not {}", settings.level),
+                message: format!("the bot plays at levels up to {}, not {}", cb::BOT_HIGHEST, settings.level),
             })?
             .with_teaching(cb::Teaching {
                 areas: settings.teach.into_iter().map(Into::into).collect(),

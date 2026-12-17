@@ -6,7 +6,7 @@ Win chances on Lichess's -1..1 scale; drop >= 0.1/0.2/0.3 = inaccuracy/mistake/b
 import json, math, re, sys
 from collections import defaultdict
 
-BANDS = [(400, 600), (600, 800), (800, 1000), (1000, 1200), (1200, 1400), (1400, 1600), (1600, 1800), (1800, 2000)]
+BANDS = [(lo, lo + 200) for lo in range(400, 3000, 200)]
 EVAL = re.compile(r"\[%eval (#?-?[\d.]+)\]")
 
 def wc(cp):
@@ -36,7 +36,7 @@ def tc_kind(tc):
 
 def new():
     return {"games": 0, "moves": 0, "inacc": 0, "mistake": 0, "blunder": 0,
-            "chances": 0, "missed": 0, "gave_back_mistake": 0, "player_games": 0}
+            "chances": 0, "missed": 0, "gave_back_mistake": 0, "player_games": 0, "loss": 0.0}
 
 def main():
     path = sys.argv[1]
@@ -62,6 +62,8 @@ def main():
                 continue
             if h.get('Termination') not in ('Normal', 'Time forfeit'):
                 continue
+            if 'BOT' in (h.get('WhiteTitle'), h.get('BlackTitle')):
+                continue  # Lichess's engine accounts, not people
             evals = [parse_eval(e) for e in EVAL.findall(line)]
             if len(evals) < 10:
                 continue
@@ -83,6 +85,7 @@ def main():
                     continue
                 s = out[(kind, b)]
                 s["moves"] += 1
+                s["loss"] += max(0.0, drop)
                 if drop >= 0.3: s["blunder"] += 1
                 elif drop >= 0.2: s["mistake"] += 1
                 elif drop >= 0.1: s["inacc"] += 1
@@ -105,9 +108,10 @@ def main():
             mistake_rate=round(s["mistake"] / m, 4),
             inacc_rate=round(s["inacc"] / m, 4),
             miss_rate=round(s["missed"] / max(1, s["chances"]), 3),
-            blunders_per_game=round(s["blunder"] / max(1, s["player_games"]), 2))
+            blunders_per_game=round(s["blunder"] / max(1, s["player_games"]), 2),
+            mean_loss=round(s["loss"] / m, 4))
     for k, v in res.items():
-        print(f"{k:18} players={v['player_games']:6} moves={v['moves']:7} blunder/move={v['blunder_rate']:.3f} mistake/move={v['mistake_rate']:.3f} inacc/move={v['inacc_rate']:.3f} blunders/game={v['blunders_per_game']:.2f} chances={v['chances']:5} missed={v['miss_rate']:.2f}")
+        print(f"{k:18} players={v['player_games']:6} moves={v['moves']:7} blunder/move={v['blunder_rate']:.3f} mistake/move={v['mistake_rate']:.3f} inacc/move={v['inacc_rate']:.3f} loss/move={v['mean_loss']:.4f} blunders/game={v['blunders_per_game']:.2f} chances={v['chances']:5} missed={v['miss_rate']:.2f}")
     if '--json' in sys.argv:
         json.dump(res, open(sys.argv[sys.argv.index('--json') + 1], 'w'), indent=1)
 

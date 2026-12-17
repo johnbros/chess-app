@@ -95,8 +95,9 @@ public final class PlayModel {
     @ObservationIgnored private let makeService: @Sendable () async throws -> CoachService
 
     public static let sideKey = "playSide"
-    /// The levels the player can pick: the human-like bot's range.
-    public static let levels: [UInt16] = Array(stride(from: 400, through: 1900, by: 100))
+    /// The levels the player can pick: the human-like bot's range, 400 to
+    /// 2600 (`LevelChoice.highest`, `BOT_HIGHEST` in coach-core's bot.rs).
+    public static let levels: [UInt16] = Array(stride(from: 400, through: UInt16(LevelChoice.highest), by: 100))
 
     public init(
         library: GameLibrary,
