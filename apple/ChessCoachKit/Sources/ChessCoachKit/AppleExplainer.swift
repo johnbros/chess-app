@@ -8,7 +8,7 @@ import FoundationModels
 /// what kind of moment it is, both lines move by move in plain words with the
 /// idea of each move, and the engine's facts in sentences. The model writes
 /// the explanation itself from those; it never sees the template draft. Its
-/// answer is checked by the core (`checkExplanation`: no notation, no
+/// answer is checked by the core (`checkModelExplanation`: short, no notation, no
 /// numbers or pieces the facts don't back) and the template draft is shown
 /// instead if it fails, or if the model can't run. The tip always comes from
 /// the templates.
@@ -37,7 +37,7 @@ public struct AppleExplainer: Explainer {
             return prompt.draft
         }
         let text = response.content.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, checkExplanation(request: request, text: text).isEmpty else {
+        guard !text.isEmpty, checkModelExplanation(request: request, text: text).isEmpty else {
             return prompt.draft
         }
         return Explanation(text: text, explainer: name, tip: prompt.draft.tip)
@@ -46,7 +46,7 @@ public struct AppleExplainer: Explainer {
 
 @Generable
 struct CoachNote {
-    @Guide(description: "Three to five short sentences for the player, from the moves and facts given, following the instructions. When a better move is given: why the move played falls short, then the better move and what it comes to, in one sentence. Otherwise: only what the move played does.")
+    @Guide(description: "Two or three short sentences for the player, from the moves and facts given, following the instructions. When a better move is given: why the move played falls short, then the better move and what it comes to, in one sentence. Otherwise: only what the move played does.")
     var text: String
 }
 #endif

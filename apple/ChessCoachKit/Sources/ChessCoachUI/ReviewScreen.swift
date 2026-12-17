@@ -39,7 +39,7 @@ public struct ReviewScreen: View {
                     moment: moment,
                     explanation: model.explanation(for: moment),
                     service: model.service,
-                    flipped: moment.judgement.mover == .black,
+                    flipped: (moment.player ?? moment.judgement.mover) == .black,
                     known: model.judgements(at: moment.fenBefore)
                 )
                 .navigationTitle("Key moment")
@@ -462,7 +462,7 @@ struct MomentRow: View {
         HStack(spacing: 14) {
             MiniBoard(
                 fen: moment.refutation.steps.first?.fenAfter ?? moment.fenBefore,
-                flipped: moment.judgement.mover == .black,
+                flipped: (moment.player ?? moment.judgement.mover) == .black,
                 lastMove: MoveSquares(uci: moment.judgement.played.uci)
             )
             .frame(width: 72, height: 72)

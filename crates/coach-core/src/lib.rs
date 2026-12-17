@@ -30,7 +30,7 @@ pub mod story;
 pub mod stretch;
 
 pub use engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
-pub use explain::{Detail, ExplainError, ExplainRequest, Explainer, Explanation, MomentKind, ModelPrompt, TemplateExplainer, check_plain, model_prompt};
+pub use explain::{Detail, ExplainError, ExplainRequest, Explainer, Explanation, MomentKind, ModelPrompt, TemplateExplainer, check_model, check_plain, model_prompt};
 pub use ideas::MoveIdea;
 pub use facts::{Concept, Fact, Phase};
 pub use game::{Game, GameError, Side};

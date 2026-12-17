@@ -115,4 +115,11 @@ extension MoveJudgement {
     /// How the position stood for the mover before and after the move.
     public var standingBefore: String { PlainWords.standing(Double(winChanceBefore)) }
     public var standingAfter: String { PlainWords.standing(Double(winChanceAfter)) }
+
+    /// How the position stood for `player` (the mover when nil) before or
+    /// after the move.
+    public func standing(before: Bool, for player: Side?) -> String {
+        let chance = Double(before ? winChanceBefore : winChanceAfter)
+        return PlainWords.standing(player.map { $0 == mover } ?? true ? chance : 1 - chance)
+    }
 }

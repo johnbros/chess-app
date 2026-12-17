@@ -116,7 +116,7 @@ public struct MomentDetailView: View {
                 TipLine(text: tip)
             }
             if moment.kind == .miss && moment.judgement.verdict.isError {
-                StandingChange(before: moment.judgement.standingBefore, after: moment.judgement.standingAfter)
+                StandingChange(before: moment.standingBefore, after: moment.standingAfter)
             }
         }
         .card()

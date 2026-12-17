@@ -67,15 +67,22 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     /// True when the move was the reader's own (or no side was given).
     public var isMine: Bool { player.map { $0 == judgement.mover } ?? true }
 
+    /// How the position stood for the reader before and after the move:
+    /// for their opponent's move, from the reader's side, not the mover's.
+    public var standingBefore: String { judgement.standing(before: true, for: player) }
+    public var standingAfter: String { judgement.standing(before: false, for: player) }
+
     /// The key moments and great moves of a review, in game order.
-    public static func moments(in review: GameReview) -> [KeyMoment] {
+    /// - Parameter player: the side the reader played; their opponent's
+    ///   moments are then told from the reader's side.
+    public static func moments(in review: GameReview, player: Side? = nil) -> [KeyMoment] {
         func judgement(_ ply: UInt32) -> MoveJudgement? {
             let i = Int(ply)
             if i < review.moves.count, review.moves[i].ply == ply { return review.moves[i] }
             return review.moves.first { $0.ply == ply }
         }
-        let misses = review.keyMoments.compactMap { judgement($0) }.map { KeyMoment(kind: .miss, judgement: $0) }
-        let great = review.greatMoves.compactMap { judgement($0) }.map { KeyMoment(kind: .great, judgement: $0) }
+        let misses = review.keyMoments.compactMap { judgement($0) }.map { KeyMoment(kind: .miss, judgement: $0, player: player) }
+        let great = review.greatMoves.compactMap { judgement($0) }.map { KeyMoment(kind: .great, judgement: $0, player: player) }
         return (misses + great).sorted { $0.ply < $1.ply }
     }
 }

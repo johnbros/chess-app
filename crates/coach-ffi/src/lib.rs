@@ -487,6 +487,16 @@ pub fn check_explanation(request: ExplainRequest, text: String) -> Vec<String> {
     coach_core::check_plain(&r, &text)
 }
 
+/// Everything [`check_explanation`] checks, and the length a model's answer
+/// should keep to: a few sentences, with what is won or lost said once for
+/// each line. Empty means a model's text can be shown; otherwise show the
+/// template draft instead.
+#[uniffi::export]
+pub fn check_model_explanation(request: ExplainRequest, text: String) -> Vec<String> {
+    let r: CoreRequest = request.into();
+    coach_core::check_model(&r, &text)
+}
+
 /// A move idea in plain words, as a "to ..." phrase: "castle and get your
 /// king safe". `mine` is false for the opponent's move ("their knight").
 #[uniffi::export]

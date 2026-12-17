@@ -43,6 +43,9 @@ public final class ReviewModel {
     /// other side's moves as "they" ("their knight") instead of "you". Nil:
     /// whoever moved is "you".
     public private(set) var player: Side?
+    /// Names the player goes by (their chess.com username), so a pasted game
+    /// of theirs is told from their side without asking.
+    @ObservationIgnored public var knownNames: @MainActor () -> [String] = { [] }
     public private(set) var service: CoachService?
     /// The player's skill profile. Reviews are pitched at its level, and a
     /// game is added to it once the player says which side they played.
@@ -145,6 +148,8 @@ public final class ReviewModel {
     public func setPlayer(_ side: Side?) {
         guard side != player else { return }
         player = side
+        // The moments' boards, headlines and standings follow the side too.
+        if let review { moments = KeyMoment.moments(in: review, player: side) }
         rewriteExplanations()
         recordGame()
     }
@@ -308,12 +313,32 @@ public final class ReviewModel {
             guard current() else { return }
             // Showing a new review starts a new generation of explanations.
             show(review)
+            // A game of theirs from chess.com: told from their side, as if
+            // they had picked it.
+            if let side = Self.side(of: game.headers, names: knownNames()) {
+                setPlayer(side)
+                return
+            }
             let shown = generation
             await explainMoments { shown == self.generation }
         } catch is CancellationError {
             if current(), isBusy { phase = .idle }
         } catch {
             if current() { phase = .failed(userMessage(for: error)) }
+        }
+    }
+
+    /// The side a player going by one of `names` had in a game, from its
+    /// White and Black headers (any case). Nil when neither matches.
+    public static func side(of headers: GameHeaders, names: [String]) -> Side? {
+        let known = Set(names.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }.filter { !$0.isEmpty })
+        func matches(_ name: String?) -> Bool {
+            name.map { known.contains($0.trimmingCharacters(in: .whitespaces).lowercased()) } ?? false
+        }
+        switch (matches(headers.white), matches(headers.black)) {
+        case (true, false): return .white
+        case (false, true): return .black
+        default: return nil
         }
     }
 
@@ -334,7 +359,7 @@ public final class ReviewModel {
             explainingMoves = []
         }
         self.review = review
-        moments = KeyMoment.moments(in: review)
+        moments = KeyMoment.moments(in: review, player: player)
         selectedMomentID = selectsFirstMoment ? moments.first?.id : nil
         phase = .done
     }

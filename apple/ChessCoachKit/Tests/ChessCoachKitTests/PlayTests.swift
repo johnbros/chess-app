@@ -227,6 +227,26 @@ struct ChessComImportTests {
     }
 }
 
+/// A game pasted from chess.com is told from the side the player's
+/// username had, Black as much as White.
+@MainActor
+struct PastedGameSideTests {
+    func headers(white: String, black: String) throws -> GameHeaders {
+        try importPgn(pgn: "[White \"\(white)\"]\n[Black \"\(black)\"]\n\n1. e4 e5 *").headers
+    }
+
+    @Test func findsThePlayersSideByUsername() throws {
+        let black = try headers(white: "rival_one", black: "TestPlayer")
+        #expect(ReviewModel.side(of: black, names: ["testplayer"]) == .black)
+        #expect(ReviewModel.side(of: black, names: [" TestPlayer "]) == .black)
+        let white = try headers(white: "TestPlayer", black: "rival_one")
+        #expect(ReviewModel.side(of: white, names: ["TestPlayer"]) == .white)
+        #expect(ReviewModel.side(of: white, names: ["someone_else"]) == nil)
+        #expect(ReviewModel.side(of: white, names: [""]) == nil)
+        #expect(ReviewModel.side(of: try headers(white: "Same", black: "same"), names: ["same"]) == nil)
+    }
+}
+
 /// A real game against the bot. Needs Stockfish's and Maia's networks in nets/.
 @MainActor
 @Suite(.enabled(if: networkPath != nil && HumanPlayersLocator.find() != nil, "needs the networks in nets/"), .serialized)

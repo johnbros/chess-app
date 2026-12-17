@@ -129,9 +129,13 @@ The core builds the whole prompt, so every platform sends the same thing:
   move wins something in a short line, the template draft says what it comes
   to ("A better move was to take their queen with your pawn. Played out, you
   win a bishop, after trading queens.").
+- `check_model(request, text)` holds a model's answer to more than
+  `check_plain`: at most four sentences (three when brief) and 75 words, and
+  what is won or lost said at most twice, and an opponent's move never told
+  as the player's own ("you made", "your move"). The template drafts may run
+  longer.
 - `check_plain(request, text)` reads the model's answer and lists problems:
-  more than four sentences (three when brief) or 75 words, saying what is won
-  or lost more than twice, chess notation, engine symbols or percentages, numbers the facts don't give,
+  chess notation, engine symbols or percentages, numbers the facts don't give,
   checkmate the engine didn't see, pieces that aren't involved, any mention
   of an engine, a computer or analysis, and guesses at what the player was
   thinking or hoping. If it finds

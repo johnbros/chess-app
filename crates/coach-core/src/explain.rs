@@ -425,7 +425,7 @@ fn better_line_walk(r: &ExplainRequest) -> Option<String> {
     Some(format!("Played out, {lower}"))
 }
 
-/// The most sentences and words [`check_plain`] lets through.
+/// The most sentences and words [`check_model`] lets through.
 const MAX_SENTENCES: usize = 4;
 const MAX_BRIEF_SENTENCES: usize = 3;
 const MAX_WORDS: usize = 75;
@@ -1325,6 +1325,55 @@ fn fact_words(r: &ExplainRequest, v: &Voice, played_ends: bool, best_ends: bool)
         .collect()
 }
 
+/// [`check_plain`] and, for a model's answer, its length: two or three
+/// sentences leading with the reason, with the moves left to the board, and
+/// what is won or lost said once for each line, so it can't contradict
+/// itself. The template drafts are the fallback and may run longer.
+pub fn check_model(r: &ExplainRequest, text: &str) -> Vec<String> {
+    let mut problems = check_plain(r, text);
+    let words_in = text.split_whitespace().count();
+    // Short: the reason and what it comes to, with the moves left to the
+    // board. Room for a sentence more than asked, as models run long.
+    let sentences = text
+        .split_inclusive(['.', '!', '?'])
+        .filter(|s| s.chars().filter(|c| c.is_alphabetic()).count() > 2)
+        .count();
+    let most = if r.detail == Detail::Brief { MAX_BRIEF_SENTENCES } else { MAX_SENTENCES };
+    if sentences > most || words_in > MAX_WORDS {
+        problems.push(format!("too long: {sentences} sentences, {} words", words_in));
+    }
+    // What is won or lost is said once for each line, so it can't
+    // contradict itself.
+    let claims = text
+        .split_inclusive(['.', '!', '?'])
+        .filter(|s| {
+            let l = s.to_lowercase();
+            let says = ["win ", "wins ", "won ", "winning ", "lose ", "loses ", "lost ", "losing ", " up", " down"]
+                .iter()
+                .any(|w| l.contains(w));
+            let piece = ["pawn", "knight", "bishop", "rook", "queen"].iter().any(|p| l.contains(p))
+                || l.contains("piece")
+                || l.contains("material");
+            says && piece
+        })
+        .count();
+    if claims > MAX_MATERIAL_CLAIMS {
+        problems.push(format!("says what is won or lost {claims} times"));
+    }
+    // The opponent's move told as the player's own: "you" is always the
+    // player, so their move is "they".
+    if !Voice::of(r).mine {
+        let lower = text.to_lowercase();
+        for phrase in ["you made", "you played", "your move", "you moved", "you chose"] {
+            if lower.contains(phrase) {
+                problems.push(format!("tells their move as the player's: {phrase}"));
+            }
+        }
+    }
+
+    problems
+}
+
 /// Problems with a plain-words explanation of `r`: notation, engine numbers,
 /// or pieces and checkmates the request doesn't support. Empty means it
 /// passes. Model explainers run their answer through this and fall back to
@@ -1404,35 +1453,6 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
                 problems.push(format!("calls a good move a mistake: {phrase}"));
             }
         }
-    }
-
-    // Short: the reason and what it comes to, with the moves left to the
-    // board. Room for a sentence more than asked, as models run long.
-    let sentences = text
-        .split_inclusive(['.', '!', '?'])
-        .filter(|s| s.chars().filter(|c| c.is_alphabetic()).count() > 2)
-        .count();
-    let most = if r.detail == Detail::Brief { MAX_BRIEF_SENTENCES } else { MAX_SENTENCES };
-    if sentences > most || words_in.len() > MAX_WORDS {
-        problems.push(format!("too long: {sentences} sentences, {} words", words_in.len()));
-    }
-    // What is won or lost is said once for each line, so it can't
-    // contradict itself.
-    let claims = text
-        .split_inclusive(['.', '!', '?'])
-        .filter(|s| {
-            let l = s.to_lowercase();
-            let says = ["win ", "wins ", "won ", "winning ", "lose ", "loses ", "lost ", "losing ", " up", " down"]
-                .iter()
-                .any(|w| l.contains(w));
-            let piece = ["pawn", "knight", "bishop", "rook", "queen"].iter().any(|p| l.contains(p))
-                || l.contains("piece")
-                || l.contains("material");
-            says && piece
-        })
-        .count();
-    if claims > MAX_MATERIAL_CLAIMS {
-        problems.push(format!("says what is won or lost {claims} times"));
     }
 
     // Numbers: only mate counts and material amounts the facts give.
@@ -2263,12 +2283,23 @@ mod tests {
             The better move was to take their queen with your pawn, which means you win their queen for now. \
             First you take their queen with your pawn. Then they take your queen with their bishop. \
             You take back with your king. In the end you win a bishop and lose a queen, but it is balanced.";
-        let problems = check_plain(&req, long);
+        let problems = check_model(&req, long);
         assert!(problems.iter().any(|p| p.starts_with("too long")), "{problems:?}");
         assert!(problems.iter().any(|p| p.starts_with("says what is won or lost")), "{problems:?}");
         let short = "Taking their queen with your pawn first wins a bishop once the queens come off. \
             Your knight move lets them save their queen, so nothing is won.";
-        assert!(check_plain(&req, short).is_empty(), "{:?}", check_plain(&req, short));
+        assert!(check_model(&req, short).is_empty(), "{:?}", check_model(&req, short));
+
+        // Told to the player who had the other side, the move is theirs.
+        let other = if req.mover == Side::White { Side::Black } else { Side::White };
+        let theirs = req.clone().for_player(Some(other));
+        let wrong = "You made a good move with your knight, but they could take a queen.";
+        assert!(
+            check_model(&theirs, wrong).iter().any(|p| p.starts_with("tells their move as the player's")),
+            "{:?}",
+            check_model(&theirs, wrong)
+        );
+        assert!(!check_model(&req, wrong).iter().any(|p| p.starts_with("tells their move")));
     }
 
     #[test]
