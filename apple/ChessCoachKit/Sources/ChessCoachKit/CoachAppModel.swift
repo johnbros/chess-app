@@ -70,6 +70,9 @@ public final class CoachAppModel {
             skill: skill, history: practiceHistory, explainer: explainer, makeService: makeService
         )
         self.review = ReviewModel(explainer: explainer, skill: skill, makeService: makeService)
+        // A pasted chess.com game of theirs is told from their side.
+        let games = self.games
+        self.review.knownNames = { [games.username] }
     }
 
     /// The app as the player uses it: everything kept in Application

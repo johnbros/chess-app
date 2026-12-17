@@ -51,6 +51,14 @@ struct EngineTests {
         let theirs = try await TemplateExplainer().explain(nf6.judgement.explainRequest(player: .white))
         #expect(theirs.text.hasPrefix("This lets you checkmate them."))
 
+        // The same moment for the player who had White: told from White's
+        // side, so Black's mate-allowing move leaves White winning.
+        let forWhite = try #require(KeyMoment.moments(in: review, player: .white).first { $0.ply == 5 })
+        #expect(!forWhite.isMine)
+        #expect(nf6.standingAfter == "losing")
+        #expect(forWhite.standingAfter == "winning")
+        #expect(forWhite.refutation.steps.first?.words.hasPrefix("They") == true)
+
         // A model explainer writes from the moves; the draft is its fallback.
         let prompt = modelPrompt(request: nf6.judgement.explainRequest())
         #expect(prompt.draft == text)

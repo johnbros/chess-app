@@ -84,9 +84,10 @@ compare against.
   buttons to jump between key moments. "Explain this move" works on any move,
   either side's, a key moment or not, so a good reply by the opponent can be
   explained even when the player was the other side. Its words are a short
-  summary; "Step through what follows" (or, for a mistake, "Step through this
-  and the better move") opens the same board-and-lines view as a key moment,
-  told from the player's side. Those words are written only when asked, so a long game
+  summary. On a mistake, "See how a better move plays out" (or the Your game /
+  Better move switch above the board, as in practice) turns the same board to
+  the better move, each move with its own words under the board, and Your
+  game goes back to the same spot. Good and best moves get no better move. Those words are written only when asked, so a long game
   costs nothing until the player is curious, and they are rewritten with the
   others when the player changes side or turns notation on.
 
@@ -94,41 +95,45 @@ compare against.
 
 The core builds the whole prompt, so every platform sends the same thing:
 
-- `model_prompt(request)` returns the instructions (explain the move yourself
-  in three to five sentences, plain words, no notation, no numbers, nothing the
+- `model_prompt(request)` returns the instructions (two or three short
+  sentences that lead with the reason, plain words, no notation, no numbers, nothing the
   moves and facts don't support, who "you" is, the reader's level), the
   prompt for this moment, and the template draft.
-- When there was a better move, its sequence is the heart of the
-  explanation: the model is told to walk through it move by move, say why
-  each side answers the way it does, and end on exactly what is won or lost,
-  naming the pieces, then say in a sentence what happens after the move
-  played instead. The proof is the moves themselves: the model is told never
+- When there was a better move, the words say why the move played falls
+  short and what it costs, then name the better move and why it works. They
+  don't walk through the moves: the board does, a move at a time, each with
+  its own words (`narrate_line`: the move, its point, like "going after their
+  queen", and after a capture where the material stands). What is won or
+  lost is said only from each line's "How it ends up", once. When the move
+  was good or best, no other line is sent at all, so the words stay on the
+  move the player can see. The proof is the moves themselves: the model is told never
   to mention an engine, a computer or analysis, and never to guess what the
   player was thinking or trying to do.
 - The better move is followed with the replies a player at the reader's level
   would most likely make (`HumanView.best_likely_line`, from Maia), not only
   the engine's perfect defence, so the line shows how it would really go. When
   the likely replies give away more than the strongest ones, the prompt adds
-  what the strongest replies would still leave. The app's "Play through the
-  better move" button under the explanation steps through the same line.
+  what the strongest replies would still leave. The app's "See how a better
+  move plays out" steps through the same line on the board.
 - The prompt is everything the model needs, already in words: what kind of
   moment it is ("Your move was a blunder"), how the position changed
   ("slightly better before the move and is losing after it"), what happens
-  after the move played and after the better move (for a good move, the
-  strongest move), move by move, with the idea of
-  each move ("They move their knight. The idea: to go after your queen with
-  their knight."), where the material stands after each capture ("They take
-  your queen with their bishop. That makes the material even again."), how
+  after the move played and, for a mistake, after the better move, move by
+  move, with whose move each is and its idea ("Their move: They move their
+  knight. The idea: to go after your queen with their knight."), how
   each line ends up ("You win a bishop, after trading queens."), what the two
   moves are for, and the other facts about the position as sentences.
 - The model does not see the template draft, so it doesn't just reword it.
   The draft is kept for when the model is missing or its answer fails the
   check, and the habit tip always comes from the templates. When a better
-  move wins something in a short line, the template draft walks through it
-  too ("A better move was to take their queen with your pawn. That leaves you
-  a queen up for now. Here's how it goes on: They take your queen with their
-  bishop. That makes the material even again. You take back with your king.
-  That leaves you a bishop up.").
+  move wins something in a short line, the template draft says what it comes
+  to ("A better move was to take their queen with your pawn. Played out, you
+  win a bishop, after trading queens.").
+- `check_model(request, text)` holds a model's answer to more than
+  `check_plain`: at most four sentences (three when brief) and 75 words, and
+  what is won or lost said at most twice, and an opponent's move never told
+  as the player's own ("you made", "your move"). The template drafts may run
+  longer.
 - `check_plain(request, text)` reads the model's answer and lists problems:
   chess notation, engine symbols or percentages, numbers the facts don't give,
   checkmate the engine didn't see, pieces that aren't involved, any mention

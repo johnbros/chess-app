@@ -210,30 +210,26 @@ struct Screenshots {
         #expect(model.explanation(for: asked) != nil)
         try await save(wholeGame(), size: phone, dark: false, as: "lagoon-whole-game-2-explained", in: dir)
         try await save(wholeGame(), size: phone, dark: true, as: "lagoon-whole-game-2-explained-dark", in: dir)
-        // Stopped at a key moment: its words are there at once.
-        if let key = model.moments.first(where: { $0.kind == .miss }) {
-            try await save(
+        // Stopped at a key moment: its words are there at once, and a
+        // mistake has a button to see the better move.
+        let key = model.moments.first { $0.kind == .miss && $0.judgement.verdict.isError && $0.judgement.mover == .black }
+            ?? model.moments.first { $0.kind == .miss && $0.judgement.verdict.isError }
+        if let key {
+            for _ in 0..<400 where model.explanation(for: key.judgement) == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            func atKey(better: Int?) -> some View {
                 NavigationStack {
-                    GameMovesView(model: model, review: review, flipped: true, startAt: Int(key.ply) + 1)
+                    GameMovesView(model: model, review: review, flipped: true, startAt: Int(key.ply) + 1, betterLineAt: better)
                         .toolbar(.hidden, for: .navigationBar)
                 }
-                .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false),
-                size: phone, dark: false, as: "lagoon-whole-game-3-key-moment", in: dir
-            )
-        }
-        // "Step through what follows" on the explained move, told as Black.
-        try await save(
-            NavigationStack {
-                MomentDetailView(
-                    moment: KeyMoment(kind: .miss, judgement: asked, player: .black),
-                    explanation: model.explanation(for: asked), service: service,
-                    flipped: true, known: model.judgements(at: asked.fenBefore)
-                )
-                .toolbar(.hidden, for: .navigationBar)
+                .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false)
             }
-            .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false),
-            size: phone, dark: false, as: "lagoon-whole-game-4-step-through", in: dir
-        )
+            try await save(atKey(better: nil), size: phone, dark: false, as: "lagoon-whole-game-3-key-moment", in: dir)
+            // "See how a better move plays out": the board turns to the
+            // better move in place, a couple of moves in.
+            try await save(atKey(better: 2), size: phone, dark: false, as: "lagoon-whole-game-4-better-move", in: dir)
+        }
         #endif
     }
 }

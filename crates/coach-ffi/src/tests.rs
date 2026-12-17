@@ -61,13 +61,17 @@ fn explanations_from_a_judgement() {
     let core_req = CoreRequest::from_judgement(&ng5_judgement(), Some(750));
     let json = explain_request_json(req.clone()).unwrap();
     assert_eq!(json, serde_json::to_string(&core_req).unwrap());
-    assert!(json.contains("\"schema_version\":5"));
+    assert!(json.contains("\"schema_version\":6"));
 
     let text = template_explanation(req.clone()).unwrap();
     assert_eq!(text.explainer, "template");
     assert!(text.tip.is_some());
     assert!(check_explanation(req.clone(), text.text.clone()).is_empty(), "{}", text.text);
     assert!(!check_explanation(req.clone(), "Ng5?? loses to Qg5".into()).is_empty());
+    // A model's answer is also held to a few sentences.
+    let long = ["Your knight goes where their queen can take it."; 6].join(" ");
+    assert!(check_explanation(req.clone(), long.clone()).is_empty(), "{long}");
+    assert!(!check_model_explanation(req.clone(), long).is_empty());
 
     // A model explainer writes from the moves; the draft is its fallback.
     let mp = model_prompt(req.clone());

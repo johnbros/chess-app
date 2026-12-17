@@ -116,14 +116,14 @@ public struct MomentDetailView: View {
                 TipLine(text: tip)
             }
             if moment.kind == .miss && moment.judgement.verdict.isError {
-                StandingChange(before: moment.judgement.standingBefore, after: moment.judgement.standingAfter)
+                StandingChange(before: moment.standingBefore, after: moment.standingAfter)
             }
         }
         .card()
     }
 
     private var betterLineButton: String {
-        moment.bestLine.steps.count > 1 ? "Play through the better move" : "Show the better move"
+        moment.bestLine.steps.count > 1 ? "See how a better move plays out" : "Show the better move"
     }
 
     private var betterLineHint: String {
