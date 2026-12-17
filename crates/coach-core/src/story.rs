@@ -289,28 +289,7 @@ pub fn outcome_words(s: &LineStory) -> String {
     if let Some(m) = s.mated {
         return if m == s.side { "{they} checkmate {you_obj}".into() } else { "{you} checkmate {them}".into() };
     }
-    let names = |ps: &[PieceKind]| -> String {
-        let mut counts: Vec<(PieceKind, usize)> = Vec::new();
-        for &p in ps {
-            match counts.iter_mut().find(|(q, _)| *q == p) {
-                Some((_, n)) => *n += 1,
-                None => counts.push((p, 1)),
-            }
-        }
-        counts.sort_by_key(|(p, _)| std::cmp::Reverse(crate::facts::kind_value(*p)));
-        let parts: Vec<String> = counts
-            .iter()
-            .map(|(p, n)| match n {
-                1 => crate::words::with_article(p.name()),
-                n => format!("{} {}s", number(*n), p.name()),
-            })
-            .collect();
-        match parts.len() {
-            0 => String::new(),
-            1 => parts[0].clone(),
-            n => format!("{} and {}", parts[..n - 1].join(", "), parts[n - 1]),
-        }
-    };
+    let names = piece_names;
     // Pieces of the same kind taken on both sides are trades: leave them
     // out of what was won and lost, and mention them at the end.
     let mut won_left = s.won.clone();
@@ -343,6 +322,31 @@ pub fn outcome_words(s: &LineStory) -> String {
         core
     } else {
         format!("{core}, after some trades")
+    }
+}
+
+/// "a knight", "two pawns", "a rook and a pawn": pieces in words, the most
+/// valuable first.
+pub fn piece_names(ps: &[PieceKind]) -> String {
+    let mut counts: Vec<(PieceKind, usize)> = Vec::new();
+    for &p in ps {
+        match counts.iter_mut().find(|(q, _)| *q == p) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((p, 1)),
+        }
+    }
+    counts.sort_by_key(|(p, _)| std::cmp::Reverse(crate::facts::kind_value(*p)));
+    let parts: Vec<String> = counts
+        .iter()
+        .map(|(p, n)| match n {
+            1 => crate::words::with_article(p.name()),
+            n => format!("{} {}s", number(*n), p.name()),
+        })
+        .collect();
+    match parts.len() {
+        0 => String::new(),
+        1 => parts[0].clone(),
+        n => format!("{} and {}", parts[..n - 1].join(", "), parts[n - 1]),
     }
 }
 

@@ -83,6 +83,18 @@ extension MoveJudgement {
         }
     }
 
+    /// How the better move would most likely play out against an opponent
+    /// at the player's level, when the review worked that out.
+    public var likelyBestLine: [String]? {
+        guard let best, let line = human?.bestLikelyLine, !line.uci.isEmpty else { return nil }
+        return [best.uci] + line.uci
+    }
+
+    /// The better move and what follows, as shown on the board: the replies a
+    /// player at their level would most likely make when known, otherwise the
+    /// strongest replies. The words explain the same line.
+    public var shownBestLine: [String] { likelyBestLine ?? bestLine }
+
     /// "Black, move 12".
     public var whoAndWhen: String { "\(mover.name), move \(moveNumber)" }
 

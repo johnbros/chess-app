@@ -61,7 +61,7 @@ fn explanations_from_a_judgement() {
     let core_req = CoreRequest::from_judgement(&ng5_judgement(), Some(750));
     let json = explain_request_json(req.clone()).unwrap();
     assert_eq!(json, serde_json::to_string(&core_req).unwrap());
-    assert!(json.contains("\"schema_version\":4"));
+    assert!(json.contains("\"schema_version\":5"));
 
     let text = template_explanation(req.clone()).unwrap();
     assert_eq!(text.explainer, "template");

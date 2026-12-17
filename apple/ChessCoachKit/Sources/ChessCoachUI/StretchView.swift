@@ -272,7 +272,7 @@ struct StretchResultsView: View {
             line = p
         case .better:
             guard let j = model.keyMove?.judgement else { line = model.replay; return }
-            line = (try? BoardPlayback.line(from: j.fenBefore, moves: j.bestLine))
+            line = (try? BoardPlayback.line(from: j.fenBefore, moves: j.shownBestLine))
                 ?? BoardPlayback(startFen: report.startFen, steps: [])
         }
     }

@@ -13,8 +13,12 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     /// From the position before the move: the move played, then the
     /// opponent's best reply and what follows. Empty for great moves.
     public let refutation: BoardPlayback
-    /// From the position before the move: the engine's line.
+    /// From the position before the move: the better move and what follows,
+    /// with the replies a player at their level would most likely make when
+    /// known ([`MoveJudgement.shownBestLine`]).
     public let bestLine: BoardPlayback
+    /// True when `bestLine` follows likely replies at the player's level.
+    public let bestLineIsLikely: Bool
 
     public var id: UInt32 { judgement.ply }
     public var ply: UInt32 { judgement.ply }
@@ -26,8 +30,9 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
         let fen = judgement.fenBefore
         let played = (try? BoardPlayback.line(from: fen, moves: [judgement.played.uci] + judgement.refutation))
         self.refutation = played ?? BoardPlayback(startFen: fen, steps: [])
-        let best = try? BoardPlayback.line(from: fen, moves: judgement.bestLine)
+        let best = try? BoardPlayback.line(from: fen, moves: judgement.shownBestLine)
         self.bestLine = best ?? BoardPlayback(startFen: fen, steps: [])
+        self.bestLineIsLikely = judgement.likelyBestLine != nil
     }
 
     /// "12... Nf6, a blunder" or "20. Rxe6, the only good move", for

@@ -951,6 +951,9 @@ pub struct HumanView {
     pub punish_chance: Option<f32>,
     /// What players at this level would most likely play next (key moments).
     pub likely_line: Option<LineStory>,
+    /// How the better move would most likely play out against an opponent
+    /// at their level (key moments). The moves start after the better move.
+    pub best_likely_line: Option<LineStory>,
     /// The opponent's level, when it differs from the reader's: it decides
     /// `punish_chance`.
     pub opponent: Option<HumanPick>,
@@ -969,6 +972,7 @@ impl From<ch::HumanView> for HumanView {
             find_chance: h.find_chance,
             punish_chance: h.punish_chance,
             likely_line: h.likely_line.map(Into::into),
+            best_likely_line: h.best_likely_line.map(Into::into),
             opponent: h.opponent.map(Into::into),
         }
     }
@@ -989,6 +993,7 @@ impl From<HumanView> for ch::HumanView {
             find_chance: h.find_chance,
             punish_chance: h.punish_chance,
             likely_line: h.likely_line.map(Into::into),
+            best_likely_line: h.best_likely_line.map(Into::into),
             opponent: h.opponent.map(Into::into),
         }
     }

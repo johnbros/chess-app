@@ -99,6 +99,15 @@ public struct MomentDetailView: View {
                     Text("Let me look at this one…").foregroundStyle(.secondary)
                 }
             }
+            if hasBetterMove && showing != .betterMove {
+                // The better move's sequence is the lesson: one press away.
+                Button {
+                    showBetterLine()
+                } label: {
+                    Label(betterLineButton, systemImage: "play.circle.fill")
+                }
+                .buttonStyle(.bordered)
+            }
             if let tip = explanation?.tip {
                 TipLine(text: tip)
             }
@@ -107,6 +116,23 @@ public struct MomentDetailView: View {
             }
         }
         .card()
+    }
+
+    private var betterLineButton: String {
+        moment.bestLine.steps.count > 1 ? "Play through the better move" : "Show the better move"
+    }
+
+    private var betterLineHint: String {
+        guard moment.bestLine.steps.count > 1 else { return "The arrow shows the better move." }
+        return moment.bestLineIsLikely
+            ? "The arrow shows the better move. Step through to see how a player at your level would most likely answer."
+            : "The arrow shows the better move. Step through to see what follows."
+    }
+
+    private func showBetterLine() {
+        bestLine = moment.bestLine
+        bestLine.goToStart()
+        showing = .betterMove
     }
 
     private var boardCard: some View {
@@ -132,7 +158,7 @@ public struct MomentDetailView: View {
                     playback: $bestLine,
                     flipped: flipped,
                     isGoodLine: true,
-                    startHint: "The arrow shows the better move. Press play to see what follows.",
+                    startHint: betterLineHint,
                     showsNotation: showsNotation
                 )
             }
