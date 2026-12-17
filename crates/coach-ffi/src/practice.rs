@@ -680,7 +680,10 @@ impl PracticeStretch {
         if self.setup.lead_in.is_empty() {
             return Vec::new();
         }
-        crate::play_line(self.setup.fen.clone(), self.setup.lead_in.clone()).unwrap_or_default()
+        // Told from the player's side: the lead-in's moves are mostly the
+        // opponent's, and "you" only ever means the player.
+        let player = self.player();
+        crate::play_line_for(self.setup.fen.clone(), self.setup.lead_in.clone(), player).unwrap_or_default()
     }
 
     pub fn player(&self) -> Side {

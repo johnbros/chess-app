@@ -760,11 +760,18 @@ When there was a better move, its sequence is the heart of the explanation: walk
 saying what each move does and why the other side answers the way it does, \
 and finish with exactly what is won or lost by the end, naming the pieces. \
 Then say in a sentence what happens instead after the move played. \
+When the move was the best one, say so and show why it works by following what happens after it: \
+never suggest a different move, and never say another move would have been better. \
+When it was a good move and another move was about as strong, you may mention that one as another option, never as a better one. \
 Show why with the moves themselves: never mention an engine, a computer or analysis, \
 and never say something is true because it was shown or checked. \
 Don't guess what the player was thinking, hoping or trying to do; say what the move does on the board. \
 Use only the moves, pieces, threats and ideas given: don't add any, and don't say anything the moves and facts don't support. \
 Don't give a general tip; the app shows one separately.";
+
+/// Who "you" is, said once more after who made the move.
+const WHOSE_MOVES: &str = " \"You\" always means the player. Each move in the lines says whose it is: \
+a move marked \"Their move\" was made by the player's opponent, so say \"they\" for it, never \"you\".";
 
 pub(crate) const MODEL_PLAIN_RULES: &str = "Write in plain words only: no chess notation (like Nf6 or exd5), \
 no move symbols (like ?! or !!), no square names, and no numbers for scores, percentages or pawns. \
@@ -803,7 +810,7 @@ or what the player has to deal with next."
         Detail::Standard => "",
         Detail::Brief => " They are experienced: keep it to two sentences, the point and the better idea, and skip the basics.",
     };
-    let instructions = format!("{MODEL_INSTRUCTIONS}\n\n{rules}\n\n{who}{level}{detail}");
+    let instructions = format!("{MODEL_INSTRUCTIONS}\n\n{rules}\n\n{who}{level}{detail}{WHOSE_MOVES}");
 
     let mut p = format!("{}\n", kind_words(r, &v));
     // Material, not the engine's winning chances: "winning" means little
@@ -827,7 +834,7 @@ or what the player has to deal with next."
     // For a mistake the engine's line is the better move; for a good move it
     // is only the engine's own first choice, not a correction.
     let mistake = r.verdict.is_error();
-    let top = if mistake { "the better move" } else { "the strongest move here" };
+    let top = if mistake { "the better move" } else { "another strong move here" };
     let played_san: Vec<String> = std::iter::once(r.played.san.clone()).chain(r.refutation.iter().cloned()).collect();
     let (played_story, best_story) = match (plain_context(r), shown_lines(r)) {
         (Some((_, reader)), Some([played, best])) => (line_story(&played, reader), line_story(&best, reader)),
@@ -860,6 +867,8 @@ or what the player has to deal with next."
     } else {
         format!("What happens after {top}:")
     };
+    // A good move gets no "better move": another strong one is only an option.
+    let best_title = if mistake { best_title } else { format!("{best_title} (an option about as good as the move played)") };
     lines(&best_title, &best_story, &best_san, &mut p);
     if !best_story.is_empty() {
         ends(best_end, &mut p);
@@ -1127,7 +1136,12 @@ fn shown_lines(r: &ExplainRequest) -> Option<[Vec<Step>; 2]> {
 /// that says more than the move itself, and after each capture where the
 /// material stands, so the reason a line wins or loses is in the moves.
 fn line_story(steps: &[Step], reader: Color) -> Vec<String> {
+    // Each move says whose it is, so "you" only ever means the player.
     line_words(steps, reader, true)
+        .into_iter()
+        .zip(steps)
+        .map(|(w, s)| format!("{} {w}", if s.pos.turn() == reader { "Your move:" } else { "Their move:" }))
+        .collect()
 }
 
 /// Each move of a line in words, with where the material stands after each
@@ -1360,6 +1374,25 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
     ] {
         if has_phrase(phrase) {
             problems.push(format!("guesses what the player had in mind: {phrase}"));
+        }
+    }
+
+    // A move that wasn't a mistake has no better move to point to.
+    if !r.verdict.is_error() {
+        for phrase in [
+            "better move",
+            "a better",
+            "was better",
+            "be better",
+            "been better",
+            "would have been",
+            "should have",
+            "mistake",
+            "blunder",
+        ] {
+            if has_phrase(phrase) {
+                problems.push(format!("calls a good move a mistake: {phrase}"));
+            }
         }
     }
 
@@ -2149,19 +2182,39 @@ mod tests {
             check_plain(&req, said)
         );
         let said = "You moved your knight to protect your queen, thinking it kept things safe.";
-        assert!(
-            check_plain(&req, said)
-                .iter()
-                .any(|p| p.contains("thinking")),
-            "{:?}",
-            check_plain(&req, said)
-        );
+        assert!(check_plain(&req, said).iter().any(|p| p.contains("thinking")), "{:?}", check_plain(&req, said));
         let said = "Take their queen with your pawn. They take your queen with their bishop, and you take back with your king, so you come out a bishop ahead.";
+        assert!(check_plain(&req, said).is_empty(), "{:?}", check_plain(&req, said));
+    }
+
+    #[test]
+    fn a_best_move_gets_no_better_move() {
+        // 4... Qxd5, taking back: the best move. Words that point to a
+        // better one contradict the verdict and fail the check.
+        let j = judged(
+            "1. e4 d5 2. exd5 Qxd5 *",
+            3,
+            analysis(vec![(Score::Cp(0), vec!["d8d5", "b1c3"])]),
+            analysis(vec![(Score::Cp(0), vec!["b1c3", "d5a5"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, Some(750)).for_player(Some(Side::Black));
+        assert_eq!(req.verdict, Verdict::Best);
+        let said = "The better move would have been to protect your pawn first.";
         assert!(
-            check_plain(&req, said).is_empty(),
+            check_plain(&req, said).iter().any(|p| p.contains("calls a good move a mistake")),
             "{:?}",
             check_plain(&req, said)
         );
+        let mp = model_prompt(&req);
+        assert!(mp.instructions.contains("never suggest a different move"), "{}", mp.instructions);
+        // Whose move each one is, so "you" is only ever the player.
+        assert!(mp.prompt.contains("Your move: You take"), "{}", mp.prompt);
+        assert!(mp.prompt.contains("Their move: They "), "{}", mp.prompt);
+        assert!(mp.instructions.contains("never \"you\""), "{}", mp.instructions);
+        // The template's own words pass.
+        prompt_passes_the_checker(&req);
+        let draft = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(check_plain(&req, &draft).is_empty(), "{draft}: {:?}", check_plain(&req, &draft));
     }
 
     #[test]
