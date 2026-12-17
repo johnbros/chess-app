@@ -636,11 +636,22 @@ pub fn legal_moves(fen: String) -> Result<Vec<BoardMove>, CoachError> {
 /// `fen` ("You take ...", "They push ...").
 #[uniffi::export]
 pub fn play_line(fen: String, moves: Vec<String>) -> Result<Vec<LineStep>, CoachError> {
-    let mut pos = position(&fen)?;
-    let you = pos.turn();
+    let you = position(&fen)?.turn();
+    line_steps(&fen, &moves, you)
+}
+
+/// [`play_line`] for a whole game: each step's words are from `player`'s
+/// point of view ("You take ...", "They push ..."), whoever moves first.
+#[uniffi::export]
+pub fn play_line_for(fen: String, moves: Vec<String>, player: types::Side) -> Result<Vec<LineStep>, CoachError> {
+    line_steps(&fen, &moves, cg::Side::from(player).into())
+}
+
+fn line_steps(fen: &str, moves: &[String], you: shakmaty::Color) -> Result<Vec<LineStep>, CoachError> {
+    let mut pos = position(fen)?;
     let mut previous = None;
     let mut out = Vec::new();
-    for mv in &moves {
+    for mv in moves {
         let Ok(m) = parse_move(&pos, mv) else { break };
         let uci = UciMove::from_standard(m).to_string();
         let words = words::describe_move(&pos, m, you, previous, words::Form::Narrate);

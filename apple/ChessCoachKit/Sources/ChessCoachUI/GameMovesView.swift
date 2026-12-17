@@ -19,14 +19,15 @@ public struct GameMovesView: View {
         self.model = model
         self.review = review
         self.flipped = flipped
-        var line = Self.line(of: review)
+        var line = Self.line(of: review, player: model.player ?? .white)
         line.go(to: startAt)
         _playback = State(initialValue: line)
     }
 
-    static func line(of review: GameReview) -> BoardPlayback {
+    /// The game's moves, worded from the player's side.
+    static func line(of review: GameReview, player: Side) -> BoardPlayback {
         let start = review.moves.first?.fenBefore ?? "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-        return (try? BoardPlayback.line(from: start, moves: review.moves.map(\.played.uci)))
+        return (try? BoardPlayback.line(from: start, moves: review.moves.map(\.played.uci), player: player))
             ?? BoardPlayback(startFen: start, steps: [])
     }
 
@@ -50,7 +51,12 @@ public struct GameMovesView: View {
         }
         .themedScreen(theme)
         .onChange(of: review) {
-            playback = Self.line(of: review)
+            playback = Self.line(of: review, player: model.player ?? .white)
+        }
+        .onChange(of: model.player) {
+            var line = Self.line(of: review, player: model.player ?? .white)
+            line.go(to: playback.index)
+            playback = line
         }
         #if os(iOS)
         .navigationTitle("The whole game")
