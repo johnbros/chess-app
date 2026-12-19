@@ -10,19 +10,24 @@ public struct LinePlayerView: View {
     var isGoodLine: Bool
     var startHint: String
     var showsNotation: Bool
+    /// The caption's title in place of "Move 2 of 7", e.g. which move of
+    /// the game is on the board.
+    var title: String?
 
     public init(
         playback: Binding<BoardPlayback>,
         flipped: Bool = false,
         isGoodLine: Bool = true,
         startHint: String = "Press play to see the moves.",
-        showsNotation: Bool = false
+        showsNotation: Bool = false,
+        title: String? = nil
     ) {
         self._playback = playback
         self.flipped = flipped
         self.isGoodLine = isGoodLine
         self.startHint = startHint
         self.showsNotation = showsNotation
+        self.title = title
     }
 
     public var body: some View {
@@ -36,7 +41,7 @@ public struct LinePlayerView: View {
                 animatesLastMove: true
             )
             .boardFrame()
-            PlaybackControls(playback: $playback, startHint: startHint, showsNotation: showsNotation)
+            PlaybackControls(playback: $playback, startHint: startHint, showsNotation: showsNotation, title: title)
         }
     }
 }

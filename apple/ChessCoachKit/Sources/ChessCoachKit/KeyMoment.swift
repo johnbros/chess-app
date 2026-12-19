@@ -19,6 +19,11 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     public let bestLine: BoardPlayback
     /// True when `bestLine` follows likely replies at the player's level.
     public let bestLineIsLikely: Bool
+    /// What really happened in the game around the move: the moves just
+    /// before it, the move, and what was played after it until things
+    /// settled. Opens on the position before the move. Nil outside a game
+    /// review (practice), where `refutation` is all there is.
+    public private(set) var game: GameStretch?
 
     public var id: UInt32 { judgement.ply }
     public var ply: UInt32 { judgement.ply }
@@ -81,10 +86,73 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
             if i < review.moves.count, review.moves[i].ply == ply { return review.moves[i] }
             return review.moves.first { $0.ply == ply }
         }
-        let misses = review.keyMoments.compactMap { judgement($0) }.map { KeyMoment(kind: .miss, judgement: $0, player: player) }
-        let great = review.greatMoves.compactMap { judgement($0) }.map { KeyMoment(kind: .great, judgement: $0, player: player) }
+        func moment(_ kind: Kind, _ j: MoveJudgement) -> KeyMoment {
+            var m = KeyMoment(kind: kind, judgement: j, player: player)
+            m.game = GameStretch(review: review, ply: j.ply, player: player ?? j.mover)
+            return m
+        }
+        let misses = review.keyMoments.compactMap { judgement($0) }.map { moment(.miss, $0) }
+        let great = review.greatMoves.compactMap { judgement($0) }.map { moment(.great, $0) }
         return (misses + great).sorted { $0.ply < $1.ply }
     }
+}
+
+/// A stretch of a reviewed game around one move, as it was really played:
+/// a couple of moves before, the move, then what followed until the
+/// material settled (a few moves at least, a handful at most).
+public struct GameStretch: Hashable, Sendable {
+    /// The moves on a board, opening on the position before the move.
+    public var playback: BoardPlayback
+    /// The review's index of the first move in `playback`.
+    public let firstPly: Int
+    /// The move itself, as an index into the review's moves.
+    public let ply: Int
+    /// The game's moves, for move numbers and sides.
+    private let numbers: [UInt32]
+    private let movers: [Side]
+
+    /// Moves shown before the move, so it's clear how the game got there.
+    public static let before = 2
+    /// Moves shown after it: what followed until things settled, within
+    /// these bounds.
+    public static let fewestAfter = 2
+    public static let mostAfter = 8
+
+    public init?(review: GameReview, ply: UInt32, player: Side) {
+        let moves = review.moves
+        guard let at = moves.firstIndex(where: { $0.ply == ply }) else { return nil }
+        let first = max(0, at - Self.before)
+        let after = min(max(moves[at].gameNext.count, Self.fewestAfter), Self.mostAfter)
+        let last = min(moves.count - 1, at + after)
+        let slice = Array(moves[first...last])
+        guard let line = try? BoardPlayback.line(from: slice[0].fenBefore, moves: slice.map(\.played.uci), player: player)
+        else { return nil }
+        var playback = line
+        playback.go(to: at - first)
+        self.playback = playback
+        self.firstPly = first
+        self.ply = at
+        self.numbers = slice.map(\.moveNumber)
+        self.movers = slice.map(\.mover)
+    }
+
+    /// The move just played on the board, as an index into the review's
+    /// moves; nil at the start.
+    public var currentPly: Int? { playback.index == 0 ? nil : firstPly + playback.index - 1 }
+
+    /// "Before it · Black, move 15", "The move · White, move 16",
+    /// "Then in the game · Black, move 16".
+    public var title: String {
+        guard let p = currentPly else { return "A move before" }
+        let i = p - firstPly
+        let when = "\(movers[i].name), move \(numbers[i])"
+        if p < ply { return "Before it · \(when)" }
+        if p == ply { return "The move · \(when)" }
+        return "Then in the game · \(when)"
+    }
+
+    /// Puts the board back on the position before the move.
+    public mutating func reset() { playback.go(to: ply - firstPly) }
 }
 
 private func article(_ word: String) -> String {

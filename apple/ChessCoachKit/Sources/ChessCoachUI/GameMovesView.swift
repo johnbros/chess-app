@@ -154,15 +154,12 @@ public struct GameMovesView: View {
                 }
                 .buttonStyle(.chunky)
             } else if review.moves.count > 1 {
-                Slider(
-                    value: Binding(
-                        get: { Double(playback.index) },
-                        set: { playing = false; playback.go(to: Int($0.rounded())) }
-                    ),
-                    in: 0...Double(review.moves.count),
-                    step: 1
-                )
-                .accessibilityLabel("Move in the game")
+                // Who was ahead, with the move on the board marked: drag
+                // along it to move through the game.
+                AdvantageChart(review: review, current: playback.index) { index in
+                    playing = false
+                    playback.go(to: index)
+                }
             }
             if !keyStops.isEmpty {
                 keyMomentRow
@@ -327,6 +324,12 @@ public struct GameMovesView: View {
                 Text(move.headline(for: model.player))
                     .font(theme.titleFont(.title3))
                     .fixedSize(horizontal: false, vertical: true)
+                // What this move did to the chart: how things stood for the
+                // player before it and after it.
+                StandingChange(
+                    before: move.standing(before: true, for: model.player),
+                    after: move.standing(before: false, for: model.player)
+                )
                 words(for: move)
             } else {
                 CoachSays {

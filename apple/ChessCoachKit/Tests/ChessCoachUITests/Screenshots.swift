@@ -229,6 +229,20 @@ struct Screenshots {
             // "See how a better move plays out": the board turns to the
             // better move in place, a couple of moves in.
             try await save(atKey(better: 2), size: phone, dark: false, as: "lagoon-whole-game-4-better-move", in: dir)
+            // The whole screen: the chart marks the move on the board, and
+            // the move's card says how it changed things.
+            try await save(atKey(better: nil), size: CGSize(width: 393, height: 1500), dark: false, as: "lagoon-whole-game-5-chart-and-swing", in: dir)
+            // The key moment's own screen: "What happened" is the game as it
+            // was played, opening just before the move.
+            let page = NavigationStack {
+                MomentDetailView(
+                    moment: key, explanation: model.explanation(for: key), service: service,
+                    flipped: true, known: model.judgements(at: key.fenBefore)
+                )
+                .toolbar(.hidden, for: .navigationBar)
+            }
+            .environment(\.chessTheme, lagoon).environment(\.animatesMoves, false)
+            try await save(page, size: CGSize(width: 393, height: 1700), dark: false, as: "lagoon-whole-game-6-what-happened", in: dir)
         }
         #endif
     }

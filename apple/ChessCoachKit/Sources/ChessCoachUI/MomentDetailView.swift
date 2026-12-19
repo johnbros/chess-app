@@ -15,6 +15,8 @@ public struct MomentDetailView: View {
 
     @State private var showing: Line = .whatHappened
     @State private var refutation: BoardPlayback
+    /// The real game around the move, when the moment is from a game.
+    @State private var game: GameStretch?
     @State private var bestLine: BoardPlayback
     @State private var tryingIt = false
     @AppStorage(ChessSettings.notationKey) private var showsNotation = false
@@ -35,6 +37,7 @@ public struct MomentDetailView: View {
         self.flipped = flipped
         self.known = known
         _refutation = State(initialValue: Self.startOfRefutation(moment))
+        _game = State(initialValue: moment.game)
         _bestLine = State(initialValue: moment.bestLine)
     }
 
@@ -66,6 +69,7 @@ public struct MomentDetailView: View {
         }
         .onChange(of: moment.id) {
             refutation = Self.startOfRefutation(moment)
+            game = moment.game
             bestLine = moment.bestLine
             showing = .whatHappened
         }
@@ -149,7 +153,18 @@ public struct MomentDetailView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
             }
-            if showing == .whatHappened || !hasBetterMove {
+            if (showing == .whatHappened || !hasBetterMove), let stretch = game {
+                // The game as it was played: how it got here, the move, and
+                // what really came after.
+                LinePlayerView(
+                    playback: Binding(get: { stretch.playback }, set: { game?.playback = $0 }),
+                    flipped: flipped,
+                    isGoodLine: !moment.judgement.verdict.isError,
+                    startHint: "The position a little before the move. Step forward to see how the game got there.",
+                    showsNotation: showsNotation,
+                    title: stretch.title
+                )
+            } else if showing == .whatHappened || !hasBetterMove {
                 LinePlayerView(
                     playback: $refutation,
                     flipped: flipped,
