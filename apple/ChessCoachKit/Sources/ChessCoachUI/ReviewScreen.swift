@@ -145,7 +145,7 @@ public struct ReviewSidebar: View {
             }
             status
             if let review = model.review {
-                GameSummaryView(review: review) { model.clear() }
+                GameSummaryView(review: review, onNewGame: { model.clear() })
                     .card()
                     .row()
                 WhoWereYou(player: Binding(get: { model.player }, set: { model.setPlayer($0) }))
