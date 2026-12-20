@@ -145,7 +145,7 @@ public struct ReviewSidebar: View {
             }
             status
             if let review = model.review {
-                GameSummaryView(review: review) { model.clear() }
+                GameSummaryView(review: review, onNewGame: { model.clear() })
                     .card()
                     .row()
                 WhoWereYou(player: Binding(get: { model.player }, set: { model.setPlayer($0) }))
@@ -397,11 +397,15 @@ struct WhoWereYou: View {
 /// Players, result, opening, who was ahead, and each side's mistakes.
 public struct GameSummaryView: View {
     public let review: GameReview
+    /// Opens the game at a move picked on the chart (moves played, 0 the
+    /// start). Nil leaves the chart to look at.
+    public var onPickMove: ((Int) -> Void)?
     public var onNewGame: (() -> Void)?
     @Environment(\.chessTheme) private var theme
 
-    public init(review: GameReview, onNewGame: (() -> Void)? = nil) {
+    public init(review: GameReview, onPickMove: ((Int) -> Void)? = nil, onNewGame: (() -> Void)? = nil) {
         self.review = review
+        self.onPickMove = onPickMove
         self.onNewGame = onNewGame
     }
 
@@ -425,8 +429,10 @@ public struct GameSummaryView: View {
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("Who was ahead").font(.system(.caption, design: theme.titleDesign, weight: .heavy)).foregroundStyle(.secondary).textCase(.uppercase)
-                AdvantageChart(review: review)
-                Text("White's share is the light part. Dots are the moments below.")
+                AdvantageChart(review: review, onPick: onPickMove)
+                Text(onPickMove == nil
+                     ? "White's share is the light part. Dots are the moments below."
+                     : "White's share is the light part. Dots are the moments below. Tap the chart to see that move.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

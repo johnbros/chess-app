@@ -17,6 +17,8 @@ public struct GameReviewView<Header: View>: View {
     @State private var opened: KeyMoment?
     /// The whole game is open, move by move.
     @State private var wholeGame = false
+    /// Where the whole game opens: a move picked on the chart, else the start.
+    @State private var startAt = 0
     @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
@@ -41,7 +43,8 @@ public struct GameReviewView<Header: View>: View {
             }
             .navigationDestination(isPresented: $wholeGame) {
                 if let review = model.review {
-                    GameMovesView(model: model, review: review, flipped: player == .black)
+                    GameMovesView(model: model, review: review, flipped: player == .black, startAt: startAt)
+                        .id(startAt)
                 }
             }
             #endif
@@ -55,7 +58,13 @@ public struct GameReviewView<Header: View>: View {
         List {
             header.row()
             if let review = model.review {
-                GameSummaryView(review: review).card().row()
+                GameSummaryView(review: review, onPickMove: { index in
+                    #if os(macOS)
+                    model.selectedMomentID = nil
+                    #endif
+                    startAt = index
+                    wholeGame = true
+                }).card().row()
                 Text(model.moments.isEmpty ? "No big mistakes in this game. Nice!" : "Moments to look at")
                     .font(theme.titleFont(.title3))
                     .padding(.top, 8)
@@ -79,6 +88,7 @@ public struct GameReviewView<Header: View>: View {
                         #if os(macOS)
                         model.selectedMomentID = nil
                         #endif
+                        startAt = 0
                         wholeGame = true
                     } label: {
                         WholeGameRow(isSelected: isWholeGameSelected)
@@ -113,7 +123,8 @@ public struct GameReviewView<Header: View>: View {
     @ViewBuilder
     private var detail: some View {
         if wholeGame, model.selectedMoment == nil, let review = model.review {
-            GameMovesView(model: model, review: review, flipped: player == .black)
+            GameMovesView(model: model, review: review, flipped: player == .black, startAt: startAt)
+                .id(startAt)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if let moment = model.selectedMoment {
             MomentPage(model: model, moment: moment, player: player, service: service)

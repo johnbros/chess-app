@@ -205,13 +205,16 @@ struct PlaybackControls: View {
     /// Shown before the first move is played.
     var startHint: String
     var showsNotation: Bool
+    /// In place of "Move 2 of 7".
+    var title: String?
     @State private var playing = false
     @Environment(\.chessTheme) private var theme
 
-    init(playback: Binding<BoardPlayback>, startHint: String, showsNotation: Bool) {
+    init(playback: Binding<BoardPlayback>, startHint: String, showsNotation: Bool, title: String? = nil) {
         self._playback = playback
         self.startHint = startHint
         self.showsNotation = showsNotation
+        self.title = title
     }
 
     var body: some View {
@@ -260,7 +263,7 @@ struct PlaybackControls: View {
     private var caption: some View {
         VStack(alignment: .leading, spacing: 4) {
             if !playback.steps.isEmpty {
-                Text("Move \(playback.index) of \(playback.steps.count)")
+                Text(title ?? "Move \(playback.index) of \(playback.steps.count)")
                     .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
@@ -336,10 +339,17 @@ struct StandingChange: View {
 /// No numbers, just the shape, with dots where the key moments were.
 struct AdvantageChart: View {
     let review: GameReview
+    /// The position on the board, as moves played (0 is the start): marked
+    /// with a line, so a move can be matched to its place in the chart.
+    var current: Int?
+    /// Tapping or dragging along the chart picks the position there.
+    var onPick: ((Int) -> Void)?
     @Environment(\.chessTheme) private var theme
 
-    init(review: GameReview) {
+    init(review: GameReview, current: Int? = nil, onPick: ((Int) -> Void)? = nil) {
         self.review = review
+        self.current = current
+        self.onPick = onPick
     }
 
     var body: some View {
@@ -373,9 +383,33 @@ struct AdvantageChart: View {
                             .position(x: CGFloat(i) * step, y: h * (1 - CGFloat(chances[i])))
                     }
                 }
+                if let current, current < chances.count {
+                    let x = CGFloat(current) * step
+                    Path { p in
+                        p.move(to: CGPoint(x: x, y: 0))
+                        p.addLine(to: CGPoint(x: x, y: h))
+                    }
+                    .stroke(theme.accent, lineWidth: 2.5)
+                    Circle()
+                        .fill(theme.card)
+                        .overlay(Circle().stroke(theme.accent, lineWidth: 3))
+                        .frame(width: 13, height: 13)
+                        .position(x: x, y: h * (1 - CGFloat(chances[current])))
+                }
             }
+            .contentShape(Rectangle())
+            .onTapGesture { location in
+                pick(location.x, step: step, count: chances.count)
+            }
+            // Dragging along it moves through the game, where the chart
+            // follows the board; in a list it would fight the scrolling.
+            .gesture(
+                current == nil ? nil : DragGesture(minimumDistance: 4).onChanged { drag in
+                    pick(drag.location.x, step: step, count: chances.count)
+                }
+            )
         }
-        .frame(height: 64)
+        .frame(height: current == nil ? 64 : 56)
         .clipShape(RoundedRectangle(cornerRadius: theme.cornerRadius * 0.5, style: .continuous))
         .overlay {
             if theme.border > 0 {
@@ -385,6 +419,22 @@ struct AdvantageChart: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Chart of who was ahead during the game")
+        .accessibilityAdjustableAction { direction in
+            guard let onPick, let current else { return }
+            switch direction {
+            case .increment: onPick(min(current + 1, review.evalsWhite.count - 1))
+            case .decrement: onPick(max(current - 1, 0))
+            @unknown default: break
+            }
+        }
+    }
+}
+
+extension AdvantageChart {
+    /// The position nearest to `x` along the chart.
+    fileprivate func pick(_ x: CGFloat, step: CGFloat, count: Int) {
+        guard let onPick, count > 1, step > 0 else { return }
+        onPick(min(max(Int((x / step).rounded()), 0), count - 1))
     }
 }
 

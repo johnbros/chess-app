@@ -59,6 +59,25 @@ struct EngineTests {
         #expect(forWhite.standingAfter == "winning")
         #expect(forWhite.refutation.steps.first?.words.hasPrefix("They") == true)
 
+        // What happened is the game itself: two moves before, the move, and
+        // what was really played after it.
+        var game = try #require(nf6.game)
+        #expect(game.playback.steps.map(\.san) == ["Nc6", "Bc4", "Nf6", "Qxf7#"])
+        #expect(game.playback.index == 2, "opens on the position before the move")
+        #expect(game.title == "Before it · White, move 3")
+        game.playback.stepForward()
+        #expect(game.title == "The move · Black, move 3")
+        #expect(game.playback.currentStep?.words.hasPrefix("You") == true)
+        game.playback.stepForward()
+        #expect(game.title == "Then in the game · White, move 4")
+        game.playback.goToStart()
+        #expect(game.title == "A move before")
+        game.reset()
+        #expect(game.playback.index == 2)
+        // Told from White's side, Black's move is theirs.
+        let whiteGame = try #require(forWhite.game)
+        #expect(whiteGame.playback.steps[2].words.hasPrefix("They"))
+
         // A model explainer writes from the moves; the draft is its fallback.
         let prompt = modelPrompt(request: nf6.judgement.explainRequest())
         #expect(prompt.draft == text)
