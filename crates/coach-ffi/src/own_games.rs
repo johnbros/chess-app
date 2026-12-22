@@ -180,7 +180,12 @@ impl OwnGames {
             if let Ok(Some(review)) = library.store.load_review(&game.id)
                 && lock(&self.inner).take_in(&game, &review)
             {
-                taken += 1;
+                // Deleted while its review was read: it stays forgotten.
+                if library.store.load(&game.id).is_err() {
+                    lock(&self.inner).forget(&game.id);
+                } else {
+                    taken += 1;
+                }
             }
         }
         taken
@@ -237,16 +242,16 @@ impl OwnGames {
         let own = lock(&self.inner);
         let p = own.pick(finding.map(Into::into), &seen, early, now)?;
         let m = p.mistake;
-        let game = own.games.get(&m.game);
+        let game = m.latest();
         Some(OwnMistake {
             id: m.id.clone(),
             position: m.position.clone().into(),
-            game_id: m.game.clone(),
-            game_kind: game.map_or(coach_core::games::GameKind::Played, |g| g.kind).into(),
-            opponent_name: game.and_then(|g| g.opponent.name.clone()),
-            bot_level: game.and_then(|g| g.opponent.bot_level),
-            played: m.played.max(0) as u64,
-            times: m.times,
+            game_id: game.game.clone(),
+            game_kind: game.kind.into(),
+            opponent_name: game.opponent.name.clone(),
+            bot_level: game.opponent.bot_level,
+            played: game.played.max(0) as u64,
+            times: m.games.len() as u32,
             tries: m.tries,
             right: m.right,
             early: p.early,

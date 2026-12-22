@@ -90,7 +90,10 @@ public struct GamesScreen: View {
             titleVisibility: .visible,
             presenting: deleting
         ) { game in
-            Button("Delete", role: .destructive) { model.delete(game) }
+            Button("Delete", role: .destructive) {
+                model.delete(game)
+                refresh()
+            }
             Button("Cancel", role: .cancel) {}
         } message: { game in
             Text(game.isFinished

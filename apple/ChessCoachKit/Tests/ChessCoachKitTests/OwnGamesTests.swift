@@ -104,6 +104,27 @@ struct OwnGamesTests {
         #expect(OwnWords.back(Int64(today.timeIntervalSince1970) + 86_400, now: today) == "tomorrow")
     }
 
+    @Test func aNewDayOffersWhatCameDue() throws {
+        let now = Clock(Date(timeIntervalSince1970: 0))
+        let own = OwnGamesStore(url: try sampleProgress("own-games.json"), clock: { now.date })
+        let model = PracticeModel(
+            skill: SkillStore(url: nil), history: PracticeHistoryStore(url: nil), own: own, seeds: { 5 },
+            clock: { now.date }, makeService: noEngine
+        )
+        model.choose(.ownMistakes)
+        #expect(model.stage == .caughtUp)
+        model.playOtherGames()
+        #expect(model.source == .otherGames && model.stage == .ready)
+        // Their own choice of other games holds for the day they made it.
+        now.date = today
+        model.choose(.otherGames)
+        model.checkDue()
+        #expect(model.source == .otherGames)
+        now.date = today + 86_400
+        model.checkDue()
+        #expect(model.source == .ownMistakes && model.mistake != nil)
+    }
+
     @Test func triesAreKeptAndDeletedGamesForgotten() throws {
         let file = try sampleProgress("own-games.json")
         defer { try? FileManager.default.removeItem(at: file) }
@@ -244,6 +265,11 @@ struct LookThroughTests {
         #expect(model.mistake?.id != mistake.id && model.ownResult == nil)
         model.leave()
     }
+}
+
+private final class Clock {
+    var date: Date
+    init(_ date: Date) { self.date = date }
 }
 
 @MainActor

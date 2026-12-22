@@ -20,7 +20,7 @@ An imported game has no review until someone opens it, so **Look through
 games** (`LookThroughModel`) reviews the newest ten not looked at yet, one
 position at a time, at the depth opening them would use. It is started by the
 player, since it is minutes of engine work and battery, and waits while they
-are playing, practising or in a lesson, because there is one engine and their
+are playing, practising or in Learn, because there is one engine and their
 move comes first. Each game counts toward the level too, as if it had been
 opened.
 
@@ -111,7 +111,8 @@ read by then:
 - a level set by hand reads back over the games before it instead of showing
   as a jump.
 
-Games recorded before the app noted the time have the day in their label.
+Games recorded before the app noted the time, and pasted ones, count on the
+day their PGN gives.
 
 In words, the change over about four weeks is only given with five games on
 each side of it, and a move under 30 points reads as "about the same": the

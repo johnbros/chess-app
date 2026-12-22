@@ -7,6 +7,7 @@ import ChessCoachKit
 public struct PracticeScreen: View {
     @Bindable var model: PracticeModel
     @Environment(\.chessTheme) private var theme
+    @Environment(\.scenePhase) private var scenePhase
 
     public init(model: PracticeModel) {
         self.model = model
@@ -56,6 +57,12 @@ public struct PracticeScreen: View {
         // the board and carries on when the screen is back.
         .onAppear { model.resume() }
         .onDisappear { model.pause() }
+        // Games looked through while this shows, or a new day: what's due
+        // now is offered.
+        .onChange(of: model.own?.counts().ready) { model.checkDue() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active { model.checkDue() }
+        }
     }
 }
 
@@ -162,7 +169,7 @@ struct PracticeCaughtUp: View {
                 CoachSays { Text(words(counts)) }
                 PracticeSourcePicker(model: model)
                 Button {
-                    model.choose(.otherGames)
+                    model.playOtherGames()
                 } label: {
                     Label("Practice from other games", systemImage: "play.fill")
                 }
@@ -186,14 +193,15 @@ struct PracticeCaughtUp: View {
     }
 
     private func title(_ c: OwnCounts?) -> String {
-        guard let c, c.waiting + c.learned > 0 else { return "Nothing from your games yet" }
+        guard let c, c.ready + c.waiting + c.learned > 0 else { return "Nothing from your games yet" }
         return "You're caught up"
     }
 
     private func words(_ c: OwnCounts?) -> String {
-        guard let c, c.waiting + c.learned > 0 else {
+        guard let c, c.ready + c.waiting + c.learned > 0 else {
             return "When a move costs you a piece or more in a game, I keep the position and bring it back a couple of days later, until you get it right."
         }
+        if c.ready > 0 { return "More positions from your games are ready." }
         guard let next = c.next else { return "You've learned every position from your games so far." }
         return "The next position from your games comes back \(OwnWords.back(next)). Leaving a few days is what makes it stick."
     }

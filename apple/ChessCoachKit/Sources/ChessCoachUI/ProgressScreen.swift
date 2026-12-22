@@ -223,6 +223,9 @@ struct LevelOverTimeCard: View {
 struct LevelChart: View {
     let points: [LevelPoint]
     @Binding var picked: Int?
+    /// Lets go of the day by itself when the drag ends or is taken over by
+    /// the scrolling.
+    @GestureState private var dragging = false
     @Environment(\.chessTheme) private var theme
 
     private static let height: CGFloat = 150
@@ -272,9 +275,12 @@ struct LevelChart: View {
                 .contentShape(Rectangle())
                 .gesture(
                     DragGesture(minimumDistance: 8)
+                        .updating($dragging) { _, state, _ in state = true }
                         .onChanged { drag in picked = nearest(drag.location.x, line) }
-                        .onEnded { _ in picked = nil }
                 )
+                .onChange(of: dragging) { _, on in
+                    if !on { picked = nil }
+                }
                 .onContinuousHover { phase in
                     if case .active(let location) = phase { picked = nearest(location.x, line) } else { picked = nil }
                 }
@@ -303,7 +309,7 @@ struct LevelChart: View {
     }
 
     private var spoken: String {
-        guard let p = picked.map({ points[$0] }) ?? points.last else { return "" }
+        guard let p = picked.flatMap({ points.indices.contains($0) ? points[$0] : nil }) ?? points.last else { return "" }
         return "\(PlayWords.date(p.at)): about \(p.estimate.rating)"
     }
 

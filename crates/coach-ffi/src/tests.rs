@@ -330,7 +330,7 @@ fn skill_tracker_records_a_game() {
     j.ply = 4;
     judgements.push(j);
     let t = SkillTracker::new(None).unwrap();
-    t.record_game(pgn.into(), judgements, Side::White, players.clone(), Some(900), true, Vec::new(), Some(86_400)).unwrap();
+    t.record_game(pgn.into(), judgements, Side::White, players.clone(), Some(900), true, Vec::new(), Some(86_400), Some("k".into())).unwrap();
     let s = t.summary();
     assert_eq!(s.games, 1);
     assert_eq!(s.moves, 1);
@@ -339,6 +339,14 @@ fn skill_tracker_records_a_game() {
     assert_eq!(history.len(), 1);
     assert_eq!((history[0].at, &history[0].estimate), (86_400, &s.overall));
     assert_eq!(t.level_change(), None);
+    assert!(!t.remove_game("other".into()) && t.game_count() == 1);
+    assert!(t.remove_game("k".into()) && t.game_count() == 0);
+    // Without a time, the day in the PGN.
+    let dated = format!("[Date \"2024.03.05\"]\n{pgn}");
+    let mut j: MoveJudgement = ng5_judgement().into();
+    j.ply = 4;
+    t.record_game(dated, vec![j], Side::White, players.clone(), None, false, Vec::new(), None, None).unwrap();
+    assert_eq!(t.level_history()[0].at, 1_709_640_000);
     assert!(t.bot(players.clone()).is_some());
     assert_eq!(band_for_level(2200, players), Some(Band::AboveMaia));
 }

@@ -161,6 +161,9 @@ pub struct GameEvidence {
     /// before this was noted have only the day in their label.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub played: Option<u64>,
+    /// Names it, so it can be taken back whatever came after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl GameEvidence {
@@ -382,15 +385,16 @@ impl SkillProfile {
         }
     }
 
-    /// Takes back the newest game, e.g. when the player recorded it as the
+    /// Takes back a game by its key, e.g. when the player recorded it as the
     /// wrong side.
-    pub fn remove_last_game(&mut self) -> Option<GameEvidence> {
-        let last = self.games.pop();
-        let kept = self.games.len() as u32;
-        if let Some(s) = &mut self.seed {
-            s.earlier_games = s.earlier_games.min(kept);
+    pub fn remove_game(&mut self, key: &str) -> Option<GameEvidence> {
+        let at = self.games.iter().position(|g| g.key.as_deref() == Some(key))?;
+        if let Some(s) = &mut self.seed
+            && at < s.earlier_games as usize
+        {
+            s.earlier_games -= 1;
         }
-        last
+        Some(self.games.remove(at))
     }
 
     /// Add a game, in the order the games were played: looking back through
@@ -399,13 +403,7 @@ impl SkillProfile {
     /// oldest is dropped past [`KEEP_GAMES`].
     pub fn add_game(&mut self, evidence: GameEvidence) {
         let first = self.seed.as_ref().map_or(0, |s| s.earlier_games as usize).min(self.games.len());
-        let mut at = self.games.len();
-        if let Some(t) = evidence.when() {
-            while at > first && self.games[at - 1].when().is_some_and(|x| x > t) {
-                at -= 1;
-            }
-        }
-        self.games.insert(at, evidence);
+        insert_by_date(&mut self.games, first, evidence);
         if self.games.len() > KEEP_GAMES {
             let extra = self.games.len() - KEEP_GAMES;
             self.games.drain(..extra);
@@ -437,12 +435,17 @@ impl SkillProfile {
     /// A saved profile. A profile from a newer version of the app is refused
     /// rather than read wrongly.
     pub fn from_json(json: &str) -> Result<SkillProfile, serde_json::Error> {
-        let profile: SkillProfile = serde_json::from_str(json)?;
+        let mut profile: SkillProfile = serde_json::from_str(json)?;
         if profile.version > VERSION {
             return Err(serde::de::Error::custom(format!(
                 "skill profile version {} is newer than this app reads ({VERSION})",
                 profile.version
             )));
+        }
+        // Older versions kept games in the order they were looked at.
+        let first = profile.seed.as_ref().map_or(0, |s| s.earlier_games as usize).min(profile.games.len());
+        for g in profile.games.split_off(first) {
+            insert_by_date(&mut profile.games, first, g);
         }
         Ok(profile)
     }
@@ -626,6 +629,17 @@ impl SkillProfile {
             .collect();
         (log, anchored)
     }
+}
+
+/// Puts a game in by when it was played, never before index `first`.
+fn insert_by_date(games: &mut Vec<GameEvidence>, first: usize, evidence: GameEvidence) {
+    let mut at = games.len();
+    if let Some(t) = evidence.when() {
+        while at > first && games[at - 1].when().is_some_and(|x| x > t) {
+            at -= 1;
+        }
+    }
+    games.insert(at, evidence);
 }
 
 /// Adds `weight` times `curve` to `total`, moved `shift` grid steps up
@@ -875,7 +889,7 @@ pub fn game_evidence_with_hints(
         }
         _ => None,
     };
-    GameEvidence { label: label(game), side, areas: out, result, played: None }
+    GameEvidence { label: label(game), side, areas: out, result, played: None, key: None }
 }
 
 // ---------- what reads the profile ----------
@@ -1060,6 +1074,7 @@ mod tests {
             ],
             result,
             played: None,
+            key: None,
         }
     }
 
@@ -1173,12 +1188,15 @@ mod tests {
     }
 
     #[test]
-    fn newer_profiles_are_refused_and_the_last_game_can_be_taken_back() {
+    fn newer_profiles_are_refused_and_a_game_can_be_taken_back() {
         let mut p = SkillProfile::new();
-        p.add_game(game_at(1000));
+        p.add_game(GameEvidence { key: Some("mine".into()), ..game_at(1000) });
+        p.set_seed(Some(Seed::new(1200, "set by hand")));
         p.add_game(game_at(1500));
-        assert!(p.remove_last_game().is_some());
-        assert_eq!(p.games.len(), 1);
+        assert!(p.remove_game("other").is_none());
+        assert!(p.remove_game("mine").is_some(), "though another came after");
+        assert_eq!(p.games, [game_at(1500)]);
+        assert_eq!(p.seed.as_ref().unwrap().earlier_games, 0);
         let newer = p.to_json().replacen(&format!("\"version\":{VERSION}"), "\"version\":99", 1);
         assert!(SkillProfile::from_json(&newer).is_err());
     }
@@ -1275,6 +1293,10 @@ mod tests {
             in_order.add_game(game_on(day, 800 + 10 * day as u16));
         }
         assert_eq!(looked_back, in_order);
+        // A profile saved in the order games were looked at reads in order.
+        let mut mixed = in_order.clone();
+        mixed.games.reverse();
+        assert_eq!(SkillProfile::from_json(&mixed.to_json()).unwrap(), in_order);
         // An old game added late never goes ahead of a level set by hand.
         in_order.set_seed(Some(Seed::new(1300, "set by hand")));
         in_order.add_game(game_on(3, 900));

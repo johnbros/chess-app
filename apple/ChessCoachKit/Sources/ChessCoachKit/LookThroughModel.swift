@@ -86,6 +86,7 @@ public final class LookThroughModel {
     private func run() async {
         let games = Array(unreviewed().prefix(Self.batch))
         guard !games.isEmpty else {
+            waiting = 0
             phase = .idle
             return
         }

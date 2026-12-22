@@ -633,7 +633,7 @@ impl FindingKind {
             FindingKind::LeftPieces => "Leaving pieces where they can be taken",
             FindingKind::MissedThreats => "Missing what they're about to take",
             FindingKind::Tricks => "Walking into tricks",
-            FindingKind::GotMated => "Letting them checkmate you",
+            FindingKind::GotMated => "Allowing a checkmate",
             FindingKind::MissedWins => "Missing chances to win something",
             FindingKind::MissedMates => "Missing checkmates",
             FindingKind::LostWins => "Letting won games slip",
@@ -735,14 +735,23 @@ pub fn findings(games: &[&GameInsights]) -> Vec<Finding> {
             .filter(|g| g.outcome == Outcome::Loss)
             .filter_map(|g| g.decisive.as_ref().map(|d| (g, d)))
             .filter(|(g, d)| {
-                d.mover == g.side && d.verdict.is_error() && d.miss.and_then(FindingKind::of) == Some(kind)
+                d.mover == g.side && d.verdict >= Verdict::Mistake && d.miss.and_then(FindingKind::of) == Some(kind)
             })
             .count();
         let mostly = [(Phase::Opening, "opening"), (Phase::Middlegame, "middlegame"), (Phase::Endgame, "endgame")]
             .into_iter()
             .find(|(p, _)| all.len() >= 3 && all.iter().filter(|(x, _)| x == p).count() * 10 >= all.len() * 6)
             .map_or(String::new(), |(_, name)| format!(", mostly in the {name}"));
-        let mut detail = format!("{} in your last {n} games{mostly}.", times(all.len()));
+        // One lost ending can allow a mate move after move, so that is told
+        // in games: "24 times" would read as 24 checkmates.
+        let mut detail = if kind == FindingKind::GotMated {
+            if in_games < 2 {
+                continue;
+            }
+            format!("In {in_games} of your last {n} games{mostly}.")
+        } else {
+            format!("{} in your last {n} games{mostly}.", times(all.len()))
+        };
         if decided > 0 {
             detail.push_str(&if losses == 1 {
                 " That decided the game you lost.".to_owned()
@@ -923,8 +932,12 @@ mod tests {
         assert_eq!((f[0].count, f[0].games), (3, 3));
         assert_eq!(
             f[0].detail,
-            "3 times in your last 3 games, mostly in the opening. That decided 3 of your 3 losses."
+            "In 3 of your last 3 games, mostly in the opening. That decided 3 of your 3 losses."
         );
+        // A small slip that tipped a game isn't one of the times counted.
+        let mut tipped = black.clone();
+        tipped.decisive.as_mut().unwrap().verdict = Verdict::Inaccuracy;
+        assert!(!findings(&[&tipped, &tipped, &tipped])[0].detail.contains("decided"));
         // Small slips and what happened once aren't habits.
         let mut calm = black.clone();
         calm.misses = vec![(MissKind::HungPiece, Phase::Middlegame, Verdict::Inaccuracy)];

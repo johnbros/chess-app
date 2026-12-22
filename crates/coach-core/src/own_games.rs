@@ -64,15 +64,24 @@ pub struct OwnGame {
     pub insights: GameInsights,
 }
 
+/// A game a position went wrong in, enough to say which it was after the
+/// game itself is no longer kept.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Occurrence {
+    pub game: String,
+    pub played: i64,
+    pub kind: GameKind,
+    pub opponent: Opponent,
+}
+
 /// A position the player got wrong in a game of theirs, and how practising
 /// it is going.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OwnMistake {
     /// The game's id and the ply: "chesscom-live-123-31".
     pub id: String,
-    /// The (latest) game it happened in.
-    pub game: String,
-    pub played: i64,
+    /// The games it happened in, the newest first. Never empty.
+    pub games: Vec<Occurrence>,
     /// The position, ready to practise. `pitfall` is the move played (SAN).
     pub position: PackPosition,
     pub miss: MissKind,
@@ -81,8 +90,6 @@ pub struct OwnMistake {
     pub cost: i32,
     /// The player's winning chance before the move.
     pub chance: f32,
-    /// Games it happened in.
-    pub times: u32,
     /// Got right this many times in a row, each when it was due.
     #[serde(default)]
     pub step: u8,
@@ -97,6 +104,11 @@ pub struct OwnMistake {
 }
 
 impl OwnMistake {
+    /// The newest game it happened in.
+    pub fn latest(&self) -> &Occurrence {
+        &self.games[0]
+    }
+
     /// Whether practising it works on `finding`.
     pub fn fits(&self, finding: FindingKind) -> bool {
         match finding {
@@ -236,7 +248,9 @@ impl OwnGames {
             saved.id.clone(),
             OwnGame { played, kind: saved.kind, opponent: saved.opponent.clone(), result: saved.result, insights },
         );
-        for m in mistakes_of(&game, review, side, &saved.id, played) {
+        let here =
+            Occurrence { game: saved.id.clone(), played, kind: saved.kind, opponent: saved.opponent.clone() };
+        for m in mistakes_of(&game, review, side, &here) {
             self.add_mistake(m);
         }
         self.tidy();
@@ -251,11 +265,11 @@ impl OwnGames {
             self.mistakes.push(m);
             return;
         };
-        old.times += 1;
         // Looking back through older games adds to the count alone.
-        if m.played > old.played {
-            old.game = m.game;
-            old.played = m.played;
+        let newest = m.latest().played > old.latest().played;
+        old.games.extend(m.games);
+        old.games.sort_by_key(|g| std::cmp::Reverse(g.played));
+        if newest {
             old.position.pitfall = m.position.pitfall;
             old.position.lead_in_fen = m.position.lead_in_fen;
             old.position.lead_in = m.position.lead_in;
@@ -279,15 +293,19 @@ impl OwnGames {
         }
         if self.mistakes.len() > KEEP_MISTAKES {
             // Learned ones go first, then the oldest never tried.
-            self.mistakes.sort_by_key(|m| (m.learned, m.tries == 0, std::cmp::Reverse(m.played)));
+            self.mistakes.sort_by_key(|m| (m.learned, m.tries == 0, std::cmp::Reverse(m.latest().played)));
             self.mistakes.truncate(KEEP_MISTAKES);
         }
     }
 
-    /// The player deleted a game: its facts and its positions go too.
+    /// The player deleted a game: its facts go, and the positions that went
+    /// wrong in no other game.
     pub fn forget(&mut self, game: &str) {
         self.games.remove(game);
-        self.mistakes.retain(|m| m.game != game);
+        self.mistakes.retain_mut(|m| {
+            m.games.retain(|g| g.game != game);
+            !m.games.is_empty()
+        });
     }
 
     pub fn mistake(&self, id: &str) -> Option<&OwnMistake> {
@@ -324,7 +342,7 @@ impl OwnGames {
     /// don't follow each other while there are others. With none due, `early`
     /// gives the one that is due soonest.
     pub fn pick(&self, finding: Option<FindingKind>, seen: &[String], early: bool, now: i64) -> Option<OwnPick<'_>> {
-        let last_game = seen.last().and_then(|id| self.mistake(id)).map(|m| m.game.as_str());
+        let last_game = seen.last().and_then(|id| self.mistake(id)).map(|m| m.latest().game.as_str());
         let shown = |m: &OwnMistake| seen.iter().rposition(|id| *id == m.id);
         self.fitting(finding)
             .filter(|m| !m.learned && (early || m.due <= now))
@@ -336,8 +354,8 @@ impl OwnGames {
                     waiting,
                     !again,
                     if again || waiting { m.due } else { 0 },
-                    last_game == Some(m.game.as_str()),
-                    std::cmp::Reverse((m.times, m.played, m.cost)),
+                    last_game == Some(m.latest().game.as_str()),
+                    std::cmp::Reverse((m.games.len(), m.latest().played, m.cost)),
                 )
             })
             .map(|mistake| OwnPick { mistake, early: mistake.due > now })
@@ -410,25 +428,23 @@ fn position_key(fen: &str) -> String {
 
 /// The blunders in a reviewed game worth practising, for one side: the
 /// [`PER_GAME`] that cost most, in game order.
-fn mistakes_of(game: &Game, review: &GameReview, side: Side, id: &str, played: i64) -> Vec<OwnMistake> {
+fn mistakes_of(game: &Game, review: &GameReview, side: Side, here: &Occurrence) -> Vec<OwnMistake> {
     let positions = game.positions();
     let mut found: Vec<(usize, OwnMistake)> = review
         .moves
         .iter()
         .filter(|j| j.mover == side && j.verdict == Verdict::Blunder)
         .filter_map(|j| {
-            let position = practice_position(j, id, review.options.level.unwrap_or(DEFAULT_LEVEL), game, &positions)?;
+            let position = practice_position(j, &here.game, review.options.level.unwrap_or(DEFAULT_LEVEL), game, &positions)?;
             let mistake = OwnMistake {
                 id: position.id.clone(),
-                game: id.to_owned(),
-                played,
+                games: vec![here.clone()],
                 position,
                 miss: j.miss.unwrap_or(MissKind::Positional),
                 cost: cost_of(j),
                 chance: j.win_chance_before,
-                times: 1,
                 step: 0,
-                due: played + FIRST_AFTER,
+                due: here.played + FIRST_AFTER,
                 tries: 0,
                 right: 0,
                 learned: false,
@@ -606,10 +622,9 @@ mod tests {
     fn copy_of(own: &OwnGames, id: &str, game: &str, fen: &str, played: i64, cost: i32) -> OwnMistake {
         let mut m = own.mistakes[0].clone();
         m.id = id.into();
-        m.game = game.into();
+        m.games = vec![Occurrence { game: game.into(), played, ..own.mistakes[0].games[0].clone() }];
         m.position.id = id.into();
         m.position.fen = fen.into();
-        m.played = played;
         m.due = played + FIRST_AFTER;
         m.cost = cost;
         m
@@ -685,11 +700,14 @@ mod tests {
         own.take_in(&g, &r);
         assert_eq!(own.mistakes.len(), 1);
         let m = &own.mistakes[0];
-        assert_eq!((m.times, m.learned, m.step, m.game.as_str()), (2, false, 0, "b"));
+        assert_eq!((m.games.len(), m.learned, m.step, m.latest().game.as_str()), (2, false, 0, "b"));
         // An older game with it only counts.
         let (g, r) = scholars("c", 50, Side::Black);
         own.take_in(&g, &r);
-        assert_eq!((own.mistakes[0].times, own.mistakes[0].game.as_str()), (3, "b"));
+        assert_eq!((own.mistakes[0].games.len(), own.mistakes[0].latest().game.as_str()), (3, "b"));
+        // Deleting one of the games keeps it for the others.
+        own.forget("b");
+        assert_eq!((own.mistakes[0].games.len(), own.mistakes[0].latest().game.as_str()), (2, "a"));
         assert!(own.record("nothing", "e4", true, now).is_none());
     }
 

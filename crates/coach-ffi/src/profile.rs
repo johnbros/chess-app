@@ -299,8 +299,9 @@ impl SkillTracker {
     /// `hinted_plies` are the moves played after a hint (`PlayGame.hinted_plies`,
     /// `SavedGameSummary.hinted_plies`): they count only when they went
     /// wrong, and with any hint the result counts half (docs/SKILL.md).
-    /// `played` is when the game was played (unix seconds; nil for now):
-    /// games count in the order they were played, whenever they're looked at.
+    /// `played` is when the game was played (unix seconds; nil for the day
+    /// the PGN gives, else now): games count in the order they were played,
+    /// whenever they're looked at. `key` names it for `remove_game`.
     #[allow(clippy::too_many_arguments)]
     pub fn record_game(
         &self,
@@ -312,6 +313,7 @@ impl SkillTracker {
         against_bot: bool,
         hinted_plies: Vec<u32>,
         played: Option<u64>,
+        key: Option<String>,
     ) -> Result<(), CoachError> {
         let game = Game::from_pgn(&pgn)?;
         let moves: Vec<cr::MoveJudgement> = judgements.into_iter().map(Into::into).collect();
@@ -324,7 +326,9 @@ impl SkillTracker {
             opponent_rating.map(|r| (r, against_bot)),
             &hinted,
         );
-        ev.played = Some(played.unwrap_or_else(coach_core::games::now));
+        let now = coach_core::games::now();
+        ev.played = Some(played.or(ev.when()).unwrap_or(now).min(now));
+        ev.key = key;
         lock(&self.inner).add_game(ev);
         Ok(())
     }
@@ -339,10 +343,10 @@ impl SkillTracker {
         lock(&self.inner).add_practice(ev);
     }
 
-    /// Takes back the newest game (recorded as the wrong side, say).
-    /// Returns false when there was none.
-    pub fn remove_last_game(&self) -> bool {
-        lock(&self.inner).remove_last_game().is_some()
+    /// Takes back the game recorded with this key (as the wrong side, say).
+    /// Returns false when it isn't there.
+    pub fn remove_game(&self, key: String) -> bool {
+        lock(&self.inner).remove_game(&key).is_some()
     }
 
     /// Games recorded (the newest 100 are kept).

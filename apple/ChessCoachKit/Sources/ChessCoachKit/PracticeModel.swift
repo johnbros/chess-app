@@ -71,9 +71,12 @@ public final class PracticeModel {
     /// Looks through the player's games when there's nothing from them yet.
     public let lookThrough: LookThroughModel?
     /// The player chose where positions come from, so it's left alone.
-    @ObservationIgnored private var choseSource = false
-    /// Own positions shown on this screen, the latest last.
+    /// The day's choice: tomorrow, what's due comes first again.
+    @ObservationIgnored private var choseSource: Date?
+    /// Own positions shown today, the latest last.
     @ObservationIgnored private var shownOwn: [String] = []
+    @ObservationIgnored private var shownDay: Date?
+    @ObservationIgnored private let clock: () -> Date
     /// Own positions played since practice was narrowed to a finding: once
     /// they've all come up, other people's games carry on.
     @ObservationIgnored private var playedForFinding: Set<String> = []
@@ -106,6 +109,7 @@ public final class PracticeModel {
         difficulty: PracticeDifficulty? = nil,
         pacing: Duration = .milliseconds(450),
         seeds: @escaping () -> UInt64 = { UInt64.random(in: 1...UInt64.max) },
+        clock: @escaping () -> Date = { Date() },
         makeService: @escaping @Sendable () async throws -> CoachService = { try await SharedCoach.service() }
     ) {
         self.service = service
@@ -119,6 +123,7 @@ public final class PracticeModel {
         self.options = options
         self.pacing = pacing
         self.seeds = seeds
+        self.clock = clock
         self.difficulty = difficulty ?? Self.savedDifficulty
         pickNext()
     }
@@ -166,7 +171,7 @@ public final class PracticeModel {
 
     /// Chooses where the positions come from.
     public func choose(_ source: PracticeSource) {
-        choseSource = true
+        choseSource = clock()
         guard source != self.source || finding != nil else { return }
         self.source = source
         finding = nil
@@ -187,7 +192,7 @@ public final class PracticeModel {
     /// Back to practising everything.
     public func clearFinding() {
         finding = nil
-        choseSource = false
+        choseSource = nil
         settleSource()
         pickNext()
     }
@@ -195,7 +200,8 @@ public final class PracticeModel {
     /// Their own mistakes when some are due, else other games, unless the
     /// player chose.
     private func settleSource() {
-        guard !choseSource, finding == nil, let own else { return }
+        if let chosen = choseSource, !Calendar.current.isDate(chosen, inSameDayAs: clock()) { choseSource = nil }
+        guard choseSource == nil, finding == nil, let own else { return }
         source = own.counts().ready > 0 ? .ownMistakes : .otherGames
     }
 
@@ -205,11 +211,24 @@ public final class PracticeModel {
         guard let lookThrough else { return }
         Task { [weak self] in
             await lookThrough.refresh()
-            guard let self, self.stage != .playing else { return }
-            let before = self.source
-            self.settleSource()
-            if self.source != before || self.stage == .caughtUp { self.pickNext() }
+            self?.checkDue()
         }
+    }
+
+    /// Something may have come due, or games been looked through, while the
+    /// start card or the caught-up screen shows: offer it. A position the
+    /// player already pressed "Play it" on stays.
+    public func checkDue() {
+        guard stage != .playing, !isStartingEngine else { return }
+        let before = source
+        settleSource()
+        if source != before || stage == .caughtUp { pickNext() }
+    }
+
+    /// Caught up: on to other people's games, until something is due again.
+    public func playOtherGames() {
+        source = .otherGames
+        pickNext()
     }
 
     /// A new position for the start card. `early`: one of their own though
@@ -218,6 +237,8 @@ public final class PracticeModel {
         stretch?.cancel()
         stretch = nil
         ownResult = nil
+        if let day = shownDay, !Calendar.current.isDate(day, inSameDayAs: clock()) { shownOwn = [] }
+        shownDay = clock()
         if source == .ownMistakes, let own {
             let next = own.pick(for: finding?.kind, seen: shownOwn, early: early || finding != nil)
             if finding != nil, next.map({ playedForFinding.contains($0.id) }) ?? true {
