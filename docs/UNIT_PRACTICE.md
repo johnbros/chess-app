@@ -166,8 +166,12 @@ The record is `UnitProgress` (JSON in Application Support,
 
 - Every unit card on the Learn path ends with **Practice this unit**, with
   how many lessons are mastered and how many positions wait for review.
-- The end screen of a unit's last lesson (or the last one left) offers the
-  set first, the next lesson second.
+- The end screen of the lesson that finishes a unit (every other lesson in
+  it is done) says so and offers the set first, the next lesson second. The
+  unit's last lesson taken on its own doesn't: the unit isn't done.
+- A lesson being done (Learn's progress) and its idea being found here are
+  two records. The start card is about the second, and says "Lesson done ·
+  not practiced yet" where only the first is true.
 - `UnitPracticeScreen`: the start card with the unit's lessons, then each
   position on the board ("Position 3 of 8"), the idea card over the move
   review when it's done, and a summary with each lesson's standing and

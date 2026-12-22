@@ -15,8 +15,9 @@ public struct YourMoveView: View {
     }
 
     public var body: some View {
+        // The board first: the words change as the player tries moves, and
+        // above the board they'd push it around.
         VStack(spacing: 16) {
-            prompt.card()
             VStack(spacing: 14) {
                 BoardView(
                     board: model.board,
@@ -34,17 +35,19 @@ public struct YourMoveView: View {
                     PlaybackControls(
                         playback: $model.playback,
                         startHint: "This is the position before your move.",
-                        showsNotation: showsNotation
+                        showsNotation: showsNotation,
+                        quietAt: 1
                     )
                 }
             }
             .boardSection()
+            prompt.card()
             if let j = model.judgement {
                 actions(j)
             }
         }
         .frame(maxWidth: 620)
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity)
     }
 
     private var isGoodLine: Bool {
@@ -142,6 +145,7 @@ struct YourMoveSheet: View {
             ScrollView {
                 YourMoveView(model: model, flipped: flipped).padding()
             }
+            .boardScroll()
             .themedScreen(theme)
             .navigationTitle("Your move")
             #if os(iOS)

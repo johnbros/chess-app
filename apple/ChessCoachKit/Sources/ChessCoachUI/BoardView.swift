@@ -97,6 +97,7 @@ public struct BoardView: View {
             .shadow(color: theme.border > 0 ? .clear : .black.opacity(0.18), radius: cell * 0.12, y: cell * 0.04)
         }
         .aspectRatio(1, contentMode: .fit)
+        .modifier(BoardFrameReporter())
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Chess board")
     }

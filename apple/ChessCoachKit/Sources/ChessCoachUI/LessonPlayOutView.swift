@@ -84,6 +84,7 @@ public struct LessonPlayOutView: View {
             }
             .padding()
         }
+        .boardScroll()
         .themedScreen(theme)
         .navigationTitle("Play it out")
         #if os(iOS)

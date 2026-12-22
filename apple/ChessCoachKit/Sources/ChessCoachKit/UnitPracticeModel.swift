@@ -88,6 +88,7 @@ public final class UnitPracticeModel {
     @ObservationIgnored private let explainer: any Explainer
     @ObservationIgnored private let options: ReviewOptions
     @ObservationIgnored private let usesNotation: Bool
+    @ObservationIgnored private let isLessonDone: @MainActor (String) -> Bool
     @ObservationIgnored private let pacing: Duration
     @ObservationIgnored private let seeds: () -> UInt64
     @ObservationIgnored private let clock: () -> Date
@@ -96,7 +97,8 @@ public final class UnitPracticeModel {
 
     /// `service` starts (or returns) the engine. `seeds` gives the seed for
     /// each set and bot, `clock` the time (both fixed for tests and
-    /// screenshots).
+    /// screenshots). `isLessonDone` says whether the player has been through
+    /// a lesson in Learn, which is separate from finding its idea here.
     public init(
         unit: LearnUnit,
         store: UnitPracticeStore,
@@ -105,6 +107,7 @@ public final class UnitPracticeModel {
         explainer: any Explainer = Explainers.best(),
         options: ReviewOptions = StretchModel.defaultOptions,
         usesNotation: Bool = false,
+        isLessonDone: @escaping @MainActor (String) -> Bool = { _ in false },
         pacing: Duration = .milliseconds(450),
         seeds: @escaping () -> UInt64 = { UInt64.random(in: 1...UInt64.max) },
         clock: @escaping () -> Date = { Date() }
@@ -116,6 +119,7 @@ public final class UnitPracticeModel {
         self.explainer = explainer
         self.options = options
         self.usesNotation = usesNotation
+        self.isLessonDone = isLessonDone
         self.pacing = pacing
         self.seeds = seeds
         self.clock = clock
@@ -158,6 +162,18 @@ public final class UnitPracticeModel {
 
     /// Where each of the unit's lessons stands.
     public var summary: UnitPracticeSummary { store.summary(unit.id, at: clock()) }
+
+    /// How one of the unit's lessons stands, in a few words. Being done in
+    /// Learn and finding its idea in practice are two things, so a lesson
+    /// not practiced yet still says it's done.
+    public func words(for standing: UnitLessonStanding) -> String {
+        if standing.mastered { return standing.due ? "Mastered · one to review" : "Mastered" }
+        if standing.tries == 0 {
+            return isLessonDone(standing.lesson) ? "Lesson done · not practiced yet" : "Not practiced yet"
+        }
+        let found = "Found \(standing.found) of \(standing.tries)"
+        return standing.due ? "\(found) · one to review" : found
+    }
 
     /// Picks a fresh set and goes back to the start card.
     public func newSet() {

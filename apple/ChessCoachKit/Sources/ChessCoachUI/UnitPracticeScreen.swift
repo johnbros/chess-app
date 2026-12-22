@@ -20,6 +20,7 @@ public struct UnitPracticeScreen: View {
             UnitPracticeContent(model: model, onDone: onDone)
                 .padding()
         }
+        .boardScroll()
         .themedScreen(theme)
         .navigationTitle("Practice: \(model.unit.title)")
         #if os(iOS)
@@ -91,7 +92,7 @@ struct UnitPracticeIntro: View {
                 }
             }
             .card()
-            UnitLessonsCard(summary: model.summary)
+            UnitLessonsCard(summary: model.summary, words: model.words(for:))
             VStack(alignment: .leading, spacing: 12) {
                 Button {
                     model.begin()
@@ -166,31 +167,35 @@ struct UnitIdeaCard: View {
     }
 }
 
-/// Each lesson in the unit: mastered, how often its idea was found, and
-/// whether a missed position is waiting.
+/// How each lesson's idea is going in practice: mastered, how often it was
+/// found, and whether a missed position is waiting. Which lessons are done
+/// is Learn's to say, so the card's title says this is about practice.
 struct UnitLessonsCard: View {
     let summary: UnitPracticeSummary
+    let words: @MainActor (UnitLessonStanding) -> String
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                CardLabel("Lessons", symbol: "checklist")
+                CardLabel("In practice", symbol: "checklist")
                 Spacer()
                 Text("\(summary.mastered) of \(summary.lessons.count) mastered")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(.secondary)
             }
             ForEach(summary.lessons, id: \.lesson) { l in
-                HStack(spacing: 10) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: l.mastered ? "checkmark.seal.fill" : l.found > 0 ? "circle.lefthalf.filled" : "circle")
                         .foregroundStyle(l.mastered ? .green : theme.accent)
                         .frame(width: 22)
-                    Text(l.title)
-                    Spacer()
-                    Text(words(l))
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(l.title)
+                        Text(words(l))
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
                 }
             }
             Text("A lesson counts as mastered once you've found its idea in 3 different positions, the last two in a row.")
@@ -199,13 +204,6 @@ struct UnitLessonsCard: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .card()
-    }
-
-    private func words(_ l: UnitLessonStanding) -> String {
-        if l.mastered { return l.due ? "Mastered · one to review" : "Mastered" }
-        if l.tries == 0 { return "Not tried yet" }
-        let found = "Found \(l.found) of \(l.tries)"
-        return l.due ? "\(found) · one to review" : found
     }
 }
 
@@ -239,7 +237,7 @@ struct UnitPracticeSummaryView: View {
                 }
             }
             .card()
-            UnitLessonsCard(summary: model.summary)
+            UnitLessonsCard(summary: model.summary, words: model.words(for:))
             VStack(spacing: 10) {
                 Button {
                     model.newSet()

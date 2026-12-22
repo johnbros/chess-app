@@ -54,14 +54,20 @@ public struct LearnScreen<PlayOut: View>: View {
         .themedScreen(theme)
         .navigationTitle("Learn")
         .navigationDestination(item: $open) { route in
-            if let unitID = route.unitPractice {
-                UnitPracticeDestination(learn: model, unitID: unitID) { open = nil }
-            } else {
-                LessonDestination(learn: model, route: route, playOut: playOut) { unitID in
-                    // In place of the lesson: back from the set goes to Learn.
-                    open = LessonRoute(unitPractice: unitID)
+            Group {
+                if let unitID = route.unitPractice {
+                    UnitPracticeDestination(learn: model, unitID: unitID) { open = nil }
+                } else {
+                    LessonDestination(learn: model, route: route, playOut: playOut) { unitID in
+                        // In place of the lesson: back from the set goes to Learn.
+                        open = LessonRoute(unitPractice: unitID)
+                    }
                 }
             }
+            // A new screen for each visit. Home can ask for a lesson while
+            // another is still open here; without this the old one, perhaps
+            // at its "Lesson done!" end, stays up in its place.
+            .id(route.visit)
         }
         .onChange(of: showsNotation, initial: true) { model.usesNotation = showsNotation }
         .onChange(of: model.requestedLesson, initial: true) {
@@ -86,6 +92,8 @@ extension LearnScreen where PlayOut == LessonPlayOutView {
 struct LessonRoute: Hashable, Identifiable {
     let id: String
     let step: Int?
+    /// Tells one visit from the next, even to the same lesson.
+    let visit = UUID()
     /// The unit whose practice set this opens, instead of a lesson.
     var unitPractice: String?
 

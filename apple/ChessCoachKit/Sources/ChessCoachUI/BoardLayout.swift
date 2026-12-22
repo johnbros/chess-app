@@ -48,6 +48,19 @@ extension View {
         card(padding: padding)
     }
 
+    /// For a scroll view with a board in it. On a Mac with a mouse the
+    /// scroll bar takes room, so as words come and go it would come and go
+    /// too, and shift the board sideways.
+    ///
+    /// Never wider than the screen either, whatever its content measures.
+    func boardScroll() -> some View {
+        #if os(macOS)
+        return scrollIndicators(.never).frame(minWidth: 0, maxWidth: .infinity)
+        #else
+        return frame(minWidth: 0, maxWidth: .infinity)
+        #endif
+    }
+
     /// Keeps a board (with anything laid over it) no taller than what's on
     /// screen. Put it outside the board's overlays so they size with it.
     func boardFrame() -> some View {
@@ -68,10 +81,15 @@ struct BoardFrame: ViewModifier {
 /// allows with everything else in a column beside it; otherwise the words
 /// go above the board and the buttons below.
 ///
+/// Whatever is above a board must keep its height while the board is in
+/// use, or the board jumps. Where the words change as the player moves (a
+/// status, a hint, a verdict), pass `boardFirst` and they go under it.
+///
 /// `reserve` is the height above this view that isn't board, such as a
 /// lesson's progress bar, so the board still fits without scrolling.
 struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
     var reserve: CGFloat
+    var boardFirst: Bool
     var board: Board
     var top: Top
     var bottom: Bottom
@@ -79,11 +97,13 @@ struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
 
     init(
         reserve: CGFloat = 0,
+        boardFirst: Bool = false,
         @ViewBuilder board: () -> Board,
         @ViewBuilder top: () -> Top,
         @ViewBuilder bottom: () -> Bottom
     ) {
         self.reserve = reserve
+        self.boardFirst = boardFirst
         self.board = board()
         self.top = top()
         self.bottom = bottom()
@@ -102,12 +122,17 @@ struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
             .frame(maxWidth: .infinity)
         } else {
             VStack(spacing: 16) {
-                top
-                board
+                if boardFirst {
+                    board
+                    top
+                } else {
+                    top
+                    board
+                }
                 bottom
             }
             .frame(maxWidth: 620)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity)
         }
     }
 
@@ -120,8 +145,11 @@ struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
 }
 
 extension BoardBeside where Bottom == EmptyView {
-    init(reserve: CGFloat = 0, @ViewBuilder board: () -> Board, @ViewBuilder top: () -> Top) {
-        self.init(reserve: reserve, board: board, top: top, bottom: { EmptyView() })
+    init(
+        reserve: CGFloat = 0, boardFirst: Bool = false,
+        @ViewBuilder board: () -> Board, @ViewBuilder top: () -> Top
+    ) {
+        self.init(reserve: reserve, boardFirst: boardFirst, board: board, top: top, bottom: { EmptyView() })
     }
 }
 
@@ -133,6 +161,28 @@ struct BoardColumnWidth: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: (room?.isWide ?? BoardRoom.wideBeforeMeasuring) ? 1000 : 620)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity)
+    }
+}
+
+/// Hears where a board is on screen each time that changes. The tests set
+/// one (`onBoardFrame` in the environment) to check that boards stay put.
+struct BoardFrameReport: Sendable {
+    let report: @MainActor (CGRect) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var onBoardFrame: BoardFrameReport? = nil
+}
+
+struct BoardFrameReporter: ViewModifier {
+    @Environment(\.onBoardFrame) private var onBoardFrame
+
+    func body(content: Content) -> some View {
+        if let onBoardFrame {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onBoardFrame.report($0) }
+        } else {
+            content
+        }
     }
 }

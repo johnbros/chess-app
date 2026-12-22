@@ -86,12 +86,11 @@ jobs:
           xcodebuild build -scheme ChessCoachUI \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/dd-ios" -quiet
-      - name: iPhone screenshots
-        if: steps.changes.outputs.ui == 'true'
-        continue-on-error: true
-        working-directory: apple/ChessCoachKit
-        env:
-          TEST_RUNNER_SCREENSHOT_DIR: ${{ runner.temp }}/screens
+      # The iPhone's results come even when a Mac test failed, so one run
+      # shows both.
+      - name: Pick an iPhone simulator
+        if: ${{ !cancelled() && steps.changes.outputs.ui == 'true' }}
+        id: phone
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
@@ -106,12 +105,37 @@ jobs:
               print(phones[-1]["udid"])
           ')
           echo "Simulator $udid"
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      # On an iPhone the words sit above or below the board, not beside it.
+      - name: The board stays put and lessons open afresh (iPhone)
+        if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}
+        working-directory: apple/ChessCoachKit
+        run: |
           xcodebuild test -scheme ChessCoachKit-Package \
-            -destination "id=$udid" \
+            -destination "id=${{ steps.phone.outputs.udid }}" \
+            -only-testing:ChessCoachUITests/SteadyBoardTests \
+            -only-testing:ChessCoachUITests/LearnVisitTests \
+            -resultBundlePath "$RUNNER_TEMP/steady.xcresult" \
+            -derivedDataPath "$RUNNER_TEMP/dd-sim" -quiet || {
+              # -quiet only names the tests that failed; say why.
+              xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/steady.xcresult"
+              exit 1
+            }
+      - name: iPhone screenshots
+        if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}
+        continue-on-error: true
+        working-directory: apple/ChessCoachKit
+        env:
+          TEST_RUNNER_SCREENSHOT_DIR: ${{ runner.temp }}/screens
+        run: |
+          xcodebuild test -scheme ChessCoachKit-Package \
+            -destination "id=${{ steps.phone.outputs.udid }}" \
             -only-testing:ChessCoachUITests \
+            -skip-testing:ChessCoachUITests/SteadyBoardTests \
+            -skip-testing:ChessCoachUITests/LearnVisitTests \
             -derivedDataPath "$RUNNER_TEMP/dd-sim" -quiet
       - name: Upload screenshots
-        if: steps.changes.outputs.ui == 'true'
+        if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}
         uses: actions/upload-artifact@v4
         with:
           name: screenshots
@@ -121,7 +145,7 @@ jobs:
       # The same PNGs as text in the log, for tools that can read logs but not
       # artifacts. Unpack with: base64 -d.
       - name: Print screenshots
-        if: steps.changes.outputs.ui == 'true'
+        if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}
         run: |
           for f in "$RUNNER_TEMP"/screens/*.png; do
             [ -f "$f" ] || continue
