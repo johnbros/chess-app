@@ -23,6 +23,7 @@ public struct YourMoveView: View {
                     board: model.board,
                     geometry: BoardGeometry(flipped: flipped),
                     lastMove: model.playback.lastMove,
+                    lastMoveTakes: model.playback.lastMoveTakes,
                     selected: model.selected,
                     targets: model.targets,
                     arrow: model.judgement == nil ? nil : model.playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },

@@ -19,6 +19,9 @@ public struct MomentDetailView: View {
     @State private var game: GameStretch?
     @State private var bestLine: BoardPlayback
     @State private var tryingIt = false
+    /// The moment the lines above are for. Another moment gets a new board,
+    /// which opens on it quietly instead of moving there from the last one.
+    @State private var boardMoment: KeyMoment.ID
     /// The coach's words weren't written yet when the moment opened: they
     /// go under the board this time, so they don't push it down when they
     /// arrive.
@@ -43,6 +46,7 @@ public struct MomentDetailView: View {
         _refutation = State(initialValue: Self.startOfRefutation(moment))
         _game = State(initialValue: moment.game)
         _bestLine = State(initialValue: moment.bestLine)
+        _boardMoment = State(initialValue: moment.id)
         _wordsUnderBoard = State(initialValue: explanation == nil)
     }
 
@@ -61,6 +65,7 @@ public struct MomentDetailView: View {
     public var body: some View {
         ScrollView {
             content
+                .environment(\.boardIsCovered, tryingIt)
                 .padding()
                 .frame(maxWidth: 1100)
                 .frame(maxWidth: .infinity)
@@ -77,6 +82,7 @@ public struct MomentDetailView: View {
             refutation = Self.startOfRefutation(moment)
             game = moment.game
             bestLine = moment.bestLine
+            boardMoment = moment.id
             showing = .whatHappened
             wordsUnderBoard = explanation == nil
         }
@@ -84,7 +90,7 @@ public struct MomentDetailView: View {
 
     private var content: some View {
         BoardBeside {
-            boardCard
+            boardCard.id(boardMoment)
         } top: {
             header
         } bottom: {

@@ -298,6 +298,7 @@ struct ExampleStepView: View {
                         board: try? boardState(fen: playback.fen),
                         geometry: BoardGeometry(flipped: step.fen.sideToMove == .black),
                         lastMove: playback.lastMove,
+                        lastMoveTakes: playback.lastMoveTakes,
                         arrow: playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
                         animatesLastMove: true
                     )
@@ -388,6 +389,7 @@ public struct LessonMoveView: View {
                     board: model.board,
                     geometry: BoardGeometry(flipped: model.side == .black),
                     lastMove: model.playback.lastMove,
+                    lastMoveTakes: model.playback.lastMoveTakes,
                     selected: model.selected,
                     targets: model.targets,
                     arrow: model.judgement == nil ? nil : model.playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
