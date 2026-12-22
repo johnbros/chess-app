@@ -54,7 +54,8 @@ struct SteadyBoardTests {
             .themedScreen(.lagoon)
         })
         defer { screen.close() }
-        try await screen.watch()
+        // Its results have boards of their own, elsewhere on the screen.
+        try await screen.watch { stretch.stage != .done }
         for _ in 0..<4 {
             try await until("the player's turn") { stretch.stage == .yourMove || stretch.stage == .done }
             guard stretch.stage == .yourMove, let move = stretch.legalMoves.first else { break }
@@ -63,8 +64,6 @@ struct SteadyBoardTests {
             stretch.play(move)
             try await screen.settle(.milliseconds(250))
         }
-        // The results have boards of their own, so stop before them.
-        screen.stopWatching()
         screen.expectSteady("practice")
         stretch.cancel()
     }
@@ -159,7 +158,8 @@ struct SteadyBoardTests {
         try await until("the game starts") { model.phase == .playing }
         let screen = LiveScreen(NavigationStack { PlayScreen(model: model) })
         defer { screen.close() }
-        try await screen.watch()
+        // The review after the game has boards of its own.
+        try await screen.watch { model.phase == .playing }
         // Beside the board (the Mac) nothing scrolls, so there's no height.
         let start = screen.contentHeight
         for turn in 0..<8 {
@@ -209,11 +209,11 @@ final class LiveScreen {
     private final class Trail {
         var current: CGRect?
         var frames: [CGRect] = []
-        var watching = false
+        var watching: (@MainActor () -> Bool)?
 
         func add(_ frame: CGRect) {
             current = frame
-            if watching { frames.append(frame) }
+            if watching?() == true { frames.append(frame) }
         }
     }
 
@@ -260,8 +260,9 @@ final class LiveScreen {
     }
 
     /// Waits until the board has been still for a while (a new window's bars
-    /// can come in late on a busy machine), then notes every place it goes.
-    func watch() async throws {
+    /// can come in late on a busy machine), then notes every place it goes,
+    /// for as long as `on` says so.
+    func watch(while on: @escaping @MainActor () -> Bool = { true }) async throws {
         var still = 0
         var before = trail.current
         for _ in 0..<200 where still < 15 {
@@ -272,10 +273,8 @@ final class LiveScreen {
         let start = try #require(trail.current, "there's a board on screen")
         #expect(start.width > 200 && abs(start.width - start.height) < 1, "the board is \(start)")
         trail.frames = [start]
-        trail.watching = true
+        trail.watching = on
     }
-
-    func stopWatching() { trail.watching = false }
 
     func settle(_ time: Duration = .milliseconds(700)) async throws {
         try await Task.sleep(for: time)
