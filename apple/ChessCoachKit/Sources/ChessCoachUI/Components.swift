@@ -215,6 +215,7 @@ struct PlaybackControls: View {
     /// leaves those words more room; on other moves the caption is under them.
     var quietAt: Int?
     @State private var playing = false
+    @Environment(\.boardIsCovered) private var isCovered
     @Environment(\.chessTheme) private var theme
 
     init(
@@ -261,6 +262,7 @@ struct PlaybackControls: View {
             }
             if let quietAt, playback.index != quietAt { caption }
         }
+        .onChange(of: isCovered) { if isCovered { playing = false } }
         .task(id: playing) {
             guard playing else { return }
             while playing, !playback.isAtEnd {

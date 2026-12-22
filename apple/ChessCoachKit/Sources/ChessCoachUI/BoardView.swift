@@ -7,6 +7,9 @@ public struct BoardView: View {
     public var board: BoardState?
     public var geometry: BoardGeometry
     public var lastMove: MoveSquares?
+    /// The last move took a piece, for its sound when the board jumps
+    /// straight to it. Played from the position before, the board can tell.
+    public var lastMoveTakes: Bool
     public var selected: Square?
     public var targets: Set<Square>
     /// An arrow for the next move of a line, or a hint.
@@ -24,6 +27,7 @@ public struct BoardView: View {
         board: BoardState?,
         geometry: BoardGeometry = BoardGeometry(),
         lastMove: MoveSquares? = nil,
+        lastMoveTakes: Bool = false,
         selected: Square? = nil,
         targets: Set<Square> = [],
         arrow: MoveSquares? = nil,
@@ -35,6 +39,7 @@ public struct BoardView: View {
         self.board = board
         self.geometry = geometry
         self.lastMove = lastMove
+        self.lastMoveTakes = lastMoveTakes
         self.selected = selected
         self.targets = targets
         self.arrow = arrow
@@ -98,9 +103,14 @@ public struct BoardView: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .modifier(BoardFrameReporter())
-        .modifier(PlaysBoardFeedback(board: board, slides: animatesLastMove && lastMove != nil))
+        .modifier(PlaysBoardFeedback(board: board, sliding: slidingMove))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Chess board")
+    }
+
+    private var slidingMove: MoveFeedback? {
+        guard animatesLastMove, lastMove != nil else { return nil }
+        return lastMoveTakes ? .capture : .move
     }
 
     private var piecesBySquare: [Square: PlacedPiece] {

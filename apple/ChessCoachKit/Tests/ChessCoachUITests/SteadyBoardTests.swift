@@ -241,6 +241,8 @@ final class LiveScreen {
         let root = view
             .environment(\.chessTheme, .lagoon)
             .environment(\.onBoardFrame, BoardFrameReport { trail.add($0) })
+            // Quiet, unless the view brings its own to listen in.
+            .environment(\.boardFeedback, .silent)
         #if os(macOS)
         _ = NSApplication.shared
         window = UnconstrainedWindow(

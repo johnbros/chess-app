@@ -8,7 +8,7 @@ import Testing
         let line = try BoardPlayback.line(from: fen, moves: [move])
         #expect(line.steps.count == 1, "\(move) is legal")
         return MoveFeedback(
-            from: try boardState(fen: fen), to: try boardState(fen: line.steps[0].fenAfter), slides: false
+            from: try boardState(fen: fen), to: try boardState(fen: line.steps[0].fenAfter), sliding: nil
         )
     }
 
@@ -33,18 +33,18 @@ import Testing
 
     @Test func silentUnlessAPieceMoves() throws {
         let start = try boardState(fen: startFen)
-        #expect(MoveFeedback(from: nil, to: start, slides: true) == nil)
-        #expect(MoveFeedback(from: start, to: nil, slides: true) == nil)
-        #expect(MoveFeedback(from: start, to: start, slides: true) == nil)
+        #expect(MoveFeedback(from: nil, to: start, sliding: .move) == nil)
+        #expect(MoveFeedback(from: start, to: nil, sliding: .move) == nil)
+        #expect(MoveFeedback(from: start, to: start, sliding: .move) == nil)
         // The same pieces with other counters: nothing moved.
         let recounted = try boardState(fen: startFen.replacingOccurrences(of: " 0 1", with: " 3 9"))
-        #expect(MoveFeedback(from: start, to: recounted, slides: true) == nil)
+        #expect(MoveFeedback(from: start, to: recounted, sliding: .move) == nil)
         // Another position altogether, put up without a slide.
         let other = try boardState(fen: "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 1")
-        #expect(MoveFeedback(from: start, to: other, slides: false) == nil)
+        #expect(MoveFeedback(from: start, to: other, sliding: nil) == nil)
     }
 
-    /// Back a move, or a jump: a piece slides in, and it sounds like a plain move.
+    /// Back a move, or a jump: a piece slides in, and it sounds like the move it shows.
     @Test func steppingBackAndJumping() throws {
         var line = try BoardPlayback.line(from: startFen, moves: ["e4", "d5", "exd5", "Qxd5", "Nc3"])
         func board(_ index: Int) throws -> BoardState {
@@ -52,13 +52,14 @@ import Testing
             return try boardState(fen: line.fen)
         }
         let boards = try (0...5).map(board)
-        #expect((1...5).map { MoveFeedback(from: boards[$0 - 1], to: boards[$0], slides: true) }
+        #expect((1...5).map { MoveFeedback(from: boards[$0 - 1], to: boards[$0], sliding: .move) }
             == [.move, .move, .capture, .capture, .move])
-        #expect(MoveFeedback(from: boards[4], to: boards[3], slides: true) == .move)
-        #expect(MoveFeedback(from: boards[0], to: boards[5], slides: true) == .move)
-        #expect(MoveFeedback(from: boards[0], to: boards[5], slides: false) == nil)
-        // A jump that looks like one capture sounds like one.
-        #expect(MoveFeedback(from: boards[0], to: boards[3], slides: true) == .capture)
-        #expect(MoveFeedback(from: boards[1], to: boards[0], slides: false) == nil)
+        #expect(MoveFeedback(from: boards[4], to: boards[3], sliding: .move) == .move)
+        #expect(MoveFeedback(from: boards[0], to: boards[5], sliding: .move) == .move)
+        #expect(MoveFeedback(from: boards[0], to: boards[5], sliding: nil) == nil)
+        // A jump to a capture, which the board can only know from the line.
+        #expect(MoveFeedback(from: boards[5], to: boards[4], sliding: .capture) == .capture)
+        #expect((1...5).filter { line.go(to: $0); return line.lastMoveTakes } == [3, 4])
+        #expect(MoveFeedback(from: boards[1], to: boards[0], sliding: nil) == nil)
     }
 }

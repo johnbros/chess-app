@@ -139,6 +139,7 @@ public struct GameMovesView: View {
                 board: try? boardState(fen: shown.fen),
                 geometry: BoardGeometry(flipped: flipped),
                 lastMove: shown.lastMove,
+                lastMoveTakes: shown.lastMoveTakes,
                 arrow: betterLine.flatMap { $0.isAtStart ? $0.nextStep.flatMap { MoveSquares(uci: $0.uci) } : nil },
                 arrowIsGood: true,
                 animatesLastMove: true

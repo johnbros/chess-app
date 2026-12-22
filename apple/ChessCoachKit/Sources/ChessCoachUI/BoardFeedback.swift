@@ -13,7 +13,7 @@ struct BoardFeedback: Sendable {
 
     /// The phone's speaker and its vibration.
     static let device = BoardFeedback(
-        sound: { move in Task { await BoardSounds.shared.play(move) } },
+        sound: { move in Task.detached(priority: .userInitiated) { await BoardSounds.shared.play(move) } },
         vibrate: { move in BoardVibration.play(move) }
     )
     /// For pictures of a position, like the boards in lists.
@@ -32,15 +32,18 @@ struct BoardFeedback: Sendable {
 
 extension EnvironmentValues {
     @Entry var boardFeedback: BoardFeedback = .device
+    /// A sheet is over the board, so a line playing on it stops.
+    @Entry var boardIsCovered = false
 }
 
 /// Plays the feedback for each change of `board` while the board is on
 /// screen, as far as the player's settings allow.
 struct PlaysBoardFeedback: ViewModifier {
     let board: BoardState?
-    /// The board slides the last move's piece in when it changes.
-    let slides: Bool
+    /// What the board slides into place when it changes, if anything.
+    let sliding: MoveFeedback?
     @State private var onScreen = false
+    @State private var lastChange: ContinuousClock.Instant?
     @AppStorage(ChessSettings.soundKey) private var sound = true
     @AppStorage(ChessSettings.vibrationKey) private var vibration = true
     @Environment(\.boardFeedback) private var feedback
@@ -51,7 +54,13 @@ struct PlaysBoardFeedback: ViewModifier {
             // Another tab's board can still change: the bot's move comes in.
             .onDisappear { onScreen = false }
             .onChange(of: board) { old, new in
-                guard onScreen, let move = MoveFeedback(from: old, to: new, slides: slides) else { return }
+                guard onScreen, let move = MoveFeedback(from: old, to: new, sliding: sliding) else { return }
+                // Dragging quickly through a game would rattle and buzz, so
+                // moves on the heels of another are quiet.
+                let now = ContinuousClock.now
+                let rushed = lastChange.map { now - $0 < .milliseconds(120) } ?? false
+                lastChange = now
+                guard !rushed else { return }
                 if sound { feedback.sound(move) }
                 if vibration { feedback.vibrate(move) }
             }
@@ -64,7 +73,6 @@ actor BoardSounds {
     static let shared = BoardSounds()
 
     private var players: [MoveFeedback: AVAudioPlayer] = [:]
-    private var lastPlayed: ContinuousClock.Instant?
 
     init() {
         #if os(iOS)
@@ -78,16 +86,10 @@ actor BoardSounds {
         Bundle.module.url(forResource: move.rawValue, withExtension: "wav", subdirectory: "Sounds")
     }
 
-    /// Returns whether it played: dragging through a game changes the board
-    /// faster than knocks can be told apart, so some are left out.
-    @discardableResult
-    func play(_ move: MoveFeedback) -> Bool {
-        let now = ContinuousClock.now
-        if let lastPlayed, now - lastPlayed < .milliseconds(70) { return false }
-        guard let player = player(for: move) else { return false }
-        lastPlayed = now
+    func play(_ move: MoveFeedback) {
+        guard let player = player(for: move) else { return }
         player.currentTime = 0
-        return player.play()
+        player.play()
     }
 
     private func player(for move: MoveFeedback) -> AVAudioPlayer? {
