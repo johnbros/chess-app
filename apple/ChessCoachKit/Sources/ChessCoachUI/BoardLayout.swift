@@ -51,6 +51,7 @@ extension View {
     /// For a scroll view with a board in it. On a Mac with a mouse the
     /// scroll bar takes room, so as words come and go it would come and go
     /// too, and shift the board sideways.
+    @ViewBuilder
     func boardScroll() -> some View {
         #if os(macOS)
         scrollIndicators(.never)
