@@ -259,9 +259,16 @@ final class LiveScreen {
         #endif
     }
 
-    /// Lets the screen settle, then notes every place the board goes.
+    /// Waits until the board has been still for a while (a new window's bars
+    /// can come in late on a busy machine), then notes every place it goes.
     func watch() async throws {
-        try await settle()
+        var still = 0
+        var before = trail.current
+        for _ in 0..<200 where still < 15 {
+            try await settle(.milliseconds(100))
+            still = before != nil && trail.current == before ? still + 1 : 0
+            before = trail.current
+        }
         let start = try #require(trail.current, "there's a board on screen")
         #expect(start.width > 200 && abs(start.width - start.height) < 1, "the board is \(start)")
         trail.frames = [start]
