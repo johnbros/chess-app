@@ -225,7 +225,7 @@ struct PlayBoardView: View {
             PlayBoard(model: model)
                 .frame(width: wideBoardSide, height: wideBoardSide)
             VStack(alignment: .leading, spacing: 12) {
-                PlayerStrip(model: model, side: model.player.other)
+                PlayerStrip(model: model, side: model.player.other, roomForTaken: 90)
                 PlayPanel(model: model, inline: true, stacked: true)
                 if model.showsHint {
                     HintCard(model: model)
@@ -238,7 +238,7 @@ struct PlayBoardView: View {
                 } else {
                     Spacer(minLength: 0)
                 }
-                PlayerStrip(model: model, side: model.player)
+                PlayerStrip(model: model, side: model.player, roomForTaken: 90)
             }
             .frame(width: 300, height: wideBoardSide)
             .animation(.easeInOut(duration: 0.2), value: model.showsHint)
@@ -440,6 +440,9 @@ extension PlayBoard {
 struct PlayerStrip: View {
     let model: PlayModel
     let side: Side
+    /// About what the name, the lead and the spinner leave of the strip:
+    /// less in the column beside a board.
+    var roomForTaken: CGFloat = 150
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
@@ -457,11 +460,10 @@ struct PlayerStrip: View {
                 .lineLimit(1)
                 .layoutPriority(1)
             // Smaller pieces late in a game, so the strip stays one line.
-            ViewThatFits(in: .horizontal) {
-                TakenPieces(pieces: taken, side: side.other)
-                TakenPieces(pieces: taken, side: side.other, size: 15)
-                TakenPieces(pieces: taken, side: side.other, size: 11)
-            }
+            // Not `ViewThatFits`: SwiftUI can measure what's in it off the
+            // main thread while something animates, and the app crashed
+            // there now and then when a piece was taken.
+            TakenPieces(pieces: taken, side: side.other, size: TakenPieces.size(for: taken, in: roomForTaken))
             if let lead {
                 Text("+\(lead)")
                     .font(.system(.footnote, design: theme.titleDesign, weight: .heavy))
@@ -507,6 +509,19 @@ struct TakenPieces: View {
             }
         }
         .accessibilityHidden(true)
+    }
+
+    /// The biggest size at which `pieces` fit in `room`.
+    static func size(for pieces: [PieceKind], in room: CGFloat) -> CGFloat {
+        [20, 15].first { width(of: pieces, size: $0) <= room } ?? 11
+    }
+
+    static func width(of pieces: [PieceKind], size: CGFloat) -> CGFloat {
+        let grouped = Self.groups(pieces)
+        // As drawn: the same kinds overlap, the kinds sit 3 points apart.
+        var width = CGFloat(max(grouped.count - 1, 0)) * 3
+        for group in grouped { width += size + CGFloat(group.count - 1) * size * 0.45 }
+        return width
     }
 
     struct Group: Hashable {

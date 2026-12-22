@@ -138,8 +138,10 @@ struct SteadyBoardTests {
         screen.expectSteady("your move")
     }
 
-    /// A game against the bot, taking whatever's on offer, with a hint.
-    @Test(arguments: 0..<6) func game(_ n: Int) async throws {
+    /// Games against the bot, taking whatever's on offer, with a hint.
+    /// Three, since each goes its own way: a crash as a piece was taken
+    /// showed in about half of them.
+    @Test(arguments: 1...3) func game(_ number: Int) async throws {
         await ScreenshotTurn.begin()
         defer { ScreenshotTurn.end() }
         let folder = FileManager.default.temporaryDirectory
@@ -187,7 +189,7 @@ struct SteadyBoardTests {
                 #expect(abs(now - start) < 0.5, "move \(turn): what's on the screen went from \(start) to \(now) tall")
             }
         }
-        screen.expectSteady("a game")
+        screen.expectSteady("game \(number)")
         model.disappeared()
     }
 
