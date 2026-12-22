@@ -48,6 +48,17 @@ extension View {
         card(padding: padding)
     }
 
+    /// For a scroll view with a board in it. On a Mac with a mouse the
+    /// scroll bar takes room, so as words come and go it would come and go
+    /// too, and shift the board sideways.
+    func boardScroll() -> some View {
+        #if os(macOS)
+        scrollIndicators(.never)
+        #else
+        self
+        #endif
+    }
+
     /// Keeps a board (with anything laid over it) no taller than what's on
     /// screen. Put it outside the board's overlays so they size with it.
     func boardFrame() -> some View {

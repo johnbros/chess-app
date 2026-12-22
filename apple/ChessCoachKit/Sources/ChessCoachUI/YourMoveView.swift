@@ -145,6 +145,7 @@ struct YourMoveSheet: View {
             ScrollView {
                 YourMoveView(model: model, flipped: flipped).padding()
             }
+            .boardScroll()
             .themedScreen(theme)
             .navigationTitle("Your move")
             #if os(iOS)

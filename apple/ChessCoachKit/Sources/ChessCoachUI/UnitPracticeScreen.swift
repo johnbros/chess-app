@@ -20,6 +20,7 @@ public struct UnitPracticeScreen: View {
             UnitPracticeContent(model: model, onDone: onDone)
                 .padding()
         }
+        .boardScroll()
         .themedScreen(theme)
         .navigationTitle("Practice: \(model.unit.title)")
         #if os(iOS)

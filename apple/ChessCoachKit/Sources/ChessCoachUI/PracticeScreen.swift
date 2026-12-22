@@ -32,6 +32,7 @@ public struct PracticeScreen: View {
             }
             .padding()
         }
+        .boardScroll()
         .themedScreen(theme)
         .navigationTitle("Practice")
         #if os(iOS)

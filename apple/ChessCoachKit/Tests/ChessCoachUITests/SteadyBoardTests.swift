@@ -50,6 +50,7 @@ struct SteadyBoardTests {
             ScrollView {
                 StretchView(model: stretch, prompt: "Position 1 of 8. Play the best move you see.") {}.padding()
             }
+            .boardScroll()
             .themedScreen(.lagoon)
         })
         defer { screen.close() }
@@ -119,7 +120,7 @@ struct SteadyBoardTests {
             service: try await startService(), options: quick, explainer: TemplateExplainer()
         )
         let screen = LiveScreen(NavigationStack {
-            ScrollView { YourMoveView(model: model).padding() }.themedScreen(.lagoon)
+            ScrollView { YourMoveView(model: model).padding() }.boardScroll().themedScreen(.lagoon)
         })
         defer { screen.close() }
         try await screen.watch()
@@ -240,11 +241,6 @@ final class LiveScreen {
             .environment(\.onBoardFrame, BoardFrameReport { trail.add($0) })
         #if os(macOS)
         _ = NSApplication.shared
-        // Scroll bars drawn over the content, as with a trackpad. A CI Mac
-        // has no trackpad, so its bars take room when a screen gets long.
-        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
-        arguments["AppleShowScrollBars"] = "WhenScrolling"
-        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         window = UnconstrainedWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],

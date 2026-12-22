@@ -41,6 +41,7 @@ public struct LessonScreen<PlayOut: View>: View {
             .onChange(of: model.index) { withAnimation { proxy.scrollTo("top", anchor: .top) } }
             .onChange(of: model.lesson.id) { proxy.scrollTo("top", anchor: .top) }
         }
+        .boardScroll()
         .themedScreen(theme)
         .navigationTitle(model.lesson.title)
         #if os(iOS)

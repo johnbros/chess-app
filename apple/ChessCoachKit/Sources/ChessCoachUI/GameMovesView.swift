@@ -89,6 +89,7 @@ public struct GameMovesView: View {
             .frame(maxWidth: 1100)
             .frame(maxWidth: .infinity)
         }
+        .boardScroll()
         .themedScreen(theme)
         .onChange(of: review) {
             betterLine = nil
