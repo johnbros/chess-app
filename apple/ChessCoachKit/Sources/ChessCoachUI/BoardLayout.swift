@@ -136,3 +136,25 @@ struct BoardColumnWidth: ViewModifier {
             .frame(maxWidth: .infinity)
     }
 }
+
+/// Hears where a board is on screen each time that changes. The tests set
+/// one (`onBoardFrame` in the environment) to check that boards stay put.
+struct BoardFrameReport: Sendable {
+    let report: @MainActor (CGRect) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var onBoardFrame: BoardFrameReport? = nil
+}
+
+struct BoardFrameReporter: ViewModifier {
+    @Environment(\.onBoardFrame) private var onBoardFrame
+
+    func body(content: Content) -> some View {
+        if let onBoardFrame {
+            content.onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { onBoardFrame.report($0) }
+        } else {
+            content
+        }
+    }
+}
