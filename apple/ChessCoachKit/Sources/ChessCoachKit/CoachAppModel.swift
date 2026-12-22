@@ -41,6 +41,10 @@ public final class CoachAppModel {
     public let games: GamesModel
     public let learn: LearnModel
     public let practice: PracticeModel
+    /// What the player's own games teach: positions to practise, the report.
+    public let own: OwnGamesStore
+    /// Looks through games that haven't been reviewed yet.
+    public let lookThrough: LookThroughModel
     /// Pasting or opening a game from elsewhere to review it.
     public let review: ReviewModel
 
@@ -50,6 +54,7 @@ public final class CoachAppModel {
         learnProgress: LearnProgressStore,
         practiceHistory: PracticeHistoryStore,
         unitPractice: UnitPracticeStore = UnitPracticeStore(url: nil),
+        own: OwnGamesStore = OwnGamesStore(url: nil),
         importer: ChessComImporter = ChessComImporter(),
         explainer: any Explainer = Explainers.best(),
         defaults: UserDefaults = .standard,
@@ -61,20 +66,24 @@ public final class CoachAppModel {
             library: library, skill: skill, explainer: explainer, defaults: defaults, makeService: makeService
         )
         self.games = GamesModel(
-            library: library, skill: skill, importer: importer, explainer: explainer,
+            library: library, skill: skill, own: own, importer: importer, explainer: explainer,
             defaults: defaults, makeService: makeService
         )
         self.learn = LearnModel(
             skill: skill, progress: learnProgress, unitPractice: unitPractice, explainer: explainer,
             makeService: makeService
         )
+        self.own = own
+        let lookThrough = LookThroughModel(library: library, own: own, skill: skill, makeService: makeService)
+        self.lookThrough = lookThrough
         self.practice = PracticeModel(
-            skill: skill, history: practiceHistory, explainer: explainer, makeService: makeService
+            skill: skill, history: practiceHistory, own: own, lookThrough: lookThrough, explainer: explainer, makeService: makeService
         )
         self.review = ReviewModel(explainer: explainer, skill: skill, makeService: makeService)
         // A pasted chess.com game of theirs is told from their side.
         let games = self.games
         self.review.knownNames = { [games.username] }
+        lookThrough.isBusy = { [weak self] in self?.needsEngine ?? false }
     }
 
     /// The app as the player uses it: everything kept in Application
@@ -87,7 +96,8 @@ public final class CoachAppModel {
             library: library,
             learnProgress: LearnProgressStore(),
             practiceHistory: PracticeHistoryStore(),
-            unitPractice: UnitPracticeStore()
+            unitPractice: UnitPracticeStore(),
+            own: OwnGamesStore()
         )
     }
 
@@ -114,6 +124,37 @@ public final class CoachAppModel {
     public func openLesson(_ next: SuggestedNext) {
         learn.requestedLesson = LessonRequest(id: next.lesson.id, step: next.step)
         section = .learn
+    }
+
+    /// The player is playing or in a lesson, so background work waits: the
+    /// one engine answers their moves first.
+    var needsEngine: Bool {
+        switch section {
+        case .home, .games: return false
+        case .learn: return true
+        case .practice:
+            guard practice.stage == .playing else { return false }
+            return practice.stretch?.stage != .done
+        case .play:
+            switch play.phase {
+            case .playing, .starting, .reviewing: return true
+            default: return false
+            }
+        }
+    }
+
+    /// Shows Practice, narrowed to one finding from the report.
+    public func practise(_ finding: Finding) {
+        practice.practise(finding)
+        section = .practice
+    }
+
+    /// Words for Home's practice tile: the player's own positions when some
+    /// are due.
+    public var practiceWords: String {
+        let c = own.counts()
+        guard c.ready > 0 else { return "Play a few moves from a real game, then see how they went" }
+        return "\(OwnWords.ready(c)): positions that went wrong in your own games"
     }
 
     /// Words for Home's play tile: "the bot at about 750".

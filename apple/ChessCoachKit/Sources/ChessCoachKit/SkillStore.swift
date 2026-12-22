@@ -94,6 +94,8 @@ public final class SkillStore {
     /// Adds a reviewed game, played as `side`. `opponentRating` is the
     /// opponent's rating on the app's scale (or the bot's level), when known.
     /// `hintedPlies` are the moves the player asked for a hint on.
+    /// `played` is when, in seconds since 1970 (nil: just now): games count
+    /// in the order they were played, whenever they're looked at.
     /// Returns a token that `takeBack` accepts while it is still the newest.
     @discardableResult
     public func record(
@@ -103,7 +105,8 @@ public final class SkillStore {
         players: HumanPlayers,
         opponentRating: UInt16? = nil,
         againstBot: Bool = false,
-        hintedPlies: [UInt32] = []
+        hintedPlies: [UInt32] = [],
+        played: UInt64? = nil
     ) async throws -> UUID {
         let tracker = self.tracker
         let moves = review.moves
@@ -113,7 +116,7 @@ public final class SkillStore {
             try tracker.recordGame(
                 pgn: pgn, judgements: moves, side: side, players: players,
                 opponentRating: opponentRating, againstBot: againstBot,
-                hintedPlies: hintedPlies
+                hintedPlies: hintedPlies, played: played
             )
         }.value
         let token = UUID()
@@ -142,6 +145,29 @@ public final class SkillStore {
         refresh()
         return true
     }
+
+    /// The level after each day of games and practice, oldest first, by when
+    /// they were played. The last point is today's level.
+    public func levelHistory() -> [LevelPoint] {
+        _ = summary  // so views reading this update with the profile
+        return tracker.levelHistory()
+    }
+
+    /// How the level moved over about the last four weeks, in words. Small
+    /// moves are within what the estimate can't tell, so they read as steady.
+    public func levelChangeWords(now: Date = Date(), calendar: Calendar = .current) -> String {
+        _ = summary
+        guard let c = tracker.levelChange() else {
+            return "A few more games and I can tell you which way you're going."
+        }
+        let since = PlayWords.date(c.since, now: now, calendar: calendar)
+        let move = Int(c.to) - Int(c.from)
+        if abs(move) < Self.smallestChange { return "About the same as on \(since)." }
+        return "\(move > 0 ? "Up" : "Down") about \(abs(move)) since \(since)."
+    }
+
+    /// Changes under this are noise.
+    public static let smallestChange = 30
 
     private func refresh() {
         summary = tracker.summary()

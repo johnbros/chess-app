@@ -35,7 +35,7 @@ public struct CoachAppView: View {
             }
             Tab(CoachSection.games.title, systemImage: CoachSection.games.systemImage, value: CoachSection.games) {
                 NavigationStack {
-                    GamesScreen(model: model.games) { model.resumeGame() }
+                    GamesScreen(model: model.games, lookThrough: model.lookThrough) { model.resumeGame() }
                 }
             }
         }
@@ -63,6 +63,7 @@ struct HomeScreen: View {
     let model: CoachAppModel
     @State private var reviewing = false
     @State private var settingLevel = false
+    @State private var showingProgress = false
     #if os(macOS)
     @Environment(\.openWindow) private var openWindow
     #endif
@@ -99,6 +100,12 @@ struct HomeScreen: View {
             model.play.refresh()
             model.games.refresh()
         }
+        .task { await model.lookThrough.refresh() }
+        .navigationDestination(isPresented: $showingProgress) {
+            ProgressScreen(skill: model.skill, own: model.own, lookThrough: model.lookThrough) { finding in
+                model.practise(finding)
+            }
+        }
         .sheet(isPresented: $settingLevel) {
             LevelSheet(skill: model.skill)
                 #if os(iOS)
@@ -119,6 +126,12 @@ struct HomeScreen: View {
         if model.skill.hasEvidence {
             VStack(alignment: .leading, spacing: 12) {
                 SkillCard(skill: model.skill)
+                Button {
+                    showingProgress = true
+                } label: {
+                    Label("See how you're doing", systemImage: "chart.line.uptrend.xyaxis")
+                }
+                .buttonStyle(.chunky)
                 Button {
                     settingLevel = true
                 } label: {
@@ -187,7 +200,7 @@ struct HomeScreen: View {
         LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
             HomeTile(
                 title: "Practice",
-                detail: "Play a few moves from a real game, then see how they went",
+                detail: model.practiceWords,
                 systemImage: CoachSection.practice.systemImage
             ) { model.section = .practice }
             HomeTile(

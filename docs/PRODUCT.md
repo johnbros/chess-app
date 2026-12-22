@@ -69,6 +69,9 @@ Review isn't a fourth mode. It runs underneath everything.
 - **Headline:** the move where the game was decided.
 - **Mistakes are tagged by type:** hung a piece, missed the opponent's check,
   capture or threat, missed your own tactic.
+- **Mistakes come back:** the position before each blunder returns in
+  Practice days later until the player gets it right, and a report across
+  their games says what keeps costing them ([OWN_GAMES.md](OWN_GAMES.md)).
 - **Endgames are split** by the material going in, so "I was winning and took
   too long" is separate from "it was even and I lost".
 

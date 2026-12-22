@@ -80,6 +80,8 @@ from four kinds of evidence:
    the areas keep their strengths and weaknesses, and games and practice from
    then on move it again.
 
+Games are kept in the order they were played, whenever they are looked at, so
+the level can be drawn over time ([OWN_GAMES.md](OWN_GAMES.md#level-over-time)).
 Newer games count more (a game 25 games ago counts half as much) and the
 newest 100 are kept. The summary gives the average of the belief, to the
 nearest 10, and an 80% range. When the moves fit the 1900 network best and
