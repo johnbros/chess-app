@@ -659,7 +659,8 @@ fn plain_good(r: &ExplainRequest) -> String {
         } else {
             v.fill("leave {you_obj} worse off")
         };
-        out.push(format!("{} instead would {consequence}.", words::capitalize(&alt)));
+        let alt = alt.trim_end_matches(", with check");
+        out.push(format!("{} instead would {consequence}.", words::capitalize(alt)));
     }
     out.join(" ")
 }

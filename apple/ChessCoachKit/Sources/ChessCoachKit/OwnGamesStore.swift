@@ -173,8 +173,8 @@ public struct OwnMistakeResult: Equatable, Sendable {
         var parts: [String] = []
         // What they did in the game, told now that it can't give it away.
         if let played = mistake.position.pitfall, !result.sameMove,
-           let step = try? playLineFor(fen: mistake.position.fen, moves: [played], player: mistake.position.side).first {
-            parts.append("In the game: \(Self.lowercasedFirst(step.words))")
+           let words = try? pastMoveInWords(fen: mistake.position.fen, played: played) {
+            parts.append("In the game you \(words).")
         }
         if result.learned {
             parts.append("You've found a good move three times in a row, days apart, so it won't come back unless it happens in a new game.")
@@ -183,6 +183,4 @@ public struct OwnMistakeResult: Equatable, Sendable {
         }
         self.words = parts.joined(separator: " ")
     }
-
-    private static func lowercasedFirst(_ s: String) -> String { s.prefix(1).lowercased() + s.dropFirst() }
 }

@@ -687,6 +687,15 @@ fn line_steps(fen: &str, moves: &[String], you: shakmaty::Color) -> Result<Vec<L
     Ok(out)
 }
 
+/// A move the player with the move in `fen` made, for "In the game you ...":
+/// "took their bishop with your knight".
+#[uniffi::export]
+pub fn past_move_in_words(fen: String, played: String) -> Result<String, CoachError> {
+    let pos = position(&fen)?;
+    let m = parse_move(&pos, &played)?;
+    Ok(words::describe_move(&pos, m, pos.turn(), None, words::Form::Past))
+}
+
 /// A move in plain words for the player who has the move in `fen`: "take
 /// their bishop with your knight". For "A better move was to ...".
 #[uniffi::export]

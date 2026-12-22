@@ -142,7 +142,7 @@ struct OwnGamesTests {
         #expect(good.right)
         let got = OwnMistakeResult(mistake: other, result: good, now: today)
         #expect(got.headline == "You got it this time")
-        #expect(got.words.hasPrefix("In the game: you ") && got.words.hasSuffix("It comes back in 3 days."))
+        #expect(got.words.hasPrefix("In the game you ") && got.words.hasSuffix("It comes back in 3 days."))
         #expect(own.counts().ready == before.ready - 2)
         // Saved, and read back.
         #expect(OwnGamesStore(url: file, clock: { today }).counts() == own.counts())
