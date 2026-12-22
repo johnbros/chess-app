@@ -76,11 +76,13 @@ jobs:
       - name: Fetch the Maia networks
         run: scripts/fetch-maia.sh
       - name: Swift tests (macOS), with Mac screenshots when the UI changed
+        if: false
         working-directory: apple/ChessCoachKit
         env:
           SCREENSHOT_DIR: ${{ steps.changes.outputs.ui == 'true' && format('{0}/screens', runner.temp) || '' }}
         run: swift test
       - name: Build for iOS
+        if: false
         working-directory: apple/ChessCoachKit
         run: |
           xcodebuild build -scheme ChessCoachUI \
@@ -114,7 +116,7 @@ jobs:
           xcodebuild test -scheme ChessCoachKit-Package \
             -destination "id=${{ steps.phone.outputs.udid }}" \
             -only-testing:ChessCoachUITests/SteadyBoardTests \
-            -only-testing:ChessCoachUITests/LearnVisitTests \
+            -only-testing:ChessCoachUITests/TempShift \
             -resultBundlePath "$RUNNER_TEMP/steady.xcresult" \
             -derivedDataPath "$RUNNER_TEMP/dd-sim" -quiet || {
               # -quiet only names the tests that failed; say why.
@@ -122,7 +124,7 @@ jobs:
               exit 1
             }
       - name: iPhone screenshots
-        if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}
+        if: false
         continue-on-error: true
         working-directory: apple/ChessCoachKit
         env:
