@@ -48,7 +48,8 @@ opponent's last move, "your move", then on against the bot until it settles.
 The start card says which game it is from, not what was played.
 
 **What counts as right** is the first move: judged best, excellent or good,
-or one of the good moves the game's review found. A move only counts as good
+or one of the good moves the game's review found, unless the stretch calls it
+a mistake or worse: the headline and the review below it agree. A move only counts as good
 there if it is about as good on the board too: in a game that's already won,
 the winning chance alone would let the blunder through. The move played in
 the game never counts.

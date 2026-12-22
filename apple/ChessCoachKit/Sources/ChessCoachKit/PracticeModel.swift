@@ -351,7 +351,7 @@ public final class PracticeModel {
         guard let own, let first = report.moves.first?.judgement else { return }
         finished += 1
         playedForFinding.insert(mistake.id)
-        guard let result = own.record(mistake, firstMove: first.played.san, strong: !first.verdict.isError) else { return }
+        guard let result = own.record(mistake, firstMove: first.played.san, verdict: first.verdict) else { return }
         ownResult = OwnMistakeResult(mistake: mistake, result: result)
     }
 

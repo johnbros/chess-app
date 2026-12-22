@@ -11,6 +11,7 @@ use coach_core::report as rp;
 use crate::games::{GameLibrary, SavedGameKind};
 use crate::practice::PracticePosition;
 use crate::profile::SkillArea;
+use crate::types::Verdict;
 use crate::{CoachError, lock};
 
 /// A pattern across the player's games.
@@ -258,10 +259,10 @@ impl OwnGames {
         })
     }
 
-    /// Record a try: the player's first move (SAN) and whether the stretch
-    /// judged it best, excellent or good. Nil when the position is gone.
-    pub fn record(&self, id: String, first_move: String, strong: bool, now: i64) -> Option<OwnResult> {
-        let r = lock(&self.inner).record(&id, &first_move, strong, now)?;
+    /// Record a try: the player's first move (SAN) and the stretch's
+    /// verdict on it. Nil when the position is gone.
+    pub fn record(&self, id: String, first_move: String, verdict: Verdict, now: i64) -> Option<OwnResult> {
+        let r = lock(&self.inner).record(&id, &first_move, verdict.into(), now)?;
         Some(OwnResult { right: r.right, same_move: r.same_move, learned: r.learned, back: r.back })
     }
 }

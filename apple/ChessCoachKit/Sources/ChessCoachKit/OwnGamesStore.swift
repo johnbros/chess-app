@@ -85,8 +85,8 @@ public final class OwnGamesStore {
     /// Records how the player's first move went, and says when the position
     /// comes back.
     @discardableResult
-    public func record(_ mistake: OwnMistake, firstMove: String, strong: Bool) -> OwnResult? {
-        let result = own.record(id: mistake.id, firstMove: firstMove, strong: strong, now: now)
+    public func record(_ mistake: OwnMistake, firstMove: String, verdict: Verdict) -> OwnResult? {
+        let result = own.record(id: mistake.id, firstMove: firstMove, verdict: verdict, now: now)
         changed()
         return result
     }

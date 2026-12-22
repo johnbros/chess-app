@@ -361,15 +361,18 @@ impl OwnGames {
             .map(|mistake| OwnPick { mistake, early: mistake.due > now })
     }
 
-    /// Record a try: the first move (SAN), and whether the stretch judged it
-    /// best, excellent or good. A move the game's review found as good counts
-    /// too; the game's own mistake never does. Getting it right before it is
+    /// Record a try: the first move (SAN), and the stretch's verdict on it. Best,
+    /// excellent and good are right, and so is an inaccuracy the game's
+    /// review found as good; the game's own mistake never is. Getting it right before it is
     /// due doesn't move it on, so it can't be learned in one sitting.
-    pub fn record(&mut self, id: &str, first_move: &str, strong: bool, now: i64) -> Option<OwnResult> {
+    pub fn record(&mut self, id: &str, first_move: &str, verdict: Verdict, now: i64) -> Option<OwnResult> {
         let m = self.mistakes.iter_mut().find(|m| m.id == id)?;
         let same = |a: &str, b: &str| a.trim_end_matches(['+', '#']) == b.trim_end_matches(['+', '#']);
         let same_move = m.position.pitfall.as_deref().is_some_and(|p| same(p, first_move));
-        let right = !same_move && (strong || m.position.good_moves.iter().any(|g| same(g, first_move)));
+        // A move the game's review listed as good is right though it reads as
+        // a slip here, but never against a verdict of a mistake.
+        let listed = m.position.good_moves.iter().any(|g| same(g, first_move));
+        let right = !same_move && (!verdict.is_error() || listed && verdict < Verdict::Mistake);
         m.tries += 1;
         if right {
             m.right += 1;
@@ -676,21 +679,23 @@ mod tests {
         let mut now = played + FIRST_AFTER;
         assert_eq!(own.pick(None, &[], false, now).unwrap().mistake.id, "a-5");
         // The same slip, however the stretch judged it.
-        let r = own.record("a-5", "Nf6", true, now).unwrap();
+        let r = own.record("a-5", "Nf6", Verdict::Good, now).unwrap();
         assert!(!r.right && r.same_move);
         assert_eq!(r.back, now + MISSED_BACK_AFTER);
         now = r.back;
+        // A move the review listed, unless the stretch calls it a mistake.
+        assert!(!own.clone().record("a-5", "Qe7", Verdict::Blunder, now).unwrap().right);
         // Right, but practised again at once: that doesn't move it on.
-        let first = own.record("a-5", "Qe7", false, now).unwrap();
+        let first = own.record("a-5", "Qe7", Verdict::Inaccuracy, now).unwrap();
         assert!(first.right && !first.learned);
         assert_eq!(first.back, now + AGAIN_DAYS[0] * DAY);
-        let again = own.record("a-5", "g6", true, now + 60).unwrap();
+        let again = own.record("a-5", "g6", Verdict::Good, now + 60).unwrap();
         assert!(again.right && again.back == first.back);
         now = first.back;
-        let second = own.record("a-5", "g6", true, now).unwrap();
+        let second = own.record("a-5", "g6", Verdict::Good, now).unwrap();
         assert_eq!(second.back, now + AGAIN_DAYS[1] * DAY);
         now = second.back;
-        assert!(own.record("a-5", "Qf6", true, now).unwrap().learned, "a strong move the review didn't list counts");
+        assert!(own.record("a-5", "Qf6", Verdict::Good, now).unwrap().learned, "a strong move the review didn't list counts");
         assert!(own.pick(None, &[], true, now + 100 * DAY).is_none());
         assert_eq!(own.counts(None, now), OwnCounts { learned: 1, ..Default::default() });
         assert_eq!(own.mistakes[0].tries, 5);
@@ -708,7 +713,7 @@ mod tests {
         // Deleting one of the games keeps it for the others.
         own.forget("b");
         assert_eq!((own.mistakes[0].games.len(), own.mistakes[0].latest().game.as_str()), (2, "a"));
-        assert!(own.record("nothing", "e4", true, now).is_none());
+        assert!(own.record("nothing", "e4", Verdict::Good, now).is_none());
     }
 
     #[test]
@@ -725,9 +730,9 @@ mod tests {
         let now = 120 * DAY;
         assert_eq!(own.counts(None, now).ready, 4);
         assert_eq!(own.pick(None, &[], false, now).unwrap().mistake.id, "c-1", "tried before");
-        own.record("c-1", "zz", false, now);
+        own.record("c-1", "zz", Verdict::Blunder, now);
         assert_eq!(own.pick(None, &["c-1".into()], false, now).unwrap().mistake.id, "b-1", "newest game, most lost");
-        own.record("b-1", "zz", false, now);
+        own.record("b-1", "zz", Verdict::Blunder, now);
         assert_eq!(own.pick(None, &["b-1".into()], false, now).unwrap().mistake.id, "a-5", "another game next");
         // Asked for another each time, every one comes up before any again.
         let mut seen: Vec<String> = Vec::new();

@@ -414,7 +414,7 @@ fn own_games_become_practice_and_a_report() {
         let steps = crate::play_line(before, m.position.lead_in.clone()).unwrap();
         assert_eq!(steps.last().unwrap().fen_after, m.position.fen);
         let good = m.position.good_moves[0].clone();
-        assert!(own.record(m.id.clone(), good, false, now).unwrap().right);
+        assert!(own.record(m.id.clone(), good, Verdict::Inaccuracy, now).unwrap().right);
         seen.push(m.id);
     }
     assert_eq!(own.counts(None, now).ready, 0);
