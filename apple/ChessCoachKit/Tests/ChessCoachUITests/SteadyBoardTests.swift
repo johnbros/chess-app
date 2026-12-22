@@ -159,7 +159,8 @@ struct SteadyBoardTests {
         let screen = LiveScreen(NavigationStack { PlayScreen(model: model) })
         defer { screen.close() }
         try await screen.watch()
-        let start = try #require(screen.contentHeight)
+        // Beside the board (the Mac) nothing scrolls, so there's no height.
+        let start = screen.contentHeight
         for turn in 0..<8 {
             try await until("the player's turn") { model.isPlayersTurn || model.isOver || model.botFailed }
             guard model.isPlayersTurn else { break }
@@ -181,7 +182,7 @@ struct SteadyBoardTests {
             try await screen.settle(.milliseconds(150))
             // What's under the board keeps its height too, so a screen
             // that's scrolled a little stays put as well.
-            if !model.showsHint, !model.isOver, let now = screen.contentHeight {
+            if !model.showsHint, !model.isOver, let start, let now = screen.contentHeight {
                 #expect(abs(now - start) < 0.5, "move \(turn): what's on the screen went from \(start) to \(now) tall")
             }
         }
@@ -239,6 +240,11 @@ final class LiveScreen {
             .environment(\.onBoardFrame, BoardFrameReport { trail.add($0) })
         #if os(macOS)
         _ = NSApplication.shared
+        // Scroll bars drawn over the content, as with a trackpad. A CI Mac
+        // has no trackpad, so its bars take room when a screen gets long.
+        var arguments = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)
+        arguments["AppleShowScrollBars"] = "WhenScrolling"
+        UserDefaults.standard.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
         window = UnconstrainedWindow(
             contentRect: CGRect(origin: .zero, size: size),
             styleMask: [.titled, .closable, .resizable, .fullSizeContentView],

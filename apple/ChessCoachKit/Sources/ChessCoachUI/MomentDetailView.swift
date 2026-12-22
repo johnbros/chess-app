@@ -19,6 +19,10 @@ public struct MomentDetailView: View {
     @State private var game: GameStretch?
     @State private var bestLine: BoardPlayback
     @State private var tryingIt = false
+    /// The coach's words weren't written yet when the moment opened: they
+    /// go under the board this time, so they don't push it down when they
+    /// arrive.
+    @State private var wordsUnderBoard: Bool
     @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
@@ -39,6 +43,7 @@ public struct MomentDetailView: View {
         _refutation = State(initialValue: Self.startOfRefutation(moment))
         _game = State(initialValue: moment.game)
         _bestLine = State(initialValue: moment.bestLine)
+        _wordsUnderBoard = State(initialValue: explanation == nil)
     }
 
     static func startOfRefutation(_ moment: KeyMoment) -> BoardPlayback {
@@ -72,6 +77,7 @@ public struct MomentDetailView: View {
             game = moment.game
             bestLine = moment.bestLine
             showing = .whatHappened
+            wordsUnderBoard = explanation == nil
         }
     }
 
@@ -81,6 +87,9 @@ public struct MomentDetailView: View {
         } top: {
             header
         } bottom: {
+            if wordsUnderBoard {
+                VStack(alignment: .leading, spacing: 14) { words }.card()
+            }
             tryButton
         }
     }
@@ -100,30 +109,42 @@ public struct MomentDetailView: View {
             if showsNotation {
                 Text(moment.title).font(.footnote.monospaced()).foregroundStyle(.secondary)
             }
-            CoachSays {
-                if let explanation {
-                    Text(explanation.text)
-                } else {
-                    Text("Let me look at this one…").foregroundStyle(.secondary)
-                }
-            }
-            if hasBetterMove && showing != .betterMove {
+            if !wordsUnderBoard { words }
+            if hasBetterMove {
                 // The better move's sequence is the lesson: one press away.
+                // Pressed, it turns into the way back, in the same place.
                 Button {
-                    showBetterLine()
+                    if showing == .betterMove { showing = .whatHappened } else { showBetterLine() }
                 } label: {
-                    Label(betterLineButton, systemImage: "play.circle.fill")
+                    if showing == .betterMove {
+                        Label("Back to what happened", systemImage: "arrow.uturn.backward")
+                    } else {
+                        Label(betterLineButton, systemImage: "play.circle.fill")
+                    }
                 }
                 .buttonStyle(.bordered)
-            }
-            if let tip = explanation?.tip {
-                TipLine(text: tip)
+                .lineLimit(1)
             }
             if moment.kind == .miss && moment.judgement.verdict.isError {
                 StandingChange(before: moment.standingBefore, after: moment.standingAfter)
             }
         }
         .card()
+    }
+
+    /// Why, in the coach's words, and the tip that goes with it.
+    @ViewBuilder
+    private var words: some View {
+        CoachSays {
+            if let explanation {
+                Text(explanation.text)
+            } else {
+                Text("Let me look at this one…").foregroundStyle(.secondary)
+            }
+        }
+        if let tip = explanation?.tip {
+            TipLine(text: tip)
+        }
     }
 
     private var betterLineButton: String {

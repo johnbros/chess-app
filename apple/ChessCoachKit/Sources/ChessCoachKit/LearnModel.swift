@@ -64,7 +64,7 @@ public final class LearnModel {
 
     public init(
         skill: SkillStore? = nil,
-        progress: LearnProgressStore = LearnProgressStore(),
+        progress: LearnProgressStore = LearnProgressStore(url: nil),
         unitPractice: UnitPracticeStore = UnitPracticeStore(url: nil),
         options: ReviewOptions = .standard,
         explainer: any Explainer = Explainers.best(),
@@ -163,11 +163,10 @@ public final class LearnModel {
         )
     }
 
-    /// True when `lessonID` is its unit's last lesson, or every other
-    /// lesson in the unit is finished.
+    /// True when finishing `lessonID` finishes its unit: every other lesson
+    /// in it is done. The unit's last lesson taken on its own doesn't.
     public func endsUnit(_ lessonID: String) -> Bool {
         guard let unit = unit(of: lessonID) else { return false }
-        if unit.lessons.last?.id == lessonID { return true }
         return unit.lessons.allSatisfy { $0.id == lessonID || progress.isFinished($0.id) }
     }
 
@@ -184,7 +183,8 @@ public final class LearnModel {
                 return try await self.engine()
             },
             explainer: explainer,
-            usesNotation: usesNotation
+            usesNotation: usesNotation,
+            isLessonDone: { [weak self] in self?.progress.isFinished($0) ?? false }
         )
     }
 

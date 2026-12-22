@@ -207,10 +207,18 @@ struct PlaybackControls: View {
     var showsNotation: Bool
     /// In place of "Move 2 of 7".
     var title: String?
+    /// The move that the words under the board are about already (a verdict
+    /// on the player's own move). There the buttons stand alone, which
+    /// leaves those words more room; on other moves the caption is under them.
+    var quietAt: Int?
     @State private var playing = false
     @Environment(\.chessTheme) private var theme
 
-    init(playback: Binding<BoardPlayback>, startHint: String, showsNotation: Bool, title: String? = nil) {
+    init(
+        playback: Binding<BoardPlayback>, startHint: String, showsNotation: Bool,
+        title: String? = nil, quietAt: Int? = nil
+    ) {
+        self.quietAt = quietAt
         self._playback = playback
         self.startHint = startHint
         self.showsNotation = showsNotation
@@ -219,7 +227,7 @@ struct PlaybackControls: View {
 
     var body: some View {
         VStack(spacing: 12) {
-            caption
+            if quietAt == nil { caption }
             HStack(spacing: 0) {
                 control("backward.end.fill", "Start of line", disabled: playback.isAtStart) { playback.goToStart() }
                 control("chevron.backward", "Back one move", disabled: playback.isAtStart) { playback.stepBack() }
@@ -248,6 +256,7 @@ struct PlaybackControls: View {
                 control("chevron.forward", "Forward one move", disabled: playback.isAtEnd) { playback.stepForward() }
                 control("forward.end.fill", "End of line", disabled: playback.isAtEnd) { playback.goToEnd() }
             }
+            if let quietAt, playback.index != quietAt { caption }
         }
         .task(id: playing) {
             guard playing else { return }
@@ -268,10 +277,8 @@ struct PlaybackControls: View {
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
             }
-            Text(playback.currentStep?.words ?? startHint)
+            SteadyText(text: playback.currentStep?.words ?? startHint, among: [startHint] + playback.steps.map(\.words))
                 .font(.body.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(.opacity)
             if showsNotation, !playback.steps.isEmpty {
                 Text(playback.notation)
                     .font(.footnote.monospaced())
@@ -298,6 +305,26 @@ struct PlaybackControls: View {
         .disabled(disabled)
         .accessibilityLabel(label)
         .frame(maxWidth: .infinity)
+    }
+}
+
+/// Words that change in place, with room for the longest of `among`, so
+/// what's under them stays put.
+struct SteadyText: View {
+    let text: String
+    let among: [String]
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(Set(among)).sorted(), id: \.self) { other in
+                Text(other).fixedSize(horizontal: false, vertical: true)
+            }
+            .hidden()
+            .accessibilityHidden(true)
+            Text(text)
+                .fixedSize(horizontal: false, vertical: true)
+                .contentTransition(.opacity)
+        }
     }
 }
 

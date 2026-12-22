@@ -9,7 +9,11 @@ struct UnitPracticeTests {
     private let noon = Date(timeIntervalSince1970: 1_800_000_000)
 
     private func learn(_ store: UnitPracticeStore = UnitPracticeStore(url: nil)) -> LearnModel {
-        LearnModel(unitPractice: store, explainer: TemplateExplainer(), makeService: noEngine)
+        // Progress in memory: the default is the app's own saved file.
+        LearnModel(
+            progress: LearnProgressStore(url: nil), unitPractice: store,
+            explainer: TemplateExplainer(), makeService: noEngine
+        )
     }
 
     private func model(_ unitID: String, store: UnitPracticeStore = UnitPracticeStore(url: nil)) throws
@@ -90,10 +94,14 @@ struct UnitPracticeTests {
         #expect(missed.words.contains("comes back"))
     }
 
-    @Test func theUnitsLastLessonOffersTheSet() throws {
+    @Test func theLessonThatFinishesTheUnitOffersTheSet() throws {
         let l = learn()
         let unit = try #require(l.unit("tactics"))
         let last = try #require(unit.lessons.last)
+        // The last lesson on its own doesn't finish the unit: the others
+        // are still to do.
+        #expect(!l.endsUnit(last.id))
+        for other in unit.lessons.dropLast() { l.progress.finish(other.id) }
         #expect(l.endsUnit(last.id))
         #expect(!l.endsUnit(unit.lessons[0].id))
         let lesson = try #require(l.lessonModel(for: last.id))
@@ -103,6 +111,23 @@ struct UnitPracticeTests {
         #expect(lesson.offersUnitPractice)
         lesson.startUnitPractice()
         #expect(opened == "tactics")
+    }
+
+    @Test func aLessonDoneInLearnSaysSoBeforeItsPracticed() throws {
+        let l = learn()
+        let unit = try #require(l.unit("tactics"))
+        l.progress.finish("tactics/forks")
+        let m = try #require(l.unitPracticeModel(for: unit.id))
+        func words(_ id: String) -> String? {
+            m.summary.lessons.first { $0.lesson == id }.map(m.words(for:))
+        }
+        #expect(words("tactics/forks") == "Lesson done · not practiced yet")
+        #expect(words("tactics/pins") == "Not practiced yet")
+        let fork = try #require(
+            l.unitPractice.pickSet("tactics", level: 750, seed: 1).first { $0.lesson.hasPrefix("tactics/") }
+        )
+        l.unitPractice.record(fork, firstMove: fork.best, strong: true)
+        #expect(words(fork.lesson) == "Found 1 of 1")
     }
 }
 

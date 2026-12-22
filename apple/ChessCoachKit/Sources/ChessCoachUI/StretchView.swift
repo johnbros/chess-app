@@ -41,7 +41,8 @@ public struct StretchView: View {
     }
 
     private var playing: some View {
-        BoardBeside {
+        // The status changes with every move, so it goes under the board.
+        BoardBeside(boardFirst: true) {
             boardCard
         } top: {
             status.card()
@@ -69,7 +70,11 @@ public struct StretchView: View {
             if model.showsLength {
                 MoveDots(done: model.playerMoves, total: model.target)
             }
-            subtitle
+            // Always two lines' room, so what's under it stays put too.
+            ZStack(alignment: .topLeading) {
+                Text(" ").font(.subheadline).lineLimit(2, reservesSpace: true).hidden()
+                subtitle
+            }
         }
         .animation(.easeInOut(duration: 0.15), value: model.stage)
     }

@@ -27,7 +27,7 @@ public final class LessonModel {
     @ObservationIgnored private let next: @MainActor (String) -> LessonInfo?
     @ObservationIgnored private let endsUnit: @MainActor (String) -> Bool
     /// Opens the set of practice positions for a unit (by id), offered on
-    /// the end screen of a unit's last lesson. Nil: not offered.
+    /// the end screen of the lesson that finishes a unit. Nil: not offered.
     @ObservationIgnored public var practiceUnit: (@MainActor (String) -> Void)?
 
     /// Opens `lesson` at `step`, or where the player left it (from the start
@@ -77,9 +77,8 @@ public final class LessonModel {
     /// The lesson after this one on the player's path, if any is left.
     public var nextLesson: LessonInfo? { next(lesson.id) }
 
-    /// True when this lesson closes its unit (the unit's last lesson, or
-    /// the last of its lessons left), so the end screen offers the unit's
-    /// practice set.
+    /// True when this lesson finishes its unit (the others are all done),
+    /// so the end screen says so and offers the unit's practice set.
     public var offersUnitPractice: Bool { practiceUnit != nil && endsUnit(lesson.id) }
 
     /// Opens the practice set for this lesson's unit.

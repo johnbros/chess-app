@@ -226,7 +226,7 @@ struct PlayBoardView: View {
                 .frame(width: wideBoardSide, height: wideBoardSide)
             VStack(alignment: .leading, spacing: 12) {
                 PlayerStrip(model: model, side: model.player.other)
-                PlayPanel(model: model, inline: true)
+                PlayPanel(model: model, inline: true, stacked: true)
                 if model.showsHint {
                     HintCard(model: model)
                 }
@@ -540,6 +540,8 @@ struct TakenPieces: View {
 struct PlayPanel: View {
     let model: PlayModel
     var inline = false
+    /// Inline, the buttons go under the status: for a narrow column.
+    var stacked = false
     @State private var confirmingResign = false
     @Environment(\.chessTheme) private var theme
 
@@ -572,28 +574,25 @@ struct PlayPanel: View {
     private var content: some View {
         VStack(alignment: .leading, spacing: 12) {
             if inline && canResign {
-                // Status and buttons on one row when they fit; otherwise
-                // Resign shrinks to its flag, and in a narrow column the
-                // buttons go under the status rather than squeezing it.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .center, spacing: 12) {
-                        statusText.fixedSize()
-                        Spacer(minLength: 8)
-                        hintButton.fixedSize()
-                        resignButton.fixedSize()
-                    }
-                    HStack(alignment: .center, spacing: 12) {
-                        statusText.fixedSize()
-                        Spacer(minLength: 8)
-                        hintButton.fixedSize()
-                        resignFlag.fixedSize()
-                    }
+                // One shape whatever the status says, so nothing around it
+                // moves when the turn changes. Resign is just its flag, to
+                // leave room for Hint.
+                if stacked {
                     VStack(alignment: .leading, spacing: 10) {
                         statusText
                         HStack(spacing: 12) {
                             hintButton.fixedSize()
                             resignFlag.fixedSize()
                         }
+                    }
+                } else {
+                    HStack(alignment: .center, spacing: 12) {
+                        statusText
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.6)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        hintButton.fixedSize()
+                        resignFlag.fixedSize()
                     }
                 }
             } else {

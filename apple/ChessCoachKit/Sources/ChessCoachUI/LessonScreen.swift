@@ -129,16 +129,19 @@ struct LessonProgressHeader: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
-                if model.canGoBack {
-                    Button {
-                        withAnimation { model.goBack() }
-                    } label: {
-                        Label("Back", systemImage: "chevron.backward")
-                            .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(theme.accent)
+                // Keeps its room on the first step, where there's nothing
+                // to go back to, so the board doesn't drop on the second.
+                Button {
+                    withAnimation { model.goBack() }
+                } label: {
+                    Label("Back", systemImage: "chevron.backward")
+                        .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
                 }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.accent)
+                .opacity(model.canGoBack ? 1 : 0)
+                .disabled(!model.canGoBack)
+                .accessibilityHidden(!model.canGoBack)
                 Spacer()
                 Text(model.isAtEnd ? "Done" : "Step \(model.index + 1) of \(model.stepCount)")
                     .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
@@ -341,13 +344,21 @@ struct ExampleStepView: View {
                 .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
                 .foregroundStyle(.secondary)
                 .textCase(.uppercase)
-            Text(model.exampleNote ?? playback.currentStep?.words ?? "Press Next move to play the first move.")
-                .font(.body.weight(.semibold))
-                .fixedSize(horizontal: false, vertical: true)
-                .contentTransition(.opacity)
+            SteadyText(
+                text: words(playback, at: playback.index),
+                among: (0...playback.steps.count).map { words(playback, at: $0) }
+            )
+            .font(.body.weight(.semibold))
         }
         .frame(maxWidth: .infinity, minHeight: 64, alignment: .topLeading)
         .animation(.easeInOut(duration: 0.15), value: playback.index)
+    }
+
+    /// The lesson's note on the move at `index`, else the move in words.
+    private func words(_ playback: BoardPlayback, at index: Int) -> String {
+        guard index > 0, index <= playback.steps.count else { return "Press Next move to play the first move." }
+        let note = index <= step.moves.count ? step.moves[index - 1].note : nil
+        return note ?? playback.steps[index - 1].words
     }
 }
 
@@ -368,7 +379,9 @@ public struct LessonMoveView: View {
     }
 
     public var body: some View {
-        BoardBeside(reserve: LessonProgressHeader.height) {
+        // The words change as the player tries moves, so they go under the
+        // board, the verdict first.
+        BoardBeside(reserve: LessonProgressHeader.height, boardFirst: true) {
             VStack(spacing: 14) {
                 BoardView(
                     board: model.board,
@@ -395,7 +408,8 @@ public struct LessonMoveView: View {
                     PlaybackControls(
                         playback: $model.playback,
                         startHint: "This is the position before your move.",
-                        showsNotation: showsNotation
+                        showsNotation: showsNotation,
+                        quietAt: 1
                     )
                 }
             }

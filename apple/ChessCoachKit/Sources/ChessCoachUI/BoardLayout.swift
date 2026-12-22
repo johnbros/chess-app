@@ -68,10 +68,15 @@ struct BoardFrame: ViewModifier {
 /// allows with everything else in a column beside it; otherwise the words
 /// go above the board and the buttons below.
 ///
+/// Whatever is above a board must keep its height while the board is in
+/// use, or the board jumps. Where the words change as the player moves (a
+/// status, a hint, a verdict), pass `boardFirst` and they go under it.
+///
 /// `reserve` is the height above this view that isn't board, such as a
 /// lesson's progress bar, so the board still fits without scrolling.
 struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
     var reserve: CGFloat
+    var boardFirst: Bool
     var board: Board
     var top: Top
     var bottom: Bottom
@@ -79,11 +84,13 @@ struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
 
     init(
         reserve: CGFloat = 0,
+        boardFirst: Bool = false,
         @ViewBuilder board: () -> Board,
         @ViewBuilder top: () -> Top,
         @ViewBuilder bottom: () -> Bottom
     ) {
         self.reserve = reserve
+        self.boardFirst = boardFirst
         self.board = board()
         self.top = top()
         self.bottom = bottom()
@@ -102,8 +109,13 @@ struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
             .frame(maxWidth: .infinity)
         } else {
             VStack(spacing: 16) {
-                top
-                board
+                if boardFirst {
+                    board
+                    top
+                } else {
+                    top
+                    board
+                }
                 bottom
             }
             .frame(maxWidth: 620)
@@ -120,8 +132,11 @@ struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
 }
 
 extension BoardBeside where Bottom == EmptyView {
-    init(reserve: CGFloat = 0, @ViewBuilder board: () -> Board, @ViewBuilder top: () -> Top) {
-        self.init(reserve: reserve, board: board, top: top, bottom: { EmptyView() })
+    init(
+        reserve: CGFloat = 0, boardFirst: Bool = false,
+        @ViewBuilder board: () -> Board, @ViewBuilder top: () -> Top
+    ) {
+        self.init(reserve: reserve, boardFirst: boardFirst, board: board, top: top, bottom: { EmptyView() })
     }
 }
 
