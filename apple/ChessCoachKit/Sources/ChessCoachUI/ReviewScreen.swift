@@ -73,6 +73,8 @@ public struct SettingsMenu: View {
     @Binding var showsNotation: Bool
     /// Draws the button as the look's own round badge instead of a toolbar icon.
     var round: Bool
+    @AppStorage(ChessSettings.soundKey) private var sound = true
+    @AppStorage(ChessSettings.vibrationKey) private var vibration = true
     @Environment(\.chessTheme) private var theme
 
     public init(themeID: Binding<String>, showsNotation: Binding<Bool>, round: Bool = false) {
@@ -89,6 +91,12 @@ public struct SettingsMenu: View {
                 }
             }
             Toggle("Show chess notation", isOn: $showsNotation)
+            Section {
+                Toggle("Move sounds", isOn: $sound)
+                if BoardFeedback.canVibrate {
+                    Toggle("Move vibration", isOn: $vibration)
+                }
+            }
             Section {
                 Text(ChessTheme.named(themeID).pieceCredit)
             }

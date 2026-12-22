@@ -107,7 +107,7 @@ jobs:
           echo "Simulator $udid"
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       # On an iPhone the words sit above or below the board, not beside it.
-      - name: The board stays put and lessons open afresh (iPhone)
+      - name: The board stays put, moves are heard and lessons open afresh (iPhone)
         if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}
         working-directory: apple/ChessCoachKit
         run: |
@@ -115,6 +115,7 @@ jobs:
             -destination "id=${{ steps.phone.outputs.udid }}" \
             -only-testing:ChessCoachUITests/SteadyBoardTests \
             -only-testing:ChessCoachUITests/LearnVisitTests \
+            -only-testing:ChessCoachUITests/BoardFeedbackTests \
             -resultBundlePath "$RUNNER_TEMP/steady.xcresult" \
             -derivedDataPath "$RUNNER_TEMP/dd-sim" -quiet || {
               # -quiet only names the tests that failed; say why.
@@ -133,6 +134,7 @@ jobs:
             -only-testing:ChessCoachUITests \
             -skip-testing:ChessCoachUITests/SteadyBoardTests \
             -skip-testing:ChessCoachUITests/LearnVisitTests \
+            -skip-testing:ChessCoachUITests/BoardFeedbackTests \
             -derivedDataPath "$RUNNER_TEMP/dd-sim" -quiet
       - name: Upload screenshots
         if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}

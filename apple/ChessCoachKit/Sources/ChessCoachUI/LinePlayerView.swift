@@ -36,6 +36,7 @@ public struct LinePlayerView: View {
                 board: try? boardState(fen: playback.fen),
                 geometry: BoardGeometry(flipped: flipped),
                 lastMove: playback.lastMove,
+                lastMoveTakes: playback.lastMoveTakes,
                 arrow: playback.nextStep.flatMap { MoveSquares(uci: $0.uci) },
                 arrowIsGood: isGoodLine,
                 animatesLastMove: true

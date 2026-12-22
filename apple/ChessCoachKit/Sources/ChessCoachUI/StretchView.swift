@@ -202,6 +202,7 @@ struct StretchResultsView: View {
     var body: some View {
         if let report = model.report {
             content(report)
+                .environment(\.boardIsCovered, opened != nil)
                 .onAppear { setLine(initialLine) }
                 .onChange(of: showing) { setLine(showing) }
                 .sheet(item: $opened) { moment in

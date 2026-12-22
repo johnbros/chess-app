@@ -28,6 +28,8 @@ public struct BoardPlayback: Hashable, Sendable {
     /// The step that produced the current position, if any.
     public var currentStep: LineStep? { index == 0 ? nil : steps[index - 1] }
     public var lastMove: MoveSquares? { currentStep.flatMap { MoveSquares(uci: $0.uci) } }
+    /// True when `lastMove` took a piece.
+    public var lastMoveTakes: Bool { currentStep?.san.contains("x") ?? false }
     /// The next move to be played, for an arrow or a hint.
     public var nextStep: LineStep? { index < steps.count ? steps[index] : nil }
 
