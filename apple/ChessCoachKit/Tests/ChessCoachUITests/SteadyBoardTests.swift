@@ -139,7 +139,7 @@ struct SteadyBoardTests {
     }
 
     /// A game against the bot, taking whatever's on offer, with a hint.
-    @Test func game() async throws {
+    @Test(arguments: 0..<6) func game(_ n: Int) async throws {
         await ScreenshotTurn.begin()
         defer { ScreenshotTurn.end() }
         let folder = FileManager.default.temporaryDirectory

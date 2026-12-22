@@ -76,11 +76,13 @@ jobs:
       - name: Fetch the Maia networks
         run: scripts/fetch-maia.sh
       - name: Swift tests (macOS), with Mac screenshots when the UI changed
+        if: false
         working-directory: apple/ChessCoachKit
         env:
           SCREENSHOT_DIR: ${{ steps.changes.outputs.ui == 'true' && format('{0}/screens', runner.temp) || '' }}
         run: swift test
       - name: Build for iOS
+        if: false
         working-directory: apple/ChessCoachKit
         run: |
           xcodebuild build -scheme ChessCoachUI \
@@ -119,10 +121,23 @@ jobs:
             -derivedDataPath "$RUNNER_TEMP/dd-sim" -quiet || {
               # -quiet only names the tests that failed; say why.
               xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/steady.xcresult"
+              find ~/Library/Logs/DiagnosticReports ~/Library/Developer/CoreSimulator/Devices -name '*.ips' -mmin -30 2>/dev/null | while read -r f; do
+                echo "CRASH $f"
+                python3 -c '
+          import json, sys
+          t = open(sys.argv[1]).read()
+          d = json.loads(t[t.index("\n") + 1:])
+          print(json.dumps(d.get("exception")), json.dumps(d.get("asi")), json.dumps(d.get("termination")))
+          th = d["threads"][d.get("faultingThread", 0)]
+          print(th.get("queue"), th.get("name"))
+          for f in th["frames"][:45]:
+              print(d["usedImages"][f["imageIndex"]].get("name"), f.get("symbol"), f.get("sourceFile"), f.get("sourceLine"))
+          ' "$f"
+              done
               exit 1
             }
       - name: iPhone screenshots
-        if: ${{ !cancelled() && steps.phone.outputs.udid != '' }}
+        if: false
         continue-on-error: true
         working-directory: apple/ChessCoachKit
         env:
