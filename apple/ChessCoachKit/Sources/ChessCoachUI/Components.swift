@@ -7,9 +7,12 @@ struct CardModifier: ViewModifier {
     var padding: CGFloat = 16
 
     func body(content: Content) -> some View {
+        // `minWidth: 0` keeps the card exactly as wide as it's offered.
+        // Wrapped text can measure a fraction of a point wider, and one
+        // such card widened the whole screen and moved its board.
         content
             .padding(padding)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .panel(theme, radius: theme.cornerRadius)
     }
 }

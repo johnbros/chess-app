@@ -51,12 +51,13 @@ extension View {
     /// For a scroll view with a board in it. On a Mac with a mouse the
     /// scroll bar takes room, so as words come and go it would come and go
     /// too, and shift the board sideways.
-    @ViewBuilder
+    ///
+    /// Never wider than the screen either, whatever its content measures.
     func boardScroll() -> some View {
         #if os(macOS)
-        scrollIndicators(.never)
+        return scrollIndicators(.never).frame(minWidth: 0, maxWidth: .infinity)
         #else
-        self
+        return frame(minWidth: 0, maxWidth: .infinity)
         #endif
     }
 
@@ -131,7 +132,7 @@ struct BoardBeside<Board: View, Top: View, Bottom: View>: View {
                 bottom
             }
             .frame(maxWidth: 620)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity)
         }
     }
 
@@ -160,7 +161,7 @@ struct BoardColumnWidth: ViewModifier {
     func body(content: Content) -> some View {
         content
             .frame(maxWidth: (room?.isWide ?? BoardRoom.wideBeforeMeasuring) ? 1000 : 620)
-            .frame(maxWidth: .infinity)
+            .frame(minWidth: 0, maxWidth: .infinity)
     }
 }
 

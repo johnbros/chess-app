@@ -66,7 +66,7 @@ struct UnitPracticeScreenshots {
         var seed: UInt64 = 21
         let model = UnitPracticeModel(
             unit: unit, store: store, skill: skill, service: { service }, explainer: TemplateExplainer(),
-            options: options, pacing: .zero, seeds: {
+            options: options, isLessonDone: { progress.isFinished($0) }, pacing: .zero, seeds: {
                 seed += 1
                 return seed
             }

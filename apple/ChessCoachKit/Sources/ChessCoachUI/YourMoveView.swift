@@ -47,7 +47,7 @@ public struct YourMoveView: View {
             }
         }
         .frame(maxWidth: 620)
-        .frame(maxWidth: .infinity)
+        .frame(minWidth: 0, maxWidth: .infinity)
     }
 
     private var isGoodLine: Bool {
