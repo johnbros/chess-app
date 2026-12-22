@@ -622,7 +622,8 @@ fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
             summary.push_str(" You won material along the way.");
         } else if material >= 1 {
             summary.push_str(" You picked up a pawn or two.");
-        } else if material <= -3 {
+        } else if material <= -3 && errors > 0 {
+            // With no slip it's a sacrifice, or a trade stopped halfway.
             summary.push_str(" You lost material along the way.");
         }
     }

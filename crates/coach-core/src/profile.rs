@@ -136,6 +136,18 @@ pub struct AreaEvidence {
     pub log_chances: Vec<f32>,
 }
 
+const DAY: i64 = 24 * 3600;
+
+/// Days from 1970-01-01 to a date (Howard Hinnant's civil calendar formula).
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
 /// Everything one game adds to the profile.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GameEvidence {
@@ -145,9 +157,28 @@ pub struct GameEvidence {
     /// The whole game first, then each area with at least one move.
     pub areas: Vec<AreaEvidence>,
     pub result: Option<ResultEvidence>,
+    /// When the game (or stretch) was played, unix seconds. Games kept
+    /// before this was noted have only the day in their label.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub played: Option<u64>,
+    /// Names it, so it can be taken back whatever came after.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 impl GameEvidence {
+    /// When it was played: noted, or the middle of the day its label names.
+    pub fn when(&self) -> Option<u64> {
+        self.played.or_else(|| {
+            self.label.split(", ").find_map(|part| {
+                let mut d = part.split('.').map(|x| x.parse::<i64>().ok());
+                let (y, m, day) = (d.next()??, d.next()??, d.next()??);
+                let valid = d.next().is_none() && (1970..3000).contains(&y) && (1..=12).contains(&m) && (1..=31).contains(&day);
+                valid.then(|| (days_from_civil(y, m, day) * DAY + DAY / 2) as u64)
+            })
+        })
+    }
+
     pub fn overall(&self) -> Option<&AreaEvidence> {
         self.areas.iter().find(|a| a.area.is_none())
     }
@@ -186,6 +217,44 @@ pub struct RatingEstimate {
     /// against stronger opponents (the bot) say how much more.
     #[serde(default)]
     pub at_least: bool,
+}
+
+/// The level as it stood after one day's games and practice.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LevelPoint {
+    /// When the day's last game or practice was played (unix seconds).
+    pub at: u64,
+    pub estimate: RatingEstimate,
+    /// Games counted by then.
+    pub games: u32,
+}
+
+/// How the level moved between two points.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LevelChange {
+    pub since: u64,
+    pub from: u16,
+    pub to: u16,
+}
+
+/// Games on both sides of a [`LevelChange`] before it says anything.
+pub const CHANGE_MIN_GAMES: u32 = 5;
+/// How far back a [`LevelChange`] looks, when there's that much.
+pub const CHANGE_DAYS: i64 = 28;
+
+/// How the level moved over about the last four weeks (or since there were
+/// enough games to tell, if that's less). None until there are
+/// [`CHANGE_MIN_GAMES`] games before and after.
+pub fn level_change(points: &[LevelPoint]) -> Option<LevelChange> {
+    let last = points.last()?;
+    let known = |p: &&LevelPoint| p.games >= CHANGE_MIN_GAMES;
+    let cutoff = last.at.saturating_sub((CHANGE_DAYS * DAY) as u64);
+    let from = points.iter().filter(known).rfind(|p| p.at <= cutoff).or_else(|| points.iter().find(known))?;
+    (last.games >= from.games + CHANGE_MIN_GAMES).then_some(LevelChange {
+        since: from.at,
+        from: from.estimate.rating,
+        to: last.estimate.rating,
+    })
 }
 
 /// How an area compares with the player's overall level.
@@ -301,7 +370,7 @@ impl SkillProfile {
             // The estimate from the kept evidence alone, without the old seed.
             let mut without = self.clone();
             without.seed = None;
-            let now = estimate(&without.belief(&without.games, None, Some(DEFAULT_PRIOR))).rating;
+            let now = estimate(&without.belief(None, Some(DEFAULT_PRIOR))).rating;
             s.shift = ((f32::from(s.rating) - f32::from(now)) / f32::from(GRID_STEP)).round() as i32;
         }
         self.seed = Some(s);
@@ -316,20 +385,25 @@ impl SkillProfile {
         }
     }
 
-    /// Add a game. The oldest is dropped past [`KEEP_GAMES`].
-    /// Takes back the newest game, e.g. when the player recorded it as the
+    /// Takes back a game by its key, e.g. when the player recorded it as the
     /// wrong side.
-    pub fn remove_last_game(&mut self) -> Option<GameEvidence> {
-        let last = self.games.pop();
-        let kept = self.games.len() as u32;
-        if let Some(s) = &mut self.seed {
-            s.earlier_games = s.earlier_games.min(kept);
+    pub fn remove_game(&mut self, key: &str) -> Option<GameEvidence> {
+        let at = self.games.iter().position(|g| g.key.as_deref() == Some(key))?;
+        if let Some(s) = &mut self.seed
+            && at < s.earlier_games as usize
+        {
+            s.earlier_games -= 1;
         }
-        last
+        Some(self.games.remove(at))
     }
 
+    /// Add a game, in the order the games were played: looking back through
+    /// older games must not make them count as the newest. (Games from
+    /// before the player set their level by hand stay ahead of it.) The
+    /// oldest is dropped past [`KEEP_GAMES`].
     pub fn add_game(&mut self, evidence: GameEvidence) {
-        self.games.push(evidence);
+        let first = self.seed.as_ref().map_or(0, |s| s.earlier_games as usize).min(self.games.len());
+        insert_by_date(&mut self.games, first, evidence);
         if self.games.len() > KEEP_GAMES {
             let extra = self.games.len() - KEEP_GAMES;
             self.games.drain(..extra);
@@ -361,22 +435,28 @@ impl SkillProfile {
     /// A saved profile. A profile from a newer version of the app is refused
     /// rather than read wrongly.
     pub fn from_json(json: &str) -> Result<SkillProfile, serde_json::Error> {
-        let profile: SkillProfile = serde_json::from_str(json)?;
+        let mut profile: SkillProfile = serde_json::from_str(json)?;
         if profile.version > VERSION {
             return Err(serde::de::Error::custom(format!(
                 "skill profile version {} is newer than this app reads ({VERSION})",
                 profile.version
             )));
         }
+        // Older versions kept games in the order they were looked at.
+        let first = profile.seed.as_ref().map_or(0, |s| s.earlier_games as usize).min(profile.games.len());
+        for g in profile.games.split_off(first) {
+            insert_by_date(&mut profile.games, first, g);
+        }
         Ok(profile)
     }
 
     /// The estimate and the areas, from the seed and the kept games.
     pub fn summary(&self) -> SkillSummary {
-        let overall_belief = self.belief(&self.games, None, None);
-        let overall = estimate(&overall_belief);
+        let overall = estimate(&self.belief(None, None));
         let trend = (self.games.len() >= 15).then(|| {
-            let earlier = estimate(&self.belief(&self.games[..self.games.len() - 10], None, None));
+            let games: Vec<usize> = (0..self.games.len() - 10).collect();
+            let practice: Vec<usize> = (0..self.practice.len()).collect();
+            let earlier = estimate(&self.belief_from(&games, &practice, None, None));
             i32::from(overall.rating) - i32::from(earlier.rating)
         });
         let mean = f32::from(overall.rating);
@@ -389,7 +469,7 @@ impl SkillProfile {
                 let errors: u32 = ev.iter().map(|a| a.errors).sum();
                 let blunders: u32 = ev.iter().map(|a| a.blunders).sum();
                 let estimate = (moves >= MIN_AREA_MOVES)
-                    .then(|| estimate(&self.belief(&self.games, Some(area), Some((mean, AREA_SD)))));
+                    .then(|| estimate(&self.belief(Some(area), Some((mean, AREA_SD)))));
                 let standing = match &estimate {
                     None => Standing::NotEnoughYet,
                     // A strength or a weakness only when the gap is big and
@@ -437,13 +517,61 @@ impl SkillProfile {
         }
     }
 
-    /// Log belief over the grid from `games` (oldest first): the prior, then
+    /// The level after each day the player played or practised, oldest first:
+    /// how today's estimate would have read then. It is worked out from the
+    /// kept games by when they were played, so games brought in from
+    /// chess.com fill in the past, and a level set by hand reads back over
+    /// the games before it (see [`Seed::shift`]) instead of showing as a
+    /// jump. The last point is today's level.
+    pub fn level_history(&self) -> Vec<LevelPoint> {
+        let games: Vec<Option<u64>> = self.games.iter().map(GameEvidence::when).collect();
+        let practice: Vec<Option<u64>> = self.practice.iter().map(GameEvidence::when).collect();
+        let mut times: Vec<u64> = games.iter().chain(&practice).flatten().copied().collect();
+        times.sort_unstable();
+        // The last moment of each day.
+        let ends: Vec<u64> = times
+            .iter()
+            .enumerate()
+            .filter(|&(i, t)| times.get(i + 1).is_none_or(|n| n / DAY as u64 != t / DAY as u64))
+            .map(|(_, &t)| t)
+            .collect();
+        // Anything with no date at all counts from the start.
+        let by = |when: &[Option<u64>], end: u64| -> Vec<usize> {
+            (0..when.len()).filter(|&i| when[i].is_none_or(|t| t <= end)).collect()
+        };
+        ends.into_iter()
+            .map(|at| {
+                let g = by(&games, at);
+                LevelPoint {
+                    at,
+                    games: g.len() as u32,
+                    estimate: estimate(&self.belief_from(&g, &by(&practice, at), None, None)),
+                }
+            })
+            .collect()
+    }
+
+    /// [`SkillProfile::belief_from`] everything kept.
+    fn belief(&self, area: Option<Focus>, prior: Option<(f32, f32)>) -> (Vec<f32>, bool) {
+        let games: Vec<usize> = (0..self.games.len()).collect();
+        let practice: Vec<usize> = (0..self.practice.len()).collect();
+        self.belief_from(&games, &practice, area, prior)
+    }
+
+    /// Log belief over the grid from the kept games and stretches at these
+    /// indexes (oldest first): the prior, then
     /// each game's moves (all of them, or one area's) and result, newer
     /// games counting more. The flag says whether something other than the
     /// moves places the rating above Maia's range: a result against a known
     /// opponent, or a prior (the seed, or for an area the overall rating)
     /// above it.
-    fn belief(&self, games: &[GameEvidence], area: Option<Focus>, prior: Option<(f32, f32)>) -> (Vec<f32>, bool) {
+    fn belief_from(
+        &self,
+        games: &[usize],
+        practice: &[usize],
+        area: Option<Focus>,
+        prior: Option<(f32, f32)>,
+    ) -> (Vec<f32>, bool) {
         let grid = grid();
         let (mean, sd) = prior.unwrap_or_else(|| match &self.seed {
             Some(s) => (f32::from(s.rating), SEED_SD),
@@ -453,8 +581,9 @@ impl SkillProfile {
         let mut results = vec![0.0f32; grid.len()];
         let mut any_result = false;
         let n = games.len();
-        for (i, g) in games.iter().enumerate() {
-            let weight = 0.5f32.powf((n - 1 - i) as f32 / HALF_LIFE_GAMES);
+        for (nth, &i) in games.iter().enumerate() {
+            let g = &self.games[i];
+            let weight = 0.5f32.powf((n - 1 - nth) as f32 / HALF_LIFE_GAMES);
             let ev = match area {
                 None => g.overall(),
                 Some(a) => g.area(a),
@@ -477,9 +606,10 @@ impl SkillProfile {
         }
         // Practice: moves only, each a fraction of a game move, newer
         // stretches counting more.
-        let m = self.practice.len();
-        for (i, g) in self.practice.iter().enumerate() {
-            let weight = PRACTICE_WEIGHT * 0.5f32.powf((m - 1 - i) as f32 / HALF_LIFE_PRACTICE);
+        let m = practice.len();
+        for (nth, &i) in practice.iter().enumerate() {
+            let g = &self.practice[i];
+            let weight = PRACTICE_WEIGHT * 0.5f32.powf((m - 1 - nth) as f32 / HALF_LIFE_PRACTICE);
             let ev = match area {
                 None => g.overall(),
                 Some(a) => g.area(a),
@@ -499,6 +629,17 @@ impl SkillProfile {
             .collect();
         (log, anchored)
     }
+}
+
+/// Puts a game in by when it was played, never before index `first`.
+fn insert_by_date(games: &mut Vec<GameEvidence>, first: usize, evidence: GameEvidence) {
+    let mut at = games.len();
+    if let Some(t) = evidence.when() {
+        while at > first && games[at - 1].when().is_some_and(|x| x > t) {
+            at -= 1;
+        }
+    }
+    games.insert(at, evidence);
 }
 
 /// Adds `weight` times `curve` to `total`, moved `shift` grid steps up
@@ -748,7 +889,7 @@ pub fn game_evidence_with_hints(
         }
         _ => None,
     };
-    GameEvidence { label: label(game), side, areas: out, result }
+    GameEvidence { label: label(game), side, areas: out, result, played: None, key: None }
 }
 
 // ---------- what reads the profile ----------
@@ -932,6 +1073,8 @@ mod tests {
                 AreaEvidence { area: Some(Focus::Tactics), moves, errors: moves / 4, blunders: 0, log_chances },
             ],
             result,
+            played: None,
+            key: None,
         }
     }
 
@@ -1045,12 +1188,15 @@ mod tests {
     }
 
     #[test]
-    fn newer_profiles_are_refused_and_the_last_game_can_be_taken_back() {
+    fn newer_profiles_are_refused_and_a_game_can_be_taken_back() {
         let mut p = SkillProfile::new();
-        p.add_game(game_at(1000));
+        p.add_game(GameEvidence { key: Some("mine".into()), ..game_at(1000) });
+        p.set_seed(Some(Seed::new(1200, "set by hand")));
         p.add_game(game_at(1500));
-        assert!(p.remove_last_game().is_some());
-        assert_eq!(p.games.len(), 1);
+        assert!(p.remove_game("other").is_none());
+        assert!(p.remove_game("mine").is_some(), "though another came after");
+        assert_eq!(p.games, [game_at(1500)]);
+        assert_eq!(p.seed.as_ref().unwrap().earlier_games, 0);
         let newer = p.to_json().replacen(&format!("\"version\":{VERSION}"), "\"version\":99", 1);
         assert!(SkillProfile::from_json(&newer).is_err());
     }
@@ -1127,6 +1273,76 @@ mod tests {
         assert_eq!(p.games.len(), KEEP_GAMES);
         let back = SkillProfile::from_json(&p.to_json()).unwrap();
         assert_eq!(back, p);
+    }
+
+    /// `game_at`, played on day `day`.
+    fn game_on(day: u64, rating: u16) -> GameEvidence {
+        GameEvidence { played: Some(day * DAY as u64 + 1000), ..game_at(rating) }
+    }
+
+    #[test]
+    fn games_are_kept_in_the_order_they_were_played() {
+        // The newest games first, as they're looked through, comes out the
+        // same as in the order they were played.
+        let mut looked_back = SkillProfile::with_seed(1000, "guess");
+        let mut in_order = looked_back.clone();
+        for day in (0..40).rev() {
+            looked_back.add_game(game_on(day, 800 + 10 * day as u16));
+        }
+        for day in 0..40 {
+            in_order.add_game(game_on(day, 800 + 10 * day as u16));
+        }
+        assert_eq!(looked_back, in_order);
+        // A profile saved in the order games were looked at reads in order.
+        let mut mixed = in_order.clone();
+        mixed.games.reverse();
+        assert_eq!(SkillProfile::from_json(&mixed.to_json()).unwrap(), in_order);
+        // An old game added late never goes ahead of a level set by hand.
+        in_order.set_seed(Some(Seed::new(1300, "set by hand")));
+        in_order.add_game(game_on(3, 900));
+        assert_eq!(in_order.games.last().unwrap().played, Some(3 * DAY as u64 + 1000));
+    }
+
+    #[test]
+    fn a_label_gives_the_day_of_an_older_game() {
+        let mut g = game_at(900);
+        assert_eq!(g.when(), None);
+        g.label = "You v Bot (about 800), 2026.12.17, 34 moves".into();
+        assert_eq!(g.when(), Some(1_797_508_800));
+        g.label = "a.b v c, ????.??.??, 3 moves".into();
+        assert_eq!(g.when(), None);
+        g.played = Some(5);
+        assert_eq!(g.when(), Some(5));
+    }
+
+    #[test]
+    fn the_level_over_time_ends_at_todays() {
+        let mut p = SkillProfile::with_seed(800, "guess");
+        assert!(p.level_history().is_empty());
+        for day in 0..30u64 {
+            for _ in 0..2 {
+                p.add_game(game_on(day, 800 + 20 * day as u16));
+            }
+        }
+        let mut stretch = stretch_at(1300, 5);
+        stretch.played = Some(31 * DAY as u64);
+        p.add_practice(stretch);
+        let points = p.level_history();
+        assert_eq!(points.len(), 31, "one a day");
+        assert_eq!(points.last().unwrap().estimate, p.summary().overall);
+        assert_eq!(points.last().unwrap().games, 60);
+        assert!(points.windows(2).all(|w| w[0].at < w[1].at));
+        let change = level_change(&points).unwrap();
+        assert!(change.to > change.from + 150, "{change:?}");
+        assert_eq!(change.since / DAY as u64, 2, "four weeks back");
+        // Too few games to say.
+        assert_eq!(level_change(&points[..4]), None);
+        assert_eq!(level_change(&[]), None);
+        // A level set by hand reads back over the past, not as a jump.
+        p.set_seed(Some(Seed::new(1800, "set by hand")));
+        let points = p.level_history();
+        assert!(points[10].estimate.rating > 1300, "{:?}", points[10]);
+        assert_eq!(points.last().unwrap().estimate, p.summary().overall);
     }
 
     #[test]

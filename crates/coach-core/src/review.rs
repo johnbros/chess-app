@@ -27,6 +27,9 @@ const MAX_EXTENSION_SEARCHES: usize = 60;
 /// Below this loss in centipawns the engine's view stands: the move is fine
 /// whatever the lines show (a sound sacrifice gets its material back later).
 const CONCRETE_CP: i32 = 60;
+/// Centipawns the engine must see per pawn between two lines that both win
+/// material, for the gap to count.
+const SEEN_CP: i32 = 40;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReviewOptions {
@@ -356,7 +359,7 @@ pub fn judge_with(
     } else if mate_at_stake {
         100
     } else {
-        (best_value - played_story.value()).max(0)
+        material_stake(best_value, played_story.value(), cp_loss)
     };
     let verdict = concrete_verdict(loss, cp_loss, stake, played_best, &played_story, &best_story);
 
@@ -449,6 +452,15 @@ fn centipawns(s: Score) -> i32 {
         Score::Mate(m) if m > 0 => 10000 - m,
         Score::Mate(m) => -10000 - m,
     }
+}
+
+/// What the better line gets minus what the played line gets, in pawns.
+/// Nothing when both win material and the engine sees little between them:
+/// then the gap is only in how the other side chose to lose it, a trade in
+/// one line and none in the other.
+fn material_stake(best: i32, played: i32, cp_loss: i32) -> i32 {
+    let gap = (best - played).max(0);
+    if played > 0 && cp_loss < SEEN_CP * gap { 0 } else { gap }
 }
 
 /// The verdict in beginner terms: what the move gives away on the board,
@@ -1201,6 +1213,18 @@ mod tests {
         // Allowing mate is always a blunder; missing a long mate is not.
         assert_eq!(concrete_verdict(0.0, 0, 100, false, &story(0, Some(Side::Black), 4), &story(0, None, 2)), Verdict::Blunder);
         assert_eq!(concrete_verdict(0.06, 300, 99, false, &story(1, None, 4), &story(0, Some(Side::White), 25)), Verdict::Mistake);
+    }
+
+    #[test]
+    fn two_ways_to_win_a_queen_are_both_fine() {
+        // Either rook wins the queen; one line trades it for the rook.
+        let stake = material_stake(9, 4, 60);
+        assert_eq!(stake, 0);
+        assert_eq!(concrete_verdict(0.01, 60, stake, false, &story(4, None, 4), &story(9, None, 3)), Verdict::Excellent);
+        // Winning a pawn with the queen there to take is still a miss, and
+        // so is losing a piece the engine barely minds.
+        assert_eq!(material_stake(9, 1, 600), 8);
+        assert_eq!(material_stake(0, -3, 70), 3);
     }
 
     #[test]

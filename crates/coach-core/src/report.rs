@@ -184,6 +184,10 @@ pub struct GameInsights {
     pub misses: Vec<(MissKind, Phase, Verdict)>,
     pub endgame: Option<EndgameStart>,
     pub conversion: Option<Conversion>,
+    /// The side had a won position in hand (at least [`WON_AT`] after one of
+    /// its own moves), whatever happened next.
+    #[serde(default)]
+    pub had_win: bool,
 }
 
 /// Pull the report's facts for `side` out of one game and its review.
@@ -264,6 +268,11 @@ pub fn game_insights(game: &Game, review: &GameReview, side: Side) -> GameInsigh
         }
     });
 
+    let had_win = review
+        .moves
+        .iter()
+        .any(|m| m.mover == side && white_chance.len() > m.ply + 1 && chance_for(side, m.ply + 1) >= WON_AT);
+
     GameInsights {
         side,
         white: review.headers.white.clone(),
@@ -277,6 +286,7 @@ pub fn game_insights(game: &Game, review: &GameReview, side: Side) -> GameInsigh
         misses,
         endgame,
         conversion,
+        had_win,
     }
 }
 
@@ -565,6 +575,248 @@ fn suggest_focus(
     scored.into_iter().map(|(f, _)| f).collect()
 }
 
+// ---------- what keeps costing the player, in plain words ----------
+
+/// A pattern across the player's games worth telling them about.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FindingKind {
+    /// Pieces left where they could be taken.
+    LeftPieces,
+    /// A piece was already attacked and the move did nothing about it.
+    MissedThreats,
+    /// Forks and other tricks allowed.
+    Tricks,
+    /// A checkmate that could have been stopped.
+    GotMated,
+    /// A chance to win material passed by.
+    MissedWins,
+    /// A checkmate passed by.
+    MissedMates,
+    /// Won positions that weren't won in the end.
+    LostWins,
+    /// Won games that took much longer to finish than they needed.
+    SlowFinish,
+    /// Pieces and king left at home in the opening.
+    SlowStart,
+}
+
+impl FindingKind {
+    /// The kind of finding a mistake of this kind counts toward. A slip with
+    /// nothing concrete to it isn't one the player could act on.
+    pub fn of(miss: MissKind) -> Option<FindingKind> {
+        Some(match miss {
+            MissKind::HungPiece => FindingKind::LeftPieces,
+            MissKind::IgnoredThreat => FindingKind::MissedThreats,
+            MissKind::AllowedTactic => FindingKind::Tricks,
+            MissKind::AllowedMate => FindingKind::GotMated,
+            MissKind::MissedTactic => FindingKind::MissedWins,
+            MissKind::MissedMate => FindingKind::MissedMates,
+            MissKind::Positional => return None,
+        })
+    }
+
+    /// The area of the profile it works on.
+    pub fn area(self) -> Focus {
+        match self {
+            FindingKind::LeftPieces | FindingKind::MissedThreats | FindingKind::Tricks | FindingKind::GotMated => {
+                Focus::BlunderCheck
+            }
+            FindingKind::MissedWins | FindingKind::MissedMates => Focus::Tactics,
+            FindingKind::LostWins | FindingKind::SlowFinish => Focus::Converting,
+            FindingKind::SlowStart => Focus::OpeningPrinciples,
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            FindingKind::LeftPieces => "Leaving pieces where they can be taken",
+            FindingKind::MissedThreats => "Missing what they're about to take",
+            FindingKind::Tricks => "Walking into tricks",
+            FindingKind::GotMated => "Allowing a checkmate",
+            FindingKind::MissedWins => "Missing chances to win something",
+            FindingKind::MissedMates => "Missing checkmates",
+            FindingKind::LostWins => "Letting won games slip",
+            FindingKind::SlowFinish => "Taking long to finish won games",
+            FindingKind::SlowStart => "Slow starts",
+        }
+    }
+
+    fn tip(self) -> &'static str {
+        match self {
+            FindingKind::LeftPieces => "Before you let go of a piece, check that nothing can take it where it lands.",
+            FindingKind::MissedThreats => "After each of their moves, ask what it attacks before you think about your own plan.",
+            FindingKind::Tricks => "Look at their checks and captures after your move. Most tricks start with one.",
+            FindingKind::GotMated => "When their pieces gather near your king, look for their checks first.",
+            FindingKind::MissedWins => "Look at every check and capture you have before you settle on a quiet move.",
+            FindingKind::MissedMates => "When their king is short of squares, try every check in your head first.",
+            FindingKind::LostWins => "When you're well ahead, trade pieces and keep yours safe. You don't need anything clever.",
+            FindingKind::SlowFinish => "Use your king and your biggest piece together to shrink the space their king has.",
+            FindingKind::SlowStart => "Get your knights and bishops out and castle before you go looking for a fight.",
+        }
+    }
+}
+
+/// One pattern: what it is, how often, and what it cost.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Finding {
+    pub kind: FindingKind,
+    /// "Leaving pieces where they can be taken".
+    pub title: String,
+    /// "12 times in your last 20 games, mostly in the middlegame. That decided
+    /// 4 of your 9 losses."
+    pub detail: String,
+    /// One thing to do about it.
+    pub tip: String,
+    /// How often it happened, and in how many of the games.
+    pub count: u32,
+    pub games: u32,
+    /// What orders the findings: the games it decided weigh most.
+    pub cost: f32,
+}
+
+/// Games needed before the patterns mean anything.
+pub const FINDINGS_MIN_GAMES: usize = 3;
+
+/// "once", "twice", "5 times".
+fn times(n: usize) -> String {
+    match n {
+        1 => "Once".into(),
+        2 => "Twice".into(),
+        n => format!("{n} times"),
+    }
+}
+
+/// What keeps costing the player over `games`, the costliest first. Only
+/// mistakes and blunders count, not small slips, and only what happened at
+/// least twice: once isn't a habit. Empty with fewer than
+/// [`FINDINGS_MIN_GAMES`] games.
+pub fn findings(games: &[&GameInsights]) -> Vec<Finding> {
+    let n = games.len();
+    if n < FINDINGS_MIN_GAMES {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut add = |kind: FindingKind, detail: String, count: usize, in_games: usize, cost: f32| {
+        out.push(Finding {
+            kind,
+            title: kind.title().into(),
+            detail,
+            tip: kind.tip().into(),
+            count: count as u32,
+            games: in_games as u32,
+            cost,
+        });
+    };
+    let losses = games.iter().filter(|g| g.outcome == Outcome::Loss).count();
+
+    for kind in [
+        FindingKind::LeftPieces,
+        FindingKind::MissedThreats,
+        FindingKind::Tricks,
+        FindingKind::GotMated,
+        FindingKind::MissedWins,
+        FindingKind::MissedMates,
+    ] {
+        let of_kind = |g: &GameInsights| -> Vec<(Phase, Verdict)> {
+            g.misses
+                .iter()
+                .filter(|(k, _, v)| FindingKind::of(*k) == Some(kind) && *v >= Verdict::Mistake)
+                .map(|&(_, p, v)| (p, v))
+                .collect()
+        };
+        let all: Vec<(Phase, Verdict)> = games.iter().flat_map(|g| of_kind(g)).collect();
+        if all.len() < 2 {
+            continue;
+        }
+        let in_games = games.iter().filter(|g| !of_kind(g).is_empty()).count();
+        let decided = games
+            .iter()
+            .filter(|g| g.outcome == Outcome::Loss)
+            .filter_map(|g| g.decisive.as_ref().map(|d| (g, d)))
+            .filter(|(g, d)| {
+                d.mover == g.side && d.verdict >= Verdict::Mistake && d.miss.and_then(FindingKind::of) == Some(kind)
+            })
+            .count();
+        let mostly = [(Phase::Opening, "opening"), (Phase::Middlegame, "middlegame"), (Phase::Endgame, "endgame")]
+            .into_iter()
+            .find(|(p, _)| all.len() >= 3 && all.iter().filter(|(x, _)| x == p).count() * 10 >= all.len() * 6)
+            .map_or(String::new(), |(_, name)| format!(", mostly in the {name}"));
+        // One lost ending can allow a mate move after move, so that is told
+        // in games: "24 times" would read as 24 checkmates.
+        let mut detail = if kind == FindingKind::GotMated {
+            if in_games < 2 {
+                continue;
+            }
+            format!("In {in_games} of your last {n} games{mostly}.")
+        } else {
+            format!("{} in your last {n} games{mostly}.", times(all.len()))
+        };
+        if decided > 0 {
+            detail.push_str(&if losses == 1 {
+                " That decided the game you lost.".to_owned()
+            } else {
+                format!(" That decided {decided} of your {losses} losses.")
+            });
+        }
+        // How many games it shows up in says more than one bad game with a
+        // run of them.
+        let cost = 3.0 * decided as f32 + in_games as f32 + 0.25 * (all.len() - in_games) as f32;
+        add(kind, detail, all.len(), in_games, cost);
+    }
+
+    let had: Vec<&&GameInsights> = games.iter().filter(|g| g.had_win && g.outcome != Outcome::Unknown).collect();
+    let kept = had.iter().filter(|g| g.outcome == Outcome::Win).count();
+    let slipped = had.len() - kept;
+    if slipped >= 2 {
+        let won = match kept {
+            0 => "won none of them".to_owned(),
+            k => format!("won {k} of them"),
+        };
+        let detail = format!("You were winning {} of your last {n} games and {won}.", had.len());
+        add(FindingKind::LostWins, detail, slipped, slipped, 3.0 * slipped as f32);
+    }
+
+    let extra: Vec<u32> =
+        games.iter().filter_map(|g| g.conversion.as_ref()).filter_map(|c| c.extra_mate_moves()).collect();
+    if extra.len() >= 2 {
+        let avg = extra.iter().sum::<u32>() as f32 / extra.len() as f32;
+        if avg >= 4.0 {
+            let detail = format!(
+                "Once there was a checkmate to find, you took about {} moves longer than you needed, in {} wins.",
+                avg.round() as u32,
+                extra.len()
+            );
+            let slow = extra.iter().filter(|&&e| e >= 4).count();
+            add(FindingKind::SlowFinish, detail, slow, slow, extra.len() as f32 * avg.min(15.0) / 6.0);
+        }
+    }
+
+    let full: Vec<&OpeningHabits> = games.iter().filter_map(|g| g.opening.as_ref()).filter(|o| o.complete).collect();
+    if full.len() >= FINDINGS_MIN_GAMES {
+        let castled = full.iter().filter(|o| o.castled_on.is_some_and(|m| m <= OPENING_MOVES)).count();
+        let out_by_10 =
+            full.iter().map(|o| f32::from(o.minor_pieces_developed)).sum::<f32>() / full.len() as f32;
+        let share = castled as f32 / full.len() as f32;
+        let late = (0.6 - share).max(0.0) + (3.0 - out_by_10).max(0.0) * 0.4;
+        if share < 0.5 || out_by_10 < 2.5 {
+            let castling = match castled {
+                0 => format!("never castled by then in {} games", full.len()),
+                c => format!("castled by then in {c} of {} games", full.len()),
+            };
+            let detail = format!(
+                "By move {OPENING_MOVES} you have about {} of your 4 knights and bishops out, and you've {castling}.",
+                out_by_10.round() as u32
+            );
+            let slow = full.len() - castled;
+            add(FindingKind::SlowStart, detail, slow, slow, full.len() as f32 * late);
+        }
+    }
+
+    out.sort_by(|a, b| b.cost.partial_cmp(&a.cost).unwrap_or(std::cmp::Ordering::Equal));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +920,54 @@ mod tests {
         assert_eq!(report.decided.in_opening, 2);
         assert_eq!(report.focus[0], Focus::BlunderCheck);
         assert_eq!(report.focus.len(), 5);
+    }
+
+    #[test]
+    fn findings_say_what_costs_games_in_plain_words() {
+        let (g, r) = scholars();
+        let black = game_insights(&g, &r, Side::Black);
+        assert!(findings(&[&black, &black]).is_empty(), "two games are too few");
+        let f = findings(&[&black, &black, &black]);
+        assert_eq!(f[0].kind, FindingKind::GotMated);
+        assert_eq!((f[0].count, f[0].games), (3, 3));
+        assert_eq!(
+            f[0].detail,
+            "In 3 of your last 3 games, mostly in the opening. That decided 3 of your 3 losses."
+        );
+        // A small slip that tipped a game isn't one of the times counted.
+        let mut tipped = black.clone();
+        tipped.decisive.as_mut().unwrap().verdict = Verdict::Inaccuracy;
+        assert!(!findings(&[&tipped, &tipped, &tipped])[0].detail.contains("decided"));
+        // Small slips and what happened once aren't habits.
+        let mut calm = black.clone();
+        calm.misses = vec![(MissKind::HungPiece, Phase::Middlegame, Verdict::Inaccuracy)];
+        calm.decisive = None;
+        let mut once = calm.clone();
+        once.misses = vec![(MissKind::HungPiece, Phase::Middlegame, Verdict::Blunder)];
+        assert!(findings(&[&calm, &calm, &once]).is_empty());
+        // Won positions that got away, and slow finishes.
+        let mut slipped = calm.clone();
+        slipped.had_win = true;
+        let mut won = slipped.clone();
+        won.outcome = Outcome::Win;
+        won.conversion = Some(Conversion {
+            won_from_move: 20,
+            moves_to_finish: 20,
+            ended_in_mate: true,
+            first_mate: Some((30, 3)),
+            mate_moves_taken: Some(12),
+        });
+        let f = findings(&[&slipped, &slipped, &won, &won]);
+        assert_eq!(f.iter().map(|f| f.kind).collect::<Vec<_>>(), [FindingKind::LostWins, FindingKind::SlowFinish]);
+        assert_eq!(f[0].detail, "You were winning 4 of your last 4 games and won 2 of them.");
+        assert!(f[1].detail.contains("about 9 moves longer"), "{}", f[1].detail);
+    }
+
+    #[test]
+    fn a_won_position_counts_once_its_in_hand() {
+        let (g, r) = scholars();
+        assert!(game_insights(&g, &r, Side::White).had_win);
+        assert!(!game_insights(&g, &r, Side::Black).had_win);
     }
 
     #[test]

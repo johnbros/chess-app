@@ -12,8 +12,6 @@ public final class SkillStore {
 
     @ObservationIgnored private let tracker: SkillTracker
     @ObservationIgnored private let url: URL?
-    /// The newest game this store added, so it can be taken back.
-    @ObservationIgnored private var lastRecorded: UUID?
 
     /// Loads the profile saved at `url` (or starts a new one). A nil `url`
     /// keeps it in memory only, for previews and tests.
@@ -94,7 +92,9 @@ public final class SkillStore {
     /// Adds a reviewed game, played as `side`. `opponentRating` is the
     /// opponent's rating on the app's scale (or the bot's level), when known.
     /// `hintedPlies` are the moves the player asked for a hint on.
-    /// Returns a token that `takeBack` accepts while it is still the newest.
+    /// `played` is when, in seconds since 1970 (nil: the day the PGN gives,
+    /// else now): games count in the order they were played, whenever
+    /// they're looked at. Returns a token for `takeBack`.
     @discardableResult
     public func record(
         pgn: String,
@@ -103,21 +103,21 @@ public final class SkillStore {
         players: HumanPlayers,
         opponentRating: UInt16? = nil,
         againstBot: Bool = false,
-        hintedPlies: [UInt32] = []
+        hintedPlies: [UInt32] = [],
+        played: UInt64? = nil
     ) async throws -> UUID {
         let tracker = self.tracker
         let moves = review.moves
+        let token = UUID()
         // Runs every Maia network on each of the player's moves: off the
         // main thread.
         try await Task.detached(priority: .utility) {
             try tracker.recordGame(
                 pgn: pgn, judgements: moves, side: side, players: players,
                 opponentRating: opponentRating, againstBot: againstBot,
-                hintedPlies: hintedPlies
+                hintedPlies: hintedPlies, played: played, key: token.uuidString
             )
         }.value
-        let token = UUID()
-        lastRecorded = token
         refresh()
         return token
     }
@@ -133,15 +133,37 @@ public final class SkillStore {
         refresh()
     }
 
-    /// Takes back the game `record` returned `token` for, if no game was
-    /// added after it. Returns whether it did.
+    /// Takes back the game `record` returned `token` for, whatever was
+    /// added after it. Returns whether it was still there.
     @discardableResult
     public func takeBack(_ token: UUID) -> Bool {
-        guard token == lastRecorded, tracker.removeLastGame() else { return false }
-        lastRecorded = nil
+        guard tracker.removeGame(key: token.uuidString) else { return false }
         refresh()
         return true
     }
+
+    /// The level after each day of games and practice, oldest first, by when
+    /// they were played. The last point is today's level.
+    public func levelHistory() -> [LevelPoint] {
+        _ = summary  // so views reading this update with the profile
+        return tracker.levelHistory()
+    }
+
+    /// How the level moved over about the last four weeks, in words. Small
+    /// moves are within what the estimate can't tell, so they read as steady.
+    public func levelChangeWords(now: Date = Date(), calendar: Calendar = .current) -> String {
+        _ = summary
+        guard let c = tracker.levelChange() else {
+            return "A few more games and I can tell you which way you're going."
+        }
+        let since = PlayWords.date(c.since, now: now, calendar: calendar)
+        let move = Int(c.to) - Int(c.from)
+        if abs(move) < Self.smallestChange { return "About the same as on \(since)." }
+        return "\(move > 0 ? "Up" : "Down") about \(abs(move)) since \(since)."
+    }
+
+    /// Changes under this are noise.
+    public static let smallestChange = 30
 
     private func refresh() {
         summary = tracker.summary()

@@ -21,6 +21,7 @@ pub mod lesson;
 pub mod maia;
 pub mod openings;
 pub mod play;
+pub mod own_games;
 pub mod practice;
 pub mod practice_pack;
 pub mod profile;

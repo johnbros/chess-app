@@ -13,6 +13,10 @@ step uses (see [LESSONS.md](LESSONS.md)), so it lives on its own in the core
 The sets of positions at the end of each Learn unit play the same stretch
 ([UNIT_PRACTICE.md](UNIT_PRACTICE.md)).
 
+Positions the player got wrong in their own games come first while any are
+due, on a schedule of their own: see [OWN_GAMES.md](OWN_GAMES.md). The rest
+of this page is about the bundled ones.
+
 ## The positions
 
 `data/practice/positions.json` holds about 430 positions, built into the core

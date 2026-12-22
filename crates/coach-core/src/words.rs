@@ -18,6 +18,8 @@ pub enum Form {
     Infinitive,
     /// "taking their bishop with your knight", for "... instead would ...".
     Gerund,
+    /// "took their bishop with your knight", for "In the game you ...".
+    Past,
 }
 
 /// Describe `m`, played in `pos`, for the player who has `you`. `previous` is
@@ -49,6 +51,7 @@ pub fn describe_move(pos: &Chess, m: Move, you: Color, previous: Option<Move>, f
 
     let mut phrase = match form {
         Form::Gerund => gerund(verb).to_owned(),
+        Form::Past => past(verb).to_owned(),
         _ => verb.to_owned(),
     };
     if !rest.is_empty() {
@@ -59,7 +62,11 @@ pub fn describe_move(pos: &Chess, m: Move, you: Color, previous: Option<Move>, f
         if m.capture().is_none() {
             phrase.push_str(" to the last row");
         }
-        let make = if form == Form::Gerund { "making" } else { "make" };
+        let make = match form {
+            Form::Gerund => "making",
+            Form::Past => "made",
+            _ => "make",
+        };
         phrase.push_str(&format!(" and {make} {}", with_article(piece(promoted))));
     }
 
@@ -196,6 +203,15 @@ fn gerund(verb: &str) -> &'static str {
     }
 }
 
+fn past(verb: &str) -> &'static str {
+    match verb {
+        "take" => "took",
+        "push" => "pushed",
+        "castle" => "castled",
+        _ => "moved",
+    }
+}
+
 fn piece(role: Role) -> &'static str {
     PieceKind::from(role).name()
 }
@@ -287,5 +303,6 @@ mod tests {
         let p = pos("4k3/2p5/1b6/3N4/8/8/8/4K3 w - - 0 1");
         let m = parse_any(&p, "Nxb6").unwrap();
         assert_eq!(describe_move(&p, m, Color::White, None, Form::Gerund), "taking their bishop with your knight");
+        assert_eq!(describe_move(&p, m, Color::White, None, Form::Past), "took their bishop with your knight");
     }
 }

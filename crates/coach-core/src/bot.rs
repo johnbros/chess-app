@@ -890,6 +890,8 @@ mod tests {
             side: Side::White,
             areas: Vec::new(),
             result: Some(ResultEvidence { opponent: 800, score, bot: true }),
+            played: None,
+            key: None,
         }
     }
 

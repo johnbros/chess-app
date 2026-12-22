@@ -8,6 +8,7 @@ See [docs/PRODUCT.md](docs/PRODUCT.md) for the goals,
 [docs/CURRICULUM.md](docs/CURRICULUM.md) for the lesson plan,
 [docs/EXPLANATIONS.md](docs/EXPLANATIONS.md) for how moves are put into words,
 [docs/SKILL.md](docs/SKILL.md) for how the app tracks the player's level,
+[docs/OWN_GAMES.md](docs/OWN_GAMES.md) for what it makes of the player's own games,
 [docs/DOWNLOADS.md](docs/DOWNLOADS.md) for what the app downloads and how big it is,
 [docs/BOT.md](docs/BOT.md) for the bot and the real mistake rates it plays to
 and [docs/apple-apps-plan.md](docs/apple-apps-plan.md) for the iOS and Mac apps.

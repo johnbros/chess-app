@@ -59,6 +59,9 @@ struct BoardFeedbackTests {
     private func step(_ game: Game, on screen: LiveScreen, until noticed: () -> Bool) async throws {
         try await change(game, on: screen) { $0.stepForward() }
         for _ in 0..<100 where !noticed() { try await screen.settle(.milliseconds(50)) }
+        // A slow machine can notice it only now, and a move within 120 ms of
+        // that is quiet on purpose: let it pass before the next.
+        try await screen.settle(.milliseconds(200))
     }
 
     @Test func movesAreHeardAndFelt() async throws {

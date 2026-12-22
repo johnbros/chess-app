@@ -38,7 +38,10 @@ pawns (a mate counts as 100):
 - a stake of a piece or more (3+) is a blunder, the exchange (2) a mistake, a
   pawn (1) an inaccuracy or mistake;
 - nothing concrete at stake: at most an inaccuracy, and fine when the engine
-  loss is under 60 centipawns.
+  loss is under 60 centipawns;
+- when both lines win material and the engine sees under 40 centipawns for
+  each pawn between them, the gap doesn't count: it is only how the other side
+  chose to lose the piece (traded in one line, dropped in the other).
 
 So hanging a queen while already losing is a blunder (winning chances barely
 move, but the queen is gone), and a quiet positional slip no longer gets the

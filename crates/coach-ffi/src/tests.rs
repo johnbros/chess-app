@@ -330,11 +330,95 @@ fn skill_tracker_records_a_game() {
     j.ply = 4;
     judgements.push(j);
     let t = SkillTracker::new(None).unwrap();
-    t.record_game(pgn.into(), judgements, Side::White, players.clone(), Some(900), true, Vec::new()).unwrap();
+    t.record_game(pgn.into(), judgements, Side::White, players.clone(), Some(900), true, Vec::new(), Some(86_400), Some("k".into())).unwrap();
     let s = t.summary();
     assert_eq!(s.games, 1);
     assert_eq!(s.moves, 1);
     assert_eq!(s.rated_results, 1);
+    let history = t.level_history();
+    assert_eq!(history.len(), 1);
+    assert_eq!((history[0].at, &history[0].estimate), (86_400, &s.overall));
+    assert_eq!(t.level_change(), None);
+    assert!(!t.remove_game("other".into()) && t.game_count() == 1);
+    assert!(t.remove_game("k".into()) && t.game_count() == 0);
+    // Without a time, the day in the PGN.
+    let dated = format!("[Date \"2024.03.05\"]\n{pgn}");
+    let mut j: MoveJudgement = ng5_judgement().into();
+    j.ply = 4;
+    t.record_game(dated, vec![j], Side::White, players.clone(), None, false, Vec::new(), None, None).unwrap();
+    assert_eq!(t.level_history()[0].at, 1_709_640_000);
     assert!(t.bot(players.clone()).is_some());
     assert_eq!(band_for_level(2200, players), Some(Band::AboveMaia));
+}
+
+/// Real games through the whole path: reviewed by the engine, saved in a
+/// library, taken in, reported on and practised.
+#[test]
+fn own_games_become_practice_and_a_report() {
+    let Some(engine) = test_engine() else { return };
+    let dir = std::env::temp_dir().join(format!("coach-own-games-{}", std::process::id()));
+    let library = GameLibrary::open(dir.to_string_lossy().into_owned()).unwrap();
+    let mut n = 0;
+    for file in ["games.pgn", "club-game.pgn", "scholars-trap.pgn"] {
+        for game in coach_core::Game::all_from_pgn(&sample(file)).into_iter().flatten() {
+            n += 1;
+            let day = 86_400 * n;
+            let player = coach_core::Side::Black;
+            let pgn = coach_core::games::write_pgn(&game.headers, &game.start, &game.moves);
+            let saved = coach_core::games::SavedGame {
+                format: 1,
+                id: format!("g{n}"),
+                kind: coach_core::games::GameKind::Played,
+                pgn: pgn.clone(),
+                player: Some(player),
+                opponent: Default::default(),
+                result: coach_core::games::PlayerResult::from_pgn(
+                    game.headers.result.as_deref().unwrap_or("1/2-1/2"),
+                    player,
+                )
+                .or(Some(coach_core::games::PlayerResult::Drew)),
+                end: None,
+                plies: game.moves.len() as u32,
+                started: day,
+                ended: Some(day),
+                updated: day,
+                url: None,
+                time_class: None,
+                recorded: false,
+                play: None,
+            };
+            library.store.save(&saved).unwrap();
+            let live = LiveReview::from_pgn(pgn, shallow()).unwrap();
+            while live.pending().unwrap() > 0 {
+                live.analyse_next(engine.clone()).unwrap();
+            }
+            library.save_review(saved.id, live.finish(engine.clone()).unwrap()).unwrap();
+        }
+    }
+    let own = OwnGames::new(None).unwrap();
+    assert_eq!(own.take_in(library.clone()), n as u32);
+    assert_eq!(own.take_in(library.clone()), 0);
+    let report = own.report();
+    eprintln!("{report:#?}");
+    assert_eq!(report.games, n as u32);
+    let now = 100 * 86_400;
+    let ready = own.counts(None, now).ready;
+    assert!(ready > 0);
+    let mut seen = Vec::new();
+    for _ in 0..ready {
+        let m = own.pick(None, seen.clone(), false, now).unwrap();
+        eprintln!("{} {} {:?} {:?} played {:?} good {:?}", m.id, m.position.fen, m.position.area, m.position.payoff, m.position.pitfall, m.position.good_moves);
+        assert_eq!(m.position.side, Side::Black);
+        // It can be put on the board: the lead-in leads to the position.
+        let before = m.position.lead_in_fen.clone().unwrap();
+        let steps = crate::play_line(before, m.position.lead_in.clone()).unwrap();
+        assert_eq!(steps.last().unwrap().fen_after, m.position.fen);
+        let good = m.position.good_moves[0].clone();
+        assert!(own.record(m.id.clone(), good, Verdict::Inaccuracy, now).unwrap().right);
+        seen.push(m.id);
+    }
+    assert_eq!(own.counts(None, now).ready, 0);
+    let again = OwnGames::new(Some(own.to_json())).unwrap();
+    assert_eq!(again.report(), own.report());
+    let _ = std::fs::remove_dir_all(dir);
 }

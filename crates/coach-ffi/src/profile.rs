@@ -32,7 +32,7 @@ pub enum SkillArea {
 }
 
 impl SkillArea {
-    fn from_focus(f: Focus) -> SkillArea {
+    pub(crate) fn from_focus(f: Focus) -> SkillArea {
         match f {
             Focus::BlunderCheck => SkillArea::BlunderCheck,
             Focus::OpeningPrinciples => SkillArea::Openings,
@@ -102,6 +102,24 @@ impl From<cp::RatingEstimate> for RatingEstimate {
     fn from(e: cp::RatingEstimate) -> Self {
         RatingEstimate { rating: e.rating, low: e.low, high: e.high, at_least: e.at_least }
     }
+}
+
+/// The level as it stood after one day's games and practice.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LevelPoint {
+    /// In seconds since 1970.
+    pub at: u64,
+    pub estimate: RatingEstimate,
+    /// Games counted by then.
+    pub games: u32,
+}
+
+/// How the level moved since a day.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LevelChange {
+    pub since: u64,
+    pub from: u16,
+    pub to: u16,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -281,6 +299,9 @@ impl SkillTracker {
     /// `hinted_plies` are the moves played after a hint (`PlayGame.hinted_plies`,
     /// `SavedGameSummary.hinted_plies`): they count only when they went
     /// wrong, and with any hint the result counts half (docs/SKILL.md).
+    /// `played` is when the game was played (unix seconds; nil for the day
+    /// the PGN gives, else now): games count in the order they were played,
+    /// whenever they're looked at. `key` names it for `remove_game`.
     #[allow(clippy::too_many_arguments)]
     pub fn record_game(
         &self,
@@ -291,11 +312,13 @@ impl SkillTracker {
         opponent_rating: Option<u16>,
         against_bot: bool,
         hinted_plies: Vec<u32>,
+        played: Option<u64>,
+        key: Option<String>,
     ) -> Result<(), CoachError> {
         let game = Game::from_pgn(&pgn)?;
         let moves: Vec<cr::MoveJudgement> = judgements.into_iter().map(Into::into).collect();
         let hinted: Vec<usize> = hinted_plies.into_iter().map(|p| p as usize).collect();
-        let ev = cp::game_evidence_with_hints(
+        let mut ev = cp::game_evidence_with_hints(
             &game,
             &moves,
             side.into(),
@@ -303,6 +326,9 @@ impl SkillTracker {
             opponent_rating.map(|r| (r, against_bot)),
             &hinted,
         );
+        let now = coach_core::games::now();
+        ev.played = Some(played.or(ev.when()).unwrap_or(now).min(now));
+        ev.key = key;
         lock(&self.inner).add_game(ev);
         Ok(())
     }
@@ -312,14 +338,15 @@ impl SkillTracker {
     /// `report` is the stretch's `finish` result.
     pub fn record_practice(&self, stretch: Arc<PracticeStretch>, report: StretchReport, players: Arc<HumanPlayers>) {
         let moves: Vec<cr::MoveJudgement> = report.review.moves.into_iter().map(Into::into).collect();
-        let ev = stretch.evidence(&moves, &players.inner);
+        let mut ev = stretch.evidence(&moves, &players.inner);
+        ev.played = Some(coach_core::games::now());
         lock(&self.inner).add_practice(ev);
     }
 
-    /// Takes back the newest game (recorded as the wrong side, say).
-    /// Returns false when there was none.
-    pub fn remove_last_game(&self) -> bool {
-        lock(&self.inner).remove_last_game().is_some()
+    /// Takes back the game recorded with this key (as the wrong side, say).
+    /// Returns false when it isn't there.
+    pub fn remove_game(&self, key: String) -> bool {
+        lock(&self.inner).remove_game(&key).is_some()
     }
 
     /// Games recorded (the newest 100 are kept).
@@ -329,6 +356,23 @@ impl SkillTracker {
 
     pub fn summary(&self) -> SkillSummary {
         lock(&self.inner).summary().into()
+    }
+
+    /// The level after each day of games and practice, oldest first, by when
+    /// the games were played. The last is today's level.
+    pub fn level_history(&self) -> Vec<LevelPoint> {
+        lock(&self.inner)
+            .level_history()
+            .into_iter()
+            .map(|p| LevelPoint { at: p.at, estimate: p.estimate.into(), games: p.games })
+            .collect()
+    }
+
+    /// How the level moved over about the last four weeks; nil until there
+    /// are enough games to tell.
+    pub fn level_change(&self) -> Option<LevelChange> {
+        let points = lock(&self.inner).level_history();
+        cp::level_change(&points).map(|c| LevelChange { since: c.since, from: c.from, to: c.to })
     }
 
     /// The level reviews and explanations are pitched at.

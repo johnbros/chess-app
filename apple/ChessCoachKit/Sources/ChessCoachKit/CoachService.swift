@@ -105,21 +105,25 @@ public final class CoachService: Sendable {
     }
 
     /// Reviews a whole game, one position at a time so `progress` can move
-    /// and cancelling stops between positions.
+    /// and cancelling stops between positions. `ready` is awaited before
+    /// each one, so a review in the background can let others go first.
     public func review(
         pgn: String,
         options: ReviewOptions = .standard,
-        progress: @escaping @Sendable (ReviewProgress) -> Void = { _ in }
+        progress: @escaping @Sendable (ReviewProgress) -> Void = { _ in },
+        ready: @escaping @Sendable () async throws -> Void = {}
     ) async throws -> GameReview {
         let live = try LiveReview.fromPgn(pgn: pgn, options: options)
         if let humanPlayers, options.level != nil {
             try live.setHumanPlayers(players: humanPlayers)
         }
+        try await ready()
         try await perform { try $0.newGame() }
         let total = Int(try live.moveCount()) + 1
         var left = Int(try live.pending())
         progress(ReviewProgress(analysed: total - left, total: total))
         while left > 0 {
+            try await ready()
             _ = try await perform { try live.analyseNext(engine: $0) }
             let now = Int(try live.pending())
             progress(ReviewProgress(analysed: total - now, total: total))
@@ -127,6 +131,7 @@ public final class CoachService: Sendable {
             if now >= left { break }
             left = now
         }
+        try await ready()
         return try await perform { try live.finish(engine: $0) }
     }
 

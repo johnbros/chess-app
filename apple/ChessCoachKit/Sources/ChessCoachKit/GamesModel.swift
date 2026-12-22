@@ -39,6 +39,8 @@ public final class GamesModel {
 
     public let library: GameLibrary
     public let skill: SkillStore?
+    /// What the games teach; a deleted game's positions go from it too.
+    public let own: OwnGamesStore?
     @ObservationIgnored let makeService: @Sendable () async throws -> CoachService
     @ObservationIgnored let explainer: any Explainer
     @ObservationIgnored private let importer: ChessComImporter
@@ -49,6 +51,7 @@ public final class GamesModel {
     public init(
         library: GameLibrary,
         skill: SkillStore? = nil,
+        own: OwnGamesStore? = nil,
         importer: ChessComImporter = ChessComImporter(),
         explainer: any Explainer = Explainers.best(),
         defaults: UserDefaults = .standard,
@@ -56,6 +59,7 @@ public final class GamesModel {
     ) {
         self.library = library
         self.skill = skill
+        self.own = own
         self.importer = importer
         self.explainer = explainer
         self.defaults = defaults
@@ -75,6 +79,7 @@ public final class GamesModel {
     public func delete(_ game: SavedGameSummary) {
         do {
             try library.delete(id: game.id)
+            own?.forget(gameID: game.id)
             failure = nil
         } catch {
             failure = gameMessage(for: error)
@@ -200,29 +205,19 @@ public final class SavedGameModel {
                 await record(saved)
                 return
             }
-            let pgn = try library.pgn(id: game.id)
             if service == nil {
                 phase = .startingEngine
                 service = try await makeService()
             }
             guard let service else { return }
-            var options = self.options
-            options.side = game.player
-            if options.level == nil {
-                options.level = skill?.level ?? ownRating(pgn)
-            }
-            // Against the bot its level says how hard it punishes; a
-            // chess.com rating is on another scale, so it isn't used.
-            options.opponentLevel = game.botLevel
             phase = .reviewing(ReviewProgress(analysed: 0, total: Int(game.plies) + 1))
-            let review = try await service.review(pgn: pgn, options: options) { progress in
+            let review = try await work.review(game, level: skill?.level, service: service) { progress in
                 Task { @MainActor [weak self] in
                     guard let self, case .reviewing(let shown) = self.phase, progress.analysed > shown.analysed
                     else { return }
                     self.phase = .reviewing(progress)
                 }
             }
-            try? library.saveReview(id: game.id, review: review)
             show(review)
             await record(review)
         } catch is CancellationError {
@@ -232,12 +227,7 @@ public final class SavedGameModel {
         }
     }
 
-    /// The player's own rating from the game's headers, for pitching the
-    /// review before the profile knows their level.
-    private func ownRating(_ pgn: String) -> UInt16? {
-        guard let headers = try? importPgn(pgn: pgn).headers, let side = game.player else { return nil }
-        return side == .white ? headers.whiteElo : headers.blackElo
-    }
+    private var work: SavedGameWork { SavedGameWork(library: library, options: options) }
 
     private func show(_ review: GameReview) {
         let model = ReviewModel(options: review.options, explainer: explainer, service: service)
@@ -248,26 +238,10 @@ public final class SavedGameModel {
         phase = .ready
     }
 
-    /// Adds the game to the skill profile, once. The library's claim makes
-    /// it once across screens too: the game played on the Play screen, or
-    /// the same game open twice, counts a single time.
+    /// Adds the game to the skill profile, once.
     private func record(_ review: GameReview) async {
-        guard !recorded, let skill, let side = game.player,
-              let players = service?.humanPlayers,
-              let pgn = try? library.pgn(id: game.id)
-        else { return }
+        guard !recorded, let skill, game.player != nil, let players = service?.humanPlayers else { return }
         recorded = true
-        guard (try? library.claimRecording(id: game.id)) == true else { return }
-        do {
-            try await skill.record(
-                pgn: pgn, review: review, side: side, players: players,
-                opponentRating: game.botLevel, againstBot: game.botLevel != nil,
-                hintedPlies: game.hintedPlies
-            )
-            try? library.finishRecording(id: game.id, counted: true)
-        } catch {
-            try? library.finishRecording(id: game.id, counted: false)
-            recorded = false
-        }
+        recorded = await work.record(review, of: game, skill: skill, players: players)
     }
 }

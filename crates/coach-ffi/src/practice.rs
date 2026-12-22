@@ -248,6 +248,31 @@ pub fn pick_practice_position(
     difficulty: PracticeDifficulty,
     seed: u64,
 ) -> Option<PracticePick> {
+    pick_from(&pp::bundled().positions, tracker, history, difficulty, seed)
+}
+
+/// The same, from the positions that work on one area.
+#[uniffi::export]
+pub fn pick_practice_position_for(
+    area: SkillArea,
+    tracker: Arc<SkillTracker>,
+    history: Arc<PracticeHistory>,
+    difficulty: PracticeDifficulty,
+    seed: u64,
+) -> Option<PracticePick> {
+    let area = Focus::from(area);
+    let positions: Vec<pp::PackPosition> =
+        pp::bundled().positions.iter().filter(|p| p.area == area).cloned().collect();
+    pick_from(&positions, tracker, history, difficulty, seed)
+}
+
+fn pick_from(
+    positions: &[pp::PackPosition],
+    tracker: Arc<SkillTracker>,
+    history: Arc<PracticeHistory>,
+    difficulty: PracticeDifficulty,
+    seed: u64,
+) -> Option<PracticePick> {
     let summary = tracker.summary();
     let prefs = pp::PickPrefs {
         level: tracker.level(),
@@ -260,7 +285,7 @@ pub fn pick_practice_position(
         difficulty: difficulty.into(),
     };
     let h = lock(&history.inner);
-    let pick = pp::pick(&pp::bundled().positions, &prefs, &h, seed)?;
+    let pick = pp::pick(positions, &prefs, &h, seed)?;
     Some(PracticePick {
         position: pick.position.clone().into(),
         bot_level: pick.bot_level,
@@ -856,6 +881,11 @@ mod tests {
             assert_ne!(next.position.id, pick.position.id);
         }
         assert!(PracticeHistory::new(Some("nonsense".into())).is_err());
+        for seed in 0..20 {
+            let right = PracticeDifficulty::RightForYou;
+            let p = pick_practice_position_for(SkillArea::Converting, tracker.clone(), again.clone(), right, seed);
+            assert_eq!(p.unwrap().position.area, SkillArea::Converting);
+        }
     }
 
     #[test]

@@ -10,14 +10,17 @@ import ChessCoachKit
 /// says where to carry on.
 public struct GamesScreen: View {
     @Bindable var model: GamesModel
+    /// Offers to look through the games not reviewed yet, over the list.
+    let lookThrough: LookThroughModel?
     let onResume: (() -> Void)?
     @State private var opened: SavedGameSummary?
     @State private var importing = false
     @State private var deleting: SavedGameSummary?
     @Environment(\.chessTheme) private var theme
 
-    public init(model: GamesModel, onResume: (() -> Void)? = nil) {
+    public init(model: GamesModel, lookThrough: LookThroughModel? = nil, onResume: (() -> Void)? = nil) {
         self.model = model
+        self.lookThrough = lookThrough
         self.onResume = onResume
     }
 
@@ -30,6 +33,9 @@ public struct GamesScreen: View {
             }
             if model.games.isEmpty {
                 empty.row()
+            }
+            if let lookThrough, lookThrough.isRunning || lookThrough.waiting > 0 {
+                LookThroughCard(model: lookThrough).row()
             }
             ForEach(model.games) { game in
                 Button {
@@ -74,7 +80,7 @@ public struct GamesScreen: View {
         .navigationDestination(item: $opened) { game in
             SavedGameDestination(game: game, games: model)
         }
-        .sheet(isPresented: $importing, onDismiss: { model.refresh() }) {
+        .sheet(isPresented: $importing, onDismiss: { refresh() }) {
             ChessComImportSheet(model: model)
                 .environment(\.chessTheme, theme)
         }
@@ -84,14 +90,24 @@ public struct GamesScreen: View {
             titleVisibility: .visible,
             presenting: deleting
         ) { game in
-            Button("Delete", role: .destructive) { model.delete(game) }
+            Button("Delete", role: .destructive) {
+                model.delete(game)
+                refresh()
+            }
             Button("Cancel", role: .cancel) {}
         } message: { game in
             Text(game.isFinished
                  ? "The game and its review are removed from this device."
                  : "This is the game you're playing. Deleting it ends it for good.")
         }
-        .onAppear { model.refresh() }
+        .onAppear { refresh() }
+        // A game just looked through shows its tick.
+        .onChange(of: lookThrough?.waiting) { model.refresh() }
+    }
+
+    private func refresh() {
+        model.refresh()
+        if let lookThrough { Task { await lookThrough.refresh() } }
     }
 
     private var empty: some View {
