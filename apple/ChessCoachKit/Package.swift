@@ -28,8 +28,9 @@ let package = Package(
         // easy to test.
         .target(name: "ChessCoachKit", dependencies: ["CoachCore"]),
         // The SwiftUI screens, shared by the Mac and iPhone apps.
-        // Pieces/ holds the board styles' piece pictures (see LICENSES.md there).
-        .target(name: "ChessCoachUI", dependencies: ["ChessCoachKit"], resources: [.copy("Pieces")]),
+        // Pieces/ holds the board styles' piece pictures, Sounds/ the moves'
+        // sounds (see LICENSES.md in each).
+        .target(name: "ChessCoachUI", dependencies: ["ChessCoachKit"], resources: [.copy("Pieces"), .copy("Sounds")]),
         // The Mac app: swift run ChessCoachMac.
         .executableTarget(name: "ChessCoachMac", dependencies: ["ChessCoachKit", "ChessCoachUI"]),
         // Reads the PGNs in samples/ at the repository root.

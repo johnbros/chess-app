@@ -98,6 +98,7 @@ public struct BoardView: View {
         }
         .aspectRatio(1, contentMode: .fit)
         .modifier(BoardFrameReporter())
+        .modifier(PlaysBoardFeedback(board: board, slides: animatesLastMove && lastMove != nil))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Chess board")
     }

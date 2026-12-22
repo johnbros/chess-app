@@ -481,6 +481,7 @@ struct MiniBoard: View {
             lastMove: lastMove,
             showsCoordinates: false
         )
+            .environment(\.boardFeedback, .silent)
             .allowsHitTesting(false)
             .accessibilityHidden(true)
     }

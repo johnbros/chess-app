@@ -201,6 +201,9 @@ extension EnvironmentValues {
 public enum ChessSettings {
     public static let themeKey = "boardTheme"
     public static let notationKey = "showNotation"
+    /// Moves make a sound, and a vibration on a phone. Both start on.
+    public static let soundKey = "moveSounds"
+    public static let vibrationKey = "moveVibration"
 }
 
 // MARK: - Tag colours

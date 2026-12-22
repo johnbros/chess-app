@@ -36,6 +36,14 @@ the game list, as tabs on iPhone and a sidebar on the Mac. Either app needs Stoc
 (`NetworkLocator.fileName`): as a bundle resource, in Application Support, at
 `$CHESS_COACH_NET`, or (for `swift run`) in `nets/` at the repository root.
 
+## Sounds and vibration
+
+Every `BoardView` plays a sound and, on a phone, a vibration when a piece
+moves, is taken or gives check (`BoardFeedback.swift`; what counts as which is
+`MoveFeedback` in `ChessCoachKit`). Both have a switch in the settings menu.
+`scripts/make-board-sounds.py` makes the sounds: change the numbers there and
+run it to try others.
+
 ## Screenshots
 
 `Tests/ChessCoachUITests` renders the main screens from a real review of
