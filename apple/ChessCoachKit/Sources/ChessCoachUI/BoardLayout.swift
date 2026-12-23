@@ -1,4 +1,5 @@
 import SwiftUI
+import ChessCoachKit
 
 /// The visible area of the screen a board sits on, so the board can be as
 /// big as the screen allows. `themedScreen` measures it.
