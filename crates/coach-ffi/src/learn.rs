@@ -1008,6 +1008,12 @@ mod tests {
                 assert_eq!(r.correct, m.san == step.san, "{} for {}", m.san, step.san);
                 assert_eq!(r.played, m.san);
                 assert_eq!(r.text == step.feedback, r.correct);
+                // Never praise the wrong knight, rook or pawn.
+                let wanted = crate::legal_moves(step.play_fen.clone()).unwrap();
+                let wanted = wanted.iter().find(|w| w.san == step.san).unwrap();
+                if !r.correct && (r.text.starts_with("Right piece") || r.text.starts_with("Right pawn")) {
+                    assert_eq!(m.from, wanted.from, "{} for {}", m.san, step.san);
+                }
             }
         }
         assert_eq!(read, 6);

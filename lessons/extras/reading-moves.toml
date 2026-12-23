@@ -53,7 +53,7 @@ arrows = ["g8g2"]
 
 [[lesson.step]]
 kind = "read_move"
-prompt = "Read it one piece at a time, then play it."
+prompt = "Read it one part at a time, then play it."
 fen = "3qr1k1/pp3ppp/2p5/8/8/2P5/PP2RPPP/4Q1K1 w - - 0 20"
 move = "Rxe8+"
 hint = "R is the rook, x means it takes, and e8 is where."
@@ -77,7 +77,7 @@ arrows = ["b1d2"]
 [[lesson.step]]
 kind = "read_move"
 prompt = "Both rooks can go to d1. Play the one this move names."
-fen = "r4rk1/pp1q1ppp/2n1pn2/8/8/2N2N2/PP2QPPP/R4RK1 w - - 0 14"
+fen = "r4rk1/pp1q1ppp/2n1pn2/8/4P3/2N2N2/PP2QPPP/R4RK1 w - - 0 14"
 move = "Rfd1"
 hint = "The f says which column the rook starts on."
 feedback = "Right. The f picks the rook that started on f1."
@@ -95,4 +95,4 @@ fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
 lead_in = ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6"]
 move = "Qxf7#"
 hint = "The queen takes on f7."
-feedback = "Queen takes on f7, checkmate. You just read a whole game."
+feedback = "Right. Queen takes on f7, checkmate, and that was a whole written game."

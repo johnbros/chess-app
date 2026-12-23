@@ -378,7 +378,13 @@ fn misread(wanted: Move, played: Move) -> String {
         };
     }
     if wanted.to() != played.to() {
-        return format!("Right piece. It should land on {}.", wanted.to());
+        let what = if wanted.role() == Role::Pawn { "pawn" } else { "piece" };
+        // "Right" only for the very piece: another knight may not reach it.
+        return if wanted.from() == played.from() {
+            format!("Right {what}. It should land on {}.", wanted.to())
+        } else {
+            format!("A {}, yes, but one that lands on {}.", name(wanted), wanted.to())
+        };
     }
     if wanted.promotion() != played.promotion()
         && let Some(p) = wanted.promotion()
@@ -1156,8 +1162,10 @@ mod tests {
         assert!(!other.correct);
         assert_eq!(other.text, "Right square, but the other rook. You want the one on f1.");
         assert_eq!(read(&rooks, "Rfe1").text, "Right piece. It should land on d1.");
+        assert_eq!(read(&rooks, "Rae1").text, "A rook, yes, but one that lands on d1.");
         assert_eq!(read(&rooks, "Nd4").text, "The R is the rook.");
         let pawn = ask("4k3/8/8/8/8/8/4P3/4K1N1 w - - 0 1", "e4");
+        assert_eq!(read(&pawn, "e3").text, "Right pawn. It should land on e4.");
         assert_eq!(read(&pawn, "Nf3").text, "There's no capital letter, so it's a pawn that moves.");
         let queen = ask("8/4P1k1/8/8/8/8/8/4K3 w - - 0 1", "e8=Q");
         assert_eq!(read(&queen, "e8=N+").text, "The =Q means it becomes a queen.");

@@ -144,6 +144,8 @@ public final class LearnModel {
     /// path after it, else the first unfinished one anywhere.
     public func nextLesson(after id: String) -> LessonInfo? {
         let order = path.lessons
+        // From an optional lesson, on to what the Learn screen suggests.
+        if !order.contains(id), let suggested { return suggested.lesson }
         let start = (order.firstIndex(of: id) ?? -1) + 1
         let rest = order[start...] + order[..<min(start, order.count)]
         return rest.first { $0 != id && !progress.isFinished($0) }.flatMap { lesson($0) }

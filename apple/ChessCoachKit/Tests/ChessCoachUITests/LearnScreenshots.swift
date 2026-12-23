@@ -103,8 +103,9 @@ struct LearnScreenshots {
     /// the closing offer before and after it's taken.
     private func notationLesson(in dir: URL) async throws {
         let id = "extras/reading-moves"
+        // Kept for the whole test: a lesson asks it what comes next.
+        let learn = LearnModel(progress: LearnProgressStore(url: nil), explainer: TemplateExplainer())
         func lesson(_ step: Int) throws -> LessonModel {
-            let learn = LearnModel(progress: LearnProgressStore(url: nil), explainer: TemplateExplainer())
             return try #require(learn.lessonModel(for: id, step: step))
         }
         let explain = try lesson(4)
@@ -120,7 +121,7 @@ struct LearnScreenshots {
         #expect(right.reading?.isDone == true)
         let end = try lesson(10)
         end.advance()
-        #expect(end.isAtEnd)
+        #expect(end.isAtEnd && end.nextLesson != nil)
 
         #if os(macOS)
         let size = CGSize(width: 820, height: 980)

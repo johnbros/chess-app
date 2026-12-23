@@ -175,6 +175,7 @@ struct NotationLessonTests {
         #expect(learn.status(of: lesson) == .finished)
         #expect(learn.progress.finishedCount == 0)
         #expect(learn.units.allSatisfy { learn.finishedCount(in: $0) == 0 })
+        open.practiceUnit = { _ in }
         #expect(!open.offersUnitPractice)
         #expect(open.offersNotation)
         // On from it to the path, with the switch as they left it.
@@ -183,6 +184,15 @@ struct NotationLessonTests {
         open.startNextLesson()
         #expect(open.lesson.id == "blunder-check/their-move")
         #expect(!open.offersNotation)
+    }
+
+    @Test func itLeadsBackToTheLessonLeftHalfway() throws {
+        let learn = model()
+        try #require(learn.lessonModel(for: "tactics/pins")).advance()
+        let open = try #require(learn.lessonModel(for: id))
+        while !open.isAtEnd { open.advance() }
+        #expect(open.nextLesson?.id == "tactics/pins")
+        #expect(learn.suggested?.lesson.id == "tactics/pins")
     }
 
     @Test func everyMoveWrittenCanBePlayedByTapping() throws {
@@ -204,6 +214,14 @@ struct NotationLessonTests {
         #expect(read == ["e4", "Nf6", "Rxe8+", "exd5", "Rfd1", "Qxf7#"])
     }
 
+    @Test func theSwitchCountsFromTheNextStep() throws {
+        // Turned on at the end, the next lesson's explanations use it.
+        let lesson = try #require(model().lessonModel(for: "blunder-check/their-move", step: 1))
+        lesson.usesNotation = true
+        lesson.advance()
+        #expect(try #require(lesson.move).usesNotation)
+    }
+
     @Test func aWrongMoveSaysWhatWasMisread() throws {
         let lesson = try #require(model().lessonModel(for: id, step: 1))
         let reading = try #require(lesson.reading)
@@ -219,6 +237,10 @@ struct NotationLessonTests {
         #expect(reading.playback.fen == reading.step.playFen)
         #expect(reading.words == reading.step.prompt)
         // Shown by the coach: done, without the praise.
+        // The wrong pawn isn't "right".
+        reading.tap(Square("d2")!)
+        reading.tap(Square("d4")!)
+        #expect(!reading.words.contains("Right"))
         reading.showMe()
         #expect(reading.isDone && reading.shown)
         #expect(!reading.words.hasPrefix("Right"))

@@ -648,7 +648,11 @@ struct ReadMoveView: View {
             HStack(alignment: .center, spacing: 12) {
                 Text(model.step.san)
                     .font(theme.titleFont(.largeTitle))
-                    .accessibilityLabel("The move to play: \(model.step.san)")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+                    .layoutPriority(1)
+                    // Letter by letter, as it's written.
+                    .accessibilityLabel(Text("The move to play: \(Text(model.step.san).speechSpellsOutCharacters())"))
                 if let result = model.result {
                     Image(systemName: result.correct ? "checkmark.circle.fill" : "xmark.circle.fill")
                         .font(.title)
@@ -658,6 +662,7 @@ struct ReadMoveView: View {
                         Text("You played \(result.played)")
                             .font(theme.titleFont(.headline, weight: .bold))
                             .foregroundStyle(.secondary)
+                            .accessibilityLabel(Text("You played \(Text(result.played).speechSpellsOutCharacters())"))
                     }
                 }
             }
