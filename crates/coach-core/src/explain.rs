@@ -1748,7 +1748,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
     let lead = match r.miss {
         Some(MissKind::AllowedMate) => r.facts.iter().find_map(|f| match f {
             Fact::AllowsMate { mate_in, first_move } => Some(format!(
-                "{played} lets your opponent force checkmate{}, starting with {first_move}.",
+                "{played} lets {{them}} force checkmate{}, starting with {first_move}.",
                 mate_phrase(*mate_in)
             )),
             _ => None,
@@ -1758,16 +1758,16 @@ fn explain_miss(r: &ExplainRequest) -> String {
                 let what = piece_on(piece);
                 let first = if *already_attacked {
                     format!(
-                        "Your opponent was already threatening your {what}, and {played} doesn't deal with it: {reply} takes it."
+                        "{{They}} were already threatening {{your}} {what}, and {played} doesn't deal with it: {reply} takes it."
                     )
                 } else if *just_moved {
-                    format!("{played} puts your {} where {reply} can take it.", piece.piece.name())
+                    format!("{played} puts {{your}} {} where {reply} can take it.", piece.piece.name())
                 } else {
-                    format!("After {played}, your {what} can be taken with {reply}.")
+                    format!("After {played}, {{your}} {what} can be taken with {reply}.")
                 };
                 let second = if *defended {
                     format!(
-                        " It's defended, but giving up your {} for their {} still loses material.",
+                        " It's defended, but giving up {{your}} {} for {{their}} {} still loses material.",
                         piece.piece.name(),
                         captured_by.name()
                     )
@@ -1781,7 +1781,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
         Some(MissKind::AllowedTactic) => {
             let fork = r.facts.iter().find_map(|f| match f {
                 Fact::AllowsFork { attacker, targets, reply } => Some(format!(
-                    "{played} allows {reply}, and their {} attacks your {} at the same time.",
+                    "{played} allows {reply}, and {{their}} {} attacks {{your}} {} at the same time.",
                     attacker.piece.name(),
                     list(targets.iter().map(|t| t.piece.name().to_owned()).collect())
                 )),
@@ -1790,7 +1790,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
             fork.or_else(|| {
                 r.facts.iter().find_map(|f| match f {
                     Fact::LosesMaterial { pawns, line, .. } => Some(format!(
-                        "After {played}, play goes {} and you lose {}.",
+                        "After {played}, play goes {} and {{you}} lose {}.",
                         line.get(1..).unwrap_or_default().join(" "),
                         material(*pawns)
                     )),
@@ -1801,14 +1801,14 @@ fn explain_miss(r: &ExplainRequest) -> String {
         Some(MissKind::MissedMate) => r.facts.iter().find_map(|f| match f {
             Fact::MissedMate { mate_in, line } => {
                 best_mentioned = true;
-                Some(format!("You had checkmate{}: {}.", mate_phrase(*mate_in), line.join(" ")))
+                Some(format!("{{You}} had checkmate{}: {}.", mate_phrase(*mate_in), line.join(" ")))
             }
             _ => None,
         }),
         Some(MissKind::MissedTactic) => {
             let fork = r.facts.iter().find_map(|f| match f {
                 Fact::MissedFork { attacker, targets, best_move } => Some(format!(
-                    "{best_move} was there: your {} would attack their {} at once.",
+                    "{best_move} was there: {{your}} {} would attack {{their}} {} at once.",
                     attacker.piece.name(),
                     list(targets.iter().map(|t| t.piece.name().to_owned()).collect())
                 )),
@@ -1816,7 +1816,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
             });
             let won = r.facts.iter().find_map(|f| match f {
                 Fact::MissedMaterial { recapture: true, won, line, .. } => Some(format!(
-                    "You could take back the {} with {}.",
+                    "{{You}} could take back the {} with {}.",
                     won.first().map_or("piece", |p| p.name()),
                     line.first().cloned().unwrap_or_default()
                 )),
@@ -1830,7 +1830,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
             });
             let only = r.facts.iter().find_map(|f| match f {
                 Fact::OnlyMove { best_move, found: false, .. } => {
-                    Some(format!("This was a moment to be precise: only {best_move} kept your position together."))
+                    Some(format!("This was a moment to be precise: only {best_move} kept {{your}} position together."))
                 }
                 _ => None,
             });
@@ -1842,7 +1842,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
         }
         Some(MissKind::LetThemDraw) => draw_story(r, &Voice::of(r)).map(|d| {
             let mut text = format!(
-                "You were winning, but {played} lets your opponent escape with a draw: {}.",
+                "{{You}} were winning, but {played} lets {{them}} escape with a draw: {}.",
                 r.refutation.join(" ")
             );
             if let Some(g) = d.guard {
@@ -1851,11 +1851,14 @@ fn explain_miss(r: &ExplainRequest) -> String {
             }
             text
         }),
-        Some(MissKind::Positional) | None => Some(format!(
-            "{played} doesn't lose anything right away, but your position goes from {} to {}.",
-            band(r.win_chance_before),
-            band(r.win_chance_after)
-        )),
+        Some(MissKind::Positional) | None => {
+            let (b, a) = (band(r.win_chance_before), band(r.win_chance_after));
+            Some(if b == a {
+                format!("{played} doesn't lose anything, and {{your}} position is still {a}, but it wasn't the strongest move.")
+            } else {
+                format!("{played} doesn't lose anything right away, but {{your}} position goes from {b} to {a}.")
+            })
+        }
     };
     out.extend(lead);
 
@@ -1868,7 +1871,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
                 out.push(format!("{} was better, for example {}.", best.san, r.best_line[..=idea.len()].join(" ")));
             }
         }
-    out.join(" ")
+    Voice::of(r).fill(&out.join(" "))
 }
 
 fn explain_good(r: &ExplainRequest) -> String {
@@ -1885,7 +1888,7 @@ fn explain_good(r: &ExplainRequest) -> String {
                 out.push(format!("{played} wins {}: {}.", material(*pawns), line.join(" ")));
             }
             Fact::OnlyMove { found: true, .. } if !r.facts.iter().any(|f| matches!(f, Fact::ForcesMate { mate_in: 0 | 1, .. })) => {
-                out.push(format!("Good find: {played} was the only move that kept your position."));
+                out.push(format!("Good find: {played} was the only move that kept {{your}} position."));
             }
             _ => {}
         }
@@ -1896,7 +1899,7 @@ fn explain_good(r: &ExplainRequest) -> String {
             Verdict::Excellent => "an excellent move",
             _ => "a good move",
         };
-        out.push(format!("{played} is {quality}, and your position stays {}.", band(r.win_chance_after)));
+        out.push(format!("{played} is {quality}, and {{your}} position stays {}.", band(r.win_chance_after)));
     }
 
     // Why the other candidates fall short: the most instructive one.
@@ -1907,15 +1910,15 @@ fn explain_good(r: &ExplainRequest) -> String {
         .max_by(|a, b| alt_drop(a).total_cmp(&alt_drop(b)))
     {
         let consequence = if let Some(n) = allows_mate_in {
-            format!("your opponent mates{}", mate_phrase(*n))
+            format!("{{they}} can checkmate{}", mate_phrase(*n))
         } else if *loses_pawns > 0 {
-            format!("you lose {}", material(*loses_pawns))
+            format!("{{you}} lose {}", material(*loses_pawns))
         } else {
-            "your position gets worse".to_owned()
+            "{your} position gets worse".to_owned()
         };
         out.push(format!("{alternative} would be a mistake: after {}, {consequence}.", line.join(" ")));
     }
-    out.join(" ")
+    Voice::of(r).fill(&out.join(" "))
 }
 
 fn alt_drop(f: &Fact) -> f32 {
@@ -2065,7 +2068,31 @@ mod tests {
         assert!(TemplateExplainer.explain(&req).unwrap().tip.is_none());
         req.notation = true;
         let text = TemplateExplainer.explain(&req).unwrap().text;
-        assert_eq!(text, "Nf6 lets your opponent force checkmate, starting with Qxf7#. g6 was better, for example g6 Qf3.");
+        assert_eq!(text, "Nf6 lets them force checkmate, starting with Qxf7#. g6 was better, for example g6 Qf3.");
+        // Told to White, whose opponent made the move.
+        req.player = Some(Side::White);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert_eq!(text, "Nf6 lets you force checkmate, starting with Qxf7#. g6 was better, for example g6 Qf3.");
+    }
+
+    #[test]
+    fn notation_words_say_the_same_standing_once() {
+        // Still losing after the move: no "from losing to losing".
+        let j = judged(
+            "1. e4 e5 2. Nf3 a6 *",
+            3,
+            analysis(vec![(Score::Cp(-900), vec!["b8c6", "f1c4"])]),
+            analysis(vec![(Score::Cp(1100), vec!["f3e5"])]),
+        );
+        let mut req = ExplainRequest::from_judgement(&j, None);
+        req.focus = ExplainFocus::Miss;
+        req.miss = Some(MissKind::Positional);
+        req.notation = true;
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(text.starts_with("a6 doesn't lose anything, and your position is still losing"), "{text}");
+        req.player = Some(Side::White);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(text.contains("their position is still losing"), "{text}");
     }
 
     #[test]
@@ -2086,7 +2113,13 @@ mod tests {
         let text = TemplateExplainer.explain(&req).unwrap().text;
         assert_eq!(
             text,
-            "Good find: g6 was the only move that kept your position. Nf6 would be a mistake: after Nf6 Qxf7#, your opponent mates."
+            "Good find: g6 was the only move that kept your position. Nf6 would be a mistake: after Nf6 Qxf7#, they can checkmate."
+        );
+        req.player = Some(Side::White);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert_eq!(
+            text,
+            "Good find: g6 was the only move that kept their position. Nf6 would be a mistake: after Nf6 Qxf7#, you can checkmate."
         );
     }
 
