@@ -501,6 +501,13 @@ pub fn check_model_explanation(request: ExplainRequest, text: String) -> Vec<Str
     coach_core::check_model(&r, &text)
 }
 
+/// The version of the judging this app reviews with. A saved review with
+/// a lower `judging` is out of date: make it again when its game is opened.
+#[uniffi::export]
+pub fn judging_version() -> u32 {
+    coach_core::review::JUDGING_VERSION
+}
+
 /// A model's answer, sorted: `wrong` says something the moves don't back
 /// (ask the model again, and show the template only if it keeps happening);
 /// `style` is how it reads (show it anyway).

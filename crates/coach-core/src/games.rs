@@ -125,6 +125,11 @@ pub struct SavedGame {
     /// For a game against the bot: what's needed to carry it on.
     #[serde(default)]
     pub play: Option<SavedPlay>,
+    /// The judging version of the review saved with it (0: none, or one
+    /// made before reviews were marked), so the list can tell which reviews
+    /// are out of date without reading them.
+    #[serde(default)]
+    pub review_judging: u32,
 }
 
 impl SavedGame {
@@ -154,6 +159,9 @@ pub struct GameSummary {
     pub time_class: Option<String>,
     /// A finished review is saved with the game, so it opens at once.
     pub has_review: bool,
+    /// That review was made by this app's judging; an older one is made
+    /// again when the game is opened.
+    pub review_is_current: bool,
     pub recorded: bool,
     /// The position now, for a game still being played (to draw it).
     pub fen: Option<String>,
@@ -308,6 +316,7 @@ impl GameStore {
                     plies: g.plies,
                     url: g.url,
                     time_class: g.time_class,
+                    review_is_current: has_review && g.review_judging >= crate::review::JUDGING_VERSION,
                     has_review,
                     recorded: g.recorded,
                 }
@@ -433,6 +442,13 @@ impl LockedStore<'_> {
         let path = self.store.game_path(&game.id)?;
         let mut game = game.clone();
         game.format = FORMAT;
+        // A game written again without its review's mark (the game being
+        // played, saved after each move) keeps the mark it had.
+        if game.review_judging == 0
+            && let Ok(old) = self.store.load(&game.id)
+        {
+            game.review_judging = old.review_judging;
+        }
         let json = serde_json::to_vec(&game).map_err(|e| StoreError::BadData(e.to_string()))?;
         write_atomic(&path, &json)
     }
@@ -454,7 +470,14 @@ impl LockedStore<'_> {
             return Err(StoreError::NotFound(id.to_owned()));
         }
         let json = serde_json::to_vec(review).map_err(|e| StoreError::BadData(e.to_string()))?;
-        write_atomic(&self.store.review_path(id)?, &json)
+        write_atomic(&self.store.review_path(id)?, &json)?;
+        // Mark the game with the judging that made its review.
+        let mut game = self.store.load(id)?;
+        if game.review_judging != review.judging {
+            game.review_judging = review.judging;
+            self.save(&game)?;
+        }
+        Ok(())
     }
 
     /// True while the game's recording is under way.
@@ -676,6 +699,7 @@ pub(crate) mod tests {
             time_class: Some("rapid".into()),
             recorded: false,
             play: None,
+            review_judging: 0,
         }
     }
 

@@ -198,12 +198,18 @@ public final class SavedGameModel {
 
     func loadNow() async {
         defer { task = nil }
+        // A review saved by older judging is made again; it's shown only if
+        // that can't be done.
+        var outdated: GameReview?
         do {
             if let saved = try library.review(id: game.id) {
-                show(saved)
-                if service == nil { service = try? await makeService() }
-                await record(saved)
-                return
+                guard saved.judging < judgingVersion() else {
+                    show(saved)
+                    if service == nil { service = try? await makeService() }
+                    await record(saved)
+                    return
+                }
+                outdated = saved
             }
             if service == nil {
                 phase = .startingEngine
@@ -211,6 +217,9 @@ public final class SavedGameModel {
             }
             guard let service else { return }
             phase = .reviewing(ReviewProgress(analysed: 0, total: Int(game.plies) + 1))
+            var work = self.work
+            // Made again as it was made before: same depth, side and level.
+            if let outdated { work.options = outdated.options }
             let review = try await work.review(game, level: skill?.level, service: service) { progress in
                 Task { @MainActor [weak self] in
                     guard let self, case .reviewing(let shown) = self.phase, progress.analysed > shown.analysed
@@ -223,7 +232,12 @@ public final class SavedGameModel {
         } catch is CancellationError {
             return
         } catch {
-            phase = .failed(gameMessage(for: error))
+            guard let outdated else {
+                phase = .failed(gameMessage(for: error))
+                return
+            }
+            show(outdated)
+            await record(outdated)
         }
     }
 

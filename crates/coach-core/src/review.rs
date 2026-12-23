@@ -680,8 +680,22 @@ pub struct SideSummary {
     pub blunders: usize,
 }
 
+/// The version of the judging that makes a review: verdicts, the lines'
+/// stories, the facts and kinds of miss. Bump it whenever any of those
+/// change, so saved reviews made the old way are made again when their
+/// game is opened (docs/JUDGING.md).
+///
+/// 1: reviews from before reviews were marked (read as 0).
+/// 2: a line that ends in a perpetual check, a repetition or a stalemate is
+///    a draw, and a won game let go to one is a blunder.
+pub const JUDGING_VERSION: u32 = 2;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GameReview {
+    /// The [`JUDGING_VERSION`] that made it; 0 for a review saved before
+    /// reviews were marked.
+    #[serde(default)]
+    pub judging: u32,
     pub headers: GameHeaders,
     pub engine: String,
     pub options: ReviewOptions,
@@ -701,6 +715,11 @@ pub struct GameReview {
 }
 
 impl GameReview {
+    /// True when the review was made by this app's judging, not an older one.
+    pub fn is_current(&self) -> bool {
+        self.judging >= JUDGING_VERSION
+    }
+
     pub fn summary(&self, side: Side) -> &SideSummary {
         match side {
             Side::White => &self.white,
@@ -925,6 +944,7 @@ impl LiveReview {
             .collect();
 
         Ok(GameReview {
+            judging: JUDGING_VERSION,
             headers: self.headers,
             engine: engine.name(),
             options: self.options,

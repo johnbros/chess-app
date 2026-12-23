@@ -174,7 +174,8 @@ impl OwnGames {
     pub fn take_in(&self, library: Arc<GameLibrary>) -> u32 {
         let mut taken = 0;
         for game in library.store.games() {
-            let wanted = game.is_finished() && lock(&self.inner).wants(&game.id, game.sort_time() as i64);
+            let wanted =
+                game.is_finished() && lock(&self.inner).wants(&game.id, game.sort_time() as i64, game.review_judging);
             if !wanted || !library.store.has_review(&game.id) {
                 continue;
             }

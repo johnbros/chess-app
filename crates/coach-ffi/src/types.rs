@@ -1300,6 +1300,9 @@ impl From<co::Opening> for Opening {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct GameReview {
+    /// The judging version that made it (0: before reviews were marked).
+    /// Older than `judging_version()` means it should be made again.
+    pub judging: u32,
     pub headers: GameHeaders,
     pub engine: String,
     pub options: ReviewOptions,
@@ -1322,6 +1325,7 @@ fn indexes(v: Vec<usize>) -> Vec<u32> {
 impl From<cr::GameReview> for GameReview {
     fn from(r: cr::GameReview) -> Self {
         GameReview {
+            judging: r.judging,
             headers: r.headers.into(),
             engine: r.engine,
             options: r.options.into(),

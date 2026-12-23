@@ -622,6 +622,8 @@ fn saved_game(
             review_options,
             review: progress.filter(|p| p.analysed() > 0),
         }),
+        // Kept from the saved game by the store when this is 0.
+        review_judging: 0,
     }
 }
 
@@ -884,6 +886,7 @@ mod tests {
     #[test]
     fn reviews_cross_back_unchanged() {
         let review = cr::GameReview {
+            judging: cr::JUDGING_VERSION,
             headers: GameHeaders {
                 white: Some("You".into()),
                 ..GameHeaders::default()
