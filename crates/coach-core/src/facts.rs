@@ -516,6 +516,41 @@ pub(crate) fn fork(pos: &Chess, from: Square, victim: Color) -> Option<(PieceOn,
 }
 
 /// Parse one UCI move in a position, or None if it is not legal there.
+/// What a move stopped guarding that the answer then goes after: the
+/// square the reply lands on, if the moved piece covered it before the move
+/// and doesn't after. `.1` is the reader's piece that stood there, if any
+/// (a pawn the reply takes); `.0` is the piece that moved.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeftGuard {
+    pub piece: PieceKind,
+    pub square: Square,
+    pub guarded: Option<PieceKind>,
+}
+
+/// [`LeftGuard`] for `mv` from `before`, answered by `reply`.
+pub fn left_guard(before: &Chess, mv: Move, reply: Move) -> Option<LeftGuard> {
+    let from = mv.from()?;
+    let to = mv.to();
+    let square = reply.to();
+    if square == to {
+        // Taking the piece that moved is another story (a hanging piece).
+        return None;
+    }
+    let mover = before.turn();
+    let board = before.board();
+    let occupied = board.occupied();
+    let covered_before = attacks::attacks(from, mv.role().of(mover), occupied).contains(square);
+    let mut after = before.clone();
+    after.play_unchecked(mv);
+    let role_after = mv.promotion().unwrap_or(mv.role());
+    let covered_after = attacks::attacks(to, role_after.of(mover), after.board().occupied()).contains(square);
+    if !covered_before || covered_after {
+        return None;
+    }
+    let guarded = board.piece_at(square).filter(|p| p.color == mover).map(|p| PieceKind::from(p.role));
+    Some(LeftGuard { piece: mv.role().into(), square, guarded })
+}
+
 pub fn parse_uci(pos: &Chess, uci: &str) -> Option<Move> {
     uci.parse::<UciMove>().ok()?.to_move(pos).ok()
 }
