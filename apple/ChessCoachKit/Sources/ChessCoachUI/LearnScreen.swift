@@ -35,6 +35,8 @@ public struct LearnScreen<PlayOut: View>: View {
                 } else {
                     AllDoneCard()
                 }
+                // Optional, so once it's done it makes room for the path.
+                extras(finished: false)
                 Text("The path")
                     .font(theme.titleFont(.title3))
                     .padding(.top, 6)
@@ -45,6 +47,7 @@ public struct LearnScreen<PlayOut: View>: View {
                         open = LessonRoute(unitPractice: unit.id)
                     }
                 }
+                extras(finished: true)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -78,12 +81,67 @@ public struct LearnScreen<PlayOut: View>: View {
     }
 }
 
+extension LearnScreen {
+    private func extras(finished: Bool) -> some View {
+        ForEach(model.extras.filter { model.progress.isFinished($0.id) == finished }) { lesson in
+            ExtraLessonCard(lesson: lesson, status: model.status(of: lesson)) {
+                open = LessonRoute(id: lesson.id, step: nil)
+            }
+        }
+    }
+}
+
 extension LearnScreen where PlayOut == LessonPlayOutView {
     /// The path, with lessons' play-it-out steps played against the bot
     /// (`LessonPlayOutView`) on the app's shared engine. What the app uses.
     public init(model: LearnModel) {
         self.model = model
         self.playOut = nil
+    }
+}
+
+/// An optional lesson beside the path, in one row: reading chess notation.
+struct ExtraLessonCard: View {
+    let lesson: LessonInfo
+    let status: LessonStatus
+    let open: () -> Void
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: 12) {
+                Image(systemName: status == .finished ? "checkmark" : "textformat")
+                    .font(.system(size: 14, weight: .black))
+                    .foregroundStyle(status == .finished ? theme.onAccent : theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(status == .finished ? theme.accent : theme.inset, in: Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(lesson.title)
+                        .font(theme.titleFont(.subheadline, weight: .bold))
+                        .foregroundStyle(.primary)
+                    Text(detail)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.heavy))
+                    .foregroundStyle(theme.accent)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .card(padding: 14)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(lesson.title), \(detail)")
+    }
+
+    private var detail: String {
+        switch status {
+        case .finished: "Done"
+        case .inProgress(let step, let of): "Optional · step \(step + 1) of \(of)"
+        case .notStarted: "Optional · what a move like Rxg2+ means"
+        }
     }
 }
 

@@ -63,6 +63,8 @@ pub enum LessonStep {
     YourMove { step: YourMoveStep },
     /// Play a few moves against the bot, then review them.
     PlayOut { step: PlayOutStep },
+    /// Play the move written in notation, checked by `read_lesson_move`.
+    ReadMove { step: ReadMoveStep },
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -143,6 +145,23 @@ pub struct PlayOutStep {
     pub play_fen: String,
 }
 
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct ReadMoveStep {
+    pub prompt: String,
+    /// The position before `lead_in`.
+    pub fen: String,
+    pub lead_in: Vec<String>,
+    /// The move to read, as written: "Rxe8+".
+    pub san: String,
+    /// Shown on request before the player moves.
+    pub hint: Option<String>,
+    /// Shown once they play it.
+    pub feedback: String,
+    /// Not in the lesson file: the position the player moves in (after the
+    /// lead-in), as FEN. Ignored when converting back.
+    pub play_fen: String,
+}
+
 #[derive(Copy, Clone, Debug, PartialEq, Eq, uniffi::Enum)]
 pub enum PlayOutGoal {
     Checkmate,
@@ -193,6 +212,7 @@ pub enum LessonTopic {
     DrawnEndings,
     RookEndgames,
     Fortress,
+    Notation,
 }
 
 macro_rules! mirror_topics {
@@ -249,6 +269,7 @@ mirror_topics!(
     DrawnEndings,
     RookEndgames,
     Fortress,
+    Notation,
 );
 
 impl From<ls::Goal> for PlayOutGoal {
@@ -445,6 +466,43 @@ impl From<PlayOutStep> for ls::PlayOut {
     }
 }
 
+impl From<ls::ReadMove> for ReadMoveStep {
+    fn from(r: ls::ReadMove) -> Self {
+        let play_fen = after_lead_in(&r.fen, &r.lead_in);
+        ReadMoveStep {
+            prompt: r.prompt,
+            fen: r.fen,
+            lead_in: r.lead_in,
+            san: r.mv,
+            hint: r.hint,
+            feedback: r.feedback,
+            play_fen,
+        }
+    }
+}
+
+impl From<ReadMoveStep> for ls::ReadMove {
+    fn from(r: ReadMoveStep) -> Self {
+        let ReadMoveStep {
+            prompt,
+            fen,
+            lead_in,
+            san,
+            hint,
+            feedback,
+            play_fen: _,
+        } = r;
+        ls::ReadMove {
+            prompt,
+            fen,
+            lead_in,
+            mv: san,
+            hint,
+            feedback,
+        }
+    }
+}
+
 impl From<ls::Step> for LessonStep {
     fn from(s: ls::Step) -> Self {
         match s {
@@ -452,6 +510,7 @@ impl From<ls::Step> for LessonStep {
             ls::Step::Example(step) => LessonStep::Example { step: step.into() },
             ls::Step::YourMove(step) => LessonStep::YourMove { step: step.into() },
             ls::Step::PlayOut(step) => LessonStep::PlayOut { step: step.into() },
+            ls::Step::ReadMove(step) => LessonStep::ReadMove { step: step.into() },
         }
     }
 }
@@ -463,6 +522,7 @@ impl From<LessonStep> for ls::Step {
             LessonStep::Example { step } => ls::Step::Example(step.into()),
             LessonStep::YourMove { step } => ls::Step::YourMove(step.into()),
             LessonStep::PlayOut { step } => ls::Step::PlayOut(step.into()),
+            LessonStep::ReadMove { step } => ls::Step::ReadMove(step.into()),
         }
     }
 }
@@ -508,7 +568,17 @@ pub fn learn_units() -> Vec<LearnUnit> {
     cl::units().iter().map(learn_unit).collect()
 }
 
-/// One lesson by its full id (`unit/lesson`).
+/// The optional lessons beside the path (reading notation). They open and
+/// save progress like any other, and never count toward it.
+#[uniffi::export]
+pub fn learn_extras() -> Vec<LessonInfo> {
+    cl::extras()
+        .into_iter()
+        .flat_map(|u| u.lessons.iter().map(move |l| lesson_info(u, l)))
+        .collect()
+}
+
+/// One lesson by its full id (`unit/lesson`), an optional one included.
 #[uniffi::export]
 pub fn learn_lesson(id: String) -> Option<LessonInfo> {
     cl::find(&id).map(|(u, l)| lesson_info(u, l))
@@ -522,6 +592,32 @@ pub fn lesson_topic_name(topic: LessonTopic) -> String {
         Ok(serde_json::Value::String(name)) => name,
         _ => String::new(),
     }
+}
+
+// ---------- reading a move ----------
+
+/// How the player did at playing the move a read-move step writes.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ReadMoveResult {
+    pub correct: bool,
+    /// How the move they played is written: "Nc3".
+    pub played: String,
+    /// What to say about it.
+    pub text: String,
+}
+
+/// Compares the player's move (UCI or SAN) with the one written. Needs no
+/// engine.
+#[uniffi::export]
+pub fn read_lesson_move(step: ReadMoveStep, played: String) -> Result<ReadMoveResult, CoachError> {
+    let step: ls::ReadMove = step.into();
+    let pos = ls::position(&step.fen, &step.lead_in)
+        .map_err(|message| CoachError::BadPosition { message })?;
+    let mv = parse_move(&pos, &played)?;
+    let r = ls::read_move(&step, mv).ok_or_else(|| CoachError::IllegalMove {
+        message: format!("{} isn't legal here", step.mv),
+    })?;
+    Ok(ReadMoveResult { correct: r.correct, played: r.played, text: r.text })
 }
 
 // ---------- grading ----------
@@ -877,6 +973,7 @@ mod tests {
                         assert!(!step.answers.is_empty());
                     }
                     LessonStep::PlayOut { .. } => kinds[3] += 1,
+                    LessonStep::ReadMove { .. } => panic!("{}: reading moves is an extra", l.id),
                 }
                 // Back to the core's types without losing anything.
                 let core: ls::Step = s.clone().into();
@@ -885,6 +982,48 @@ mod tests {
         }
         assert_eq!(kinds, [43, 37, 109, 13]);
         assert!(learn_lesson("nope/nope".into()).is_none());
+    }
+
+    #[test]
+    fn the_notation_lesson_is_beside_the_path() {
+        let extras = learn_extras();
+        let lesson = extras.iter().find(|l| l.id == "extras/reading-moves").unwrap();
+        assert_eq!(lesson.topics, [LessonTopic::Notation]);
+        assert_eq!(learn_lesson(lesson.id.clone()).as_ref(), Some(lesson));
+        let progress = LearnProgress::new(None).unwrap();
+        progress.finish(lesson.id.clone());
+        assert!(progress.lesson(lesson.id.clone()).finished);
+        assert_eq!(progress.finished_count(), 0);
+
+        let mut read = 0;
+        for s in &lesson.steps {
+            let core: ls::Step = s.clone().into();
+            assert_eq!(&LessonStep::from(core), s);
+            let LessonStep::ReadMove { step } = s else { continue };
+            read += 1;
+            // Playing what's written is right; any other move says why not,
+            // and how the move they made is written.
+            for m in crate::legal_moves(step.play_fen.clone()).unwrap() {
+                let r = read_lesson_move(step.clone(), m.uci.clone()).unwrap();
+                assert_eq!(r.correct, m.san == step.san, "{} for {}", m.san, step.san);
+                assert_eq!(r.played, m.san);
+                assert_eq!(r.text == step.feedback, r.correct);
+                // Never praise the wrong knight, rook or pawn.
+                let wanted = crate::legal_moves(step.play_fen.clone()).unwrap();
+                let wanted = wanted.iter().find(|w| w.san == step.san).unwrap();
+                if !r.correct && (r.text.starts_with("Right piece") || r.text.starts_with("Right pawn")) {
+                    assert_eq!(m.from, wanted.from, "{} for {}", m.san, step.san);
+                }
+            }
+        }
+        assert_eq!(read, 6);
+        assert!(read_lesson_move(
+            lesson.steps.iter().find_map(|s| match s {
+                LessonStep::ReadMove { step } => Some(step.clone()),
+                _ => None,
+            }).unwrap(),
+            "e2e5".into()
+        ).is_err());
     }
 
     #[test]

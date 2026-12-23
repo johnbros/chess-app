@@ -14,6 +14,12 @@ public final class LessonModel {
     public var example: BoardPlayback?
     /// The your-move step's state.
     public private(set) var move: LessonMoveModel?
+    /// The state of a "play the move written here" step.
+    public private(set) var reading: ReadMoveModel?
+    /// Explanations of unlisted moves name moves in notation. Can change
+    /// while the lesson is open (the notation lesson ends by offering it);
+    /// it counts from the next step.
+    @ObservationIgnored public var usesNotation: Bool
 
     public let progress: LearnProgressStore
     /// The player's skill profile: the play-out steps' bot and what it
@@ -23,7 +29,6 @@ public final class LessonModel {
     @ObservationIgnored private let options: ReviewOptions
     @ObservationIgnored private let explainer: any Explainer
     @ObservationIgnored private let level: UInt16?
-    @ObservationIgnored private let usesNotation: Bool
     @ObservationIgnored private let next: @MainActor (String) -> LessonInfo?
     @ObservationIgnored private let endsUnit: @MainActor (String) -> Bool
     /// Opens the set of practice positions for a unit (by id), offered on
@@ -80,6 +85,10 @@ public final class LessonModel {
     /// True when this lesson finishes its unit (the others are all done),
     /// so the end screen says so and offers the unit's practice set.
     public var offersUnitPractice: Bool { practiceUnit != nil && endsUnit(lesson.id) }
+
+    /// The lesson that teaches chess notation ends by offering to show it
+    /// in the app.
+    public var offersNotation: Bool { lesson.topics.contains(.notation) }
 
     /// Opens the practice set for this lesson's unit.
     public func startUnitPractice() { practiceUnit?(lesson.unitId) }
@@ -138,6 +147,7 @@ public final class LessonModel {
         index = target
         example = nil
         move = nil
+        reading = nil
         switch step {
         case .example(let s)?:
             example = try? BoardPlayback.line(from: s.fen, moves: s.moves.map(\.san))
@@ -146,6 +156,8 @@ public final class LessonModel {
                 step: s, service: service, options: options, explainer: explainer,
                 level: level, usesNotation: usesNotation
             )
+        case .readMove(let s)?:
+            reading = ReadMoveModel(step: s)
         default:
             break
         }
@@ -173,6 +185,7 @@ extension LessonStep {
         case .example(let s): s.fen
         case .yourMove(let s): s.playFen
         case .playOut(let s): s.playFen
+        case .readMove(let s): s.playFen
         }
     }
 
@@ -183,6 +196,7 @@ extension LessonStep {
         case .example: "Watch"
         case .yourMove: "Your move"
         case .playOut: "Play it out"
+        case .readMove: "Read the move"
         }
     }
 }

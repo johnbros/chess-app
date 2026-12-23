@@ -110,6 +110,33 @@ struct SteadyBoardTests {
         screen.expectSteady("a lesson's your-move step")
     }
 
+    /// The notation lesson's "play the move written here": a hint, a wrong
+    /// move and what was misread, trying again, and being shown.
+    @Test func readMove() async throws {
+        await ScreenshotTurn.begin()
+        defer { ScreenshotTurn.end() }
+        let learn = LearnModel(progress: LearnProgressStore(url: nil), explainer: TemplateExplainer())
+        let lesson = try #require(learn.lessonModel(for: "extras/reading-moves", step: 1))
+        let reading = try #require(lesson.reading)
+        let screen = LiveScreen(NavigationStack { LessonScreen(model: lesson) })
+        defer { screen.close() }
+        try await screen.settle(.seconds(1))
+        try await screen.watch()
+        reading.toggleHint()
+        try await screen.settle(.milliseconds(300))
+        reading.tap(Square("g1")!)
+        try await screen.settle(.milliseconds(300))
+        reading.tap(Square("f3")!)
+        #expect(reading.result?.correct == false)
+        try await screen.settle()
+        reading.tryAgain()
+        try await screen.settle(.milliseconds(300))
+        reading.showMe()
+        #expect(reading.isDone)
+        try await screen.settle()
+        screen.expectSteady("a lesson's read-the-move step")
+    }
+
     /// "Try this position yourself", from a review.
     @Test func yourMove() async throws {
         await ScreenshotTurn.begin()

@@ -42,6 +42,14 @@ public struct BoardPlayback: Hashable, Sendable {
     public mutating func goToEnd() { index = steps.count }
     public mutating func go(to newIndex: Int) { index = min(max(newIndex, 0), steps.count) }
 
+    /// The move on the board with its number: "12. Nf3", "12... Nc6".
+    public var currentNotation: String? {
+        guard let step = currentStep else { return nil }
+        let before = index == 1 ? startFen : steps[index - 2].fenAfter
+        let number = before.split(separator: " ").last ?? "1"
+        return "\(number)\(before.sideToMove == .white ? "." : "...") \(step.san)"
+    }
+
     /// "12. Nf3 Nc6 13. d4" style text for the whole line, starting from the
     /// move number and side in `startFen`.
     public var notation: String {

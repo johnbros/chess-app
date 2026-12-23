@@ -228,7 +228,7 @@ impl Teaching {
                 | Counterattack => phase == Phase::Opening && concept != Concept::Positional,
                 Conversion | Opposition | PassedPawns | Stalemate | PerpetualCheck | InsufficientMaterial
                 | DrawnEndings | RookEndgames | Fortress => phase == Phase::Endgame,
-                PieceActivity | Trades | OpenFiles | PawnStructure => false,
+                PieceActivity | Trades | OpenFiles | PawnStructure | Notation => false,
             }
         });
         area_hit || topic_hit

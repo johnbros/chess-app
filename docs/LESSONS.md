@@ -27,8 +27,9 @@ kind = "explain"
 # ...
 ```
 
-Every lesson needs at least one `explain` step and at least one `your_move`
-step. Two or more `your_move` steps is better; the checker warns on one.
+Every lesson needs at least one `explain` step and at least one position for
+the player to move in: `your_move`, or `read_move` in a lesson about notation.
+Two or more is better; the checker warns on one.
 
 ## Steps
 
@@ -113,6 +114,22 @@ Play a few moves against the bot from a position, then review them.
 | `goal` | yes | `checkmate`, `win_material`, `convert`, `keep_advantage` or `draw`. |
 | `bot` | no | Rough bot strength as a rating. |
 
+### read_move
+
+"Play the move written here." The move is given in chess notation and the
+player finds it on the board. There is one right move, the one written, so no
+engine is involved: any other move is met with what was misread ("The R is the
+rook.", "Right square, but the other rook. You want the one on f1.").
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `prompt` | yes | What to notice, e.g. "Both rooks can go to d1." |
+| `fen` | yes | The position before `lead_in`. |
+| `lead_in` | no | Moves animated first. |
+| `move` | yes | The move to read, written in full: `Rxe8+`, not `Rxe8`. The checker insists, since the writing is the lesson. |
+| `hint` | no | Shown on request before the player moves. |
+| `feedback` | yes | Shown once they play it. |
+
 ## Topics
 
 The tag vocabulary covers the whole curriculum; a tag outside it is a format
@@ -130,12 +147,14 @@ error.
   `opposition`, `passed_pawns`
 - Unit 6: `perpetual_check`, `insufficient_material`, `drawn_endings`,
   `rook_endgames`, `fortress`
+- Extras: `notation`
 
 ## The checker
 
 ```sh
 coach lessons check lessons/                 # structure + engine, depth 18
 coach lessons check lessons/ --no-engine     # structure only, instant
+coach lessons check lessons/extras/          # the optional lessons
 coach lessons check lessons/ -v              # every move with its loss and line
 coach lessons show lessons/01-blunder-check.toml --lesson their-move
 ```
@@ -179,6 +198,19 @@ return the units (title, summary, level, skill area) and lessons (full id
 `unit/lesson`, title, key idea, topics, steps), with each step kind mirrored
 field for field. A your-move or play-out step also carries `playFen`, the
 position after its lead-in.
+
+**Extras.** `lessons/extras/` holds optional lessons, in a unit file whose
+`number` is 0. They are compiled in too (`learn::extras()`, `learnExtras()`),
+but they are never in `learnUnits()`, the path, "x of 38 lessons done", a
+unit's count or its practice set, and leaving one halfway doesn't change the
+suggested lesson. The Learn screen shows each as one row under the suggested
+lesson, and moves it below the path once it's finished. The first is "Read
+chess notation", which ends by offering the app's "Show chess notation"
+switch (`NotationOffer`); left alone, reviews and practice keep to plain
+words.
+
+**Reading a move.** `readLessonMove(step:played:)` compares the player's move
+with a `read_move` step's. `ReadMoveModel` and `ReadMoveView` show it.
 
 **Grading.** `judgeLessonMove(engine:step:played:options:)` judges the
 player's move with the engine and grades it with `lesson::grade`: a listed
