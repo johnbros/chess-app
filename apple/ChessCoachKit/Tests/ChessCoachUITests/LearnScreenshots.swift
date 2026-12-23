@@ -108,6 +108,7 @@ struct LearnScreenshots {
         func lesson(_ step: Int) throws -> LessonModel {
             return try #require(learn.lessonModel(for: id, step: step))
         }
+        let squares = try lesson(0)
         let explain = try lesson(4)
         let choosing = try lesson(5)
         choosing.reading?.tap(Square("e2")!)
@@ -135,7 +136,7 @@ struct LearnScreenshots {
         let defaults = try #require(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
         let shots: [(String, LessonModel, Bool)] = [
-            ("2-explain", explain, false), ("3-read", choosing, false), ("4-wrong", wrong, false),
+            ("1-squares", squares, false), ("2-explain", explain, false), ("3-read", choosing, false), ("4-wrong", wrong, false),
             ("5-right", right, false), ("6-offer", end, false), ("7-on", end, true),
         ]
         for dark in [false, true] {

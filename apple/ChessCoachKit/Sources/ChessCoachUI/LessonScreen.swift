@@ -77,7 +77,7 @@ public struct LessonScreen<PlayOut: View>: View {
     private var content: some View {
         switch model.step {
         case .explain(let step)?:
-            ExplainStepView(step: step) { model.advance() }
+            ExplainStepView(step: step, edgeLabels: model.offersNotation) { model.advance() }
                 .id(stepKey)
         case .example(let step)?:
             ExampleStepView(step: step, model: model)
@@ -205,11 +205,22 @@ struct LessonBoard: View {
     var highlight: [String] = []
     var arrows: [String] = []
     var flipped = false
+    /// Big letters and numbers round the board, not small ones on it.
+    var edgeLabels = false
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
-        let geometry = BoardGeometry(flipped: flipped)
-        BoardView(board: try? boardState(fen: fen), geometry: geometry)
+        if edgeLabels {
+            board.modifier(BoardEdgeLabels(geometry: geometry)).boardFrame()
+        } else {
+            board.boardFrame()
+        }
+    }
+
+    private var geometry: BoardGeometry { BoardGeometry(flipped: flipped) }
+
+    private var board: some View {
+        BoardView(board: try? boardState(fen: fen), geometry: geometry, showsCoordinates: !edgeLabels)
             .allowsHitTesting(false)
             .overlay {
                 GeometryReader { proxy in
@@ -241,7 +252,6 @@ struct LessonBoard: View {
                 .allowsHitTesting(false)
             }
             .accessibilityHint(highlight.isEmpty ? "" : "Marked: \(highlight.joined(separator: ", "))")
-            .boardFrame()
     }
 }
 
@@ -249,13 +259,17 @@ struct LessonBoard: View {
 
 struct ExplainStepView: View {
     let step: ExplainStep
+    var edgeLabels = false
     let next: () -> Void
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
         if let fen = step.fen {
             BoardBeside(reserve: LessonProgressHeader.height) {
-                LessonBoard(fen: fen, highlight: step.highlight, arrows: step.arrows, flipped: fen.sideToMove == .black)
+                LessonBoard(
+                    fen: fen, highlight: step.highlight, arrows: step.arrows,
+                    flipped: fen.sideToMove == .black, edgeLabels: edgeLabels
+                )
                     .boardSection()
             } top: {
                 idea
@@ -619,6 +633,7 @@ struct ReadMoveView: View {
                 selected: model.selected,
                 targets: model.targets,
                 animatesLastMove: model.result != nil || model.isPlayingLeadIn,
+                showsCoordinates: false,
                 onTap: { model.tap($0) }
             )
             .overlay {
@@ -630,6 +645,7 @@ struct ReadMoveView: View {
                     }
                 }
             }
+            .modifier(BoardEdgeLabels(geometry: BoardGeometry(flipped: model.side == .black)))
             .boardFrame()
             .boardSection()
         } top: {

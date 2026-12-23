@@ -76,6 +76,38 @@ struct BoardFrame: ViewModifier {
     }
 }
 
+/// The column letters and row numbers in a margin round the board, big
+/// enough to look squares up by, where a lesson teaches reading them. Use it
+/// with a board that has `showsCoordinates` off, inside `boardFrame()`.
+struct BoardEdgeLabels: ViewModifier {
+    let geometry: BoardGeometry
+    static let margin: CGFloat = 20
+    @Environment(\.chessTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, Self.margin)
+            .padding(.bottom, Self.margin)
+            .overlay {
+                GeometryReader { proxy in
+                    let cell = (min(proxy.size.width, proxy.size.height) - Self.margin) / 8
+                    ForEach(0..<8, id: \.self) { i in
+                        let along = (CGFloat(i) + 0.5) * cell
+                        Text("\(geometry.leftRanks[i])")
+                            .position(x: Self.margin * 0.35, y: along)
+                        Text(String(geometry.bottomFiles[i]))
+                            .position(x: Self.margin + along, y: 8 * cell + Self.margin * 0.6)
+                    }
+                }
+                .font(.system(size: 15, weight: .heavy, design: theme.titleDesign))
+                .foregroundStyle(.secondary)
+                .allowsHitTesting(false)
+                // Every square already says its name.
+                .accessibilityHidden(true)
+            }
+    }
+}
+
 /// A board screen's layout: on a screen wider than tall (a phone or iPad
 /// turned sideways, most Mac windows) the board is as tall as the screen
 /// allows with everything else in a column beside it; otherwise the words
