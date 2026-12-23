@@ -18,6 +18,7 @@ public struct LessonScreen<PlayOut: View>: View {
     @Bindable var model: LessonModel
     let playOut: PlayOutBuilder<PlayOut>?
     @State private var playing: PlayOutSession?
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
     public init(
@@ -43,6 +44,7 @@ public struct LessonScreen<PlayOut: View>: View {
         }
         .boardScroll()
         .themedScreen(theme)
+        .onChange(of: showsNotation, initial: true) { model.usesNotation = showsNotation }
         .navigationTitle(model.lesson.title)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -93,6 +95,11 @@ public struct LessonScreen<PlayOut: View>: View {
             }
             .frame(maxWidth: 620)
             .id(stepKey)
+        case .readMove?:
+            if let reading = model.reading {
+                ReadMoveView(model: reading) { model.advance() }
+                    .id(stepKey)
+            }
         case nil:
             LessonEndView(model: model)
                 .frame(maxWidth: 620)
@@ -486,25 +493,7 @@ public struct LessonMoveView: View {
     @ViewBuilder
     private var hint: some View {
         if let text = model.step.hint {
-            if model.showingHint {
-                Label {
-                    Text(text).fixedSize(horizontal: false, vertical: true)
-                } icon: {
-                    Image(systemName: "lightbulb.fill").foregroundStyle(theme.accent)
-                }
-                .font(.subheadline)
-                .padding(.leading, 48)
-            } else {
-                Button {
-                    withAnimation { model.toggleHint() }
-                } label: {
-                    Label("Show a hint", systemImage: "lightbulb")
-                        .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(theme.accent)
-                .padding(.leading, 48)
-            }
+            HintLine(text: text, isShown: model.showingHint) { model.toggleHint() }
         }
     }
 
@@ -608,11 +597,175 @@ struct PlayOutStepView: View {
     }
 }
 
+// MARK: - Read the move
+
+/// "Play the move written here": the move in big letters, and the board to
+/// play it on.
+struct ReadMoveView: View {
+    @Bindable var model: ReadMoveModel
+    var onContinue: () -> Void
+    @Environment(\.chessTheme) private var theme
+    @Environment(\.animatesMoves) private var animates
+
+    var body: some View {
+        // The words change as the player tries moves, so they go under the
+        // board, like a your-move step's.
+        BoardBeside(reserve: LessonProgressHeader.height, boardFirst: true) {
+            BoardView(
+                board: model.board,
+                geometry: BoardGeometry(flipped: model.side == .black),
+                lastMove: model.playback.lastMove,
+                lastMoveTakes: model.playback.lastMoveTakes,
+                selected: model.selected,
+                targets: model.targets,
+                animatesLastMove: model.result != nil || model.isPlayingLeadIn,
+                onTap: { model.tap($0) }
+            )
+            .overlay {
+                if !model.promotionChoices.isEmpty {
+                    PromotionChoice(choices: model.promotionChoices, side: model.side) {
+                        model.promote(to: $0.promotion ?? .queen)
+                    } cancel: {
+                        model.cancelPromotion()
+                    }
+                }
+            }
+            .boardFrame()
+            .boardSection()
+        } top: {
+            words.card()
+        } bottom: {
+            actions
+        }
+        .task {
+            if animates { await model.replayLeadIn() }
+        }
+    }
+
+    private var words: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            CardLabel("Read the move · you're \(model.side.name)", symbol: "text.magnifyingglass")
+            HStack(alignment: .center, spacing: 12) {
+                Text(model.step.san)
+                    .font(theme.titleFont(.largeTitle))
+                    .accessibilityLabel("The move to play: \(model.step.san)")
+                if let result = model.result {
+                    Image(systemName: result.correct ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .font(.title)
+                        .foregroundStyle(TagColors.color(for: result.correct ? .best : .mistake))
+                        .accessibilityLabel(result.correct ? "Right" : "Not that one")
+                    if !result.correct {
+                        Text("You played \(result.played)")
+                            .font(theme.titleFont(.headline, weight: .bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            CoachSays { Text(model.words) }
+            if model.result == nil { hint }
+        }
+    }
+
+    @ViewBuilder
+    private var hint: some View {
+        if let text = model.step.hint {
+            HintLine(text: text, isShown: model.showingHint) { model.toggleHint() }
+        }
+    }
+
+    @ViewBuilder
+    private var actions: some View {
+        if model.isDone {
+            Button(action: onContinue) {
+                Label("Continue", systemImage: "arrow.right")
+            }
+            .buttonStyle(.chunky)
+            .keyboardShortcut(.return, modifiers: [])
+        } else if model.result != nil {
+            VStack(spacing: 12) {
+                Button { model.tryAgain() } label: {
+                    Label("Try again", systemImage: "arrow.counterclockwise")
+                }
+                .buttonStyle(.chunky)
+                Button { model.showMe() } label: {
+                    Label("Show me", systemImage: "lightbulb")
+                }
+                .buttonStyle(.chunkyQuiet)
+            }
+        }
+    }
+}
+
+/// A lesson's hint, behind a button until they ask for it.
+struct HintLine: View {
+    let text: String
+    let isShown: Bool
+    let show: () -> Void
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        Group {
+            if isShown {
+                Label {
+                    Text(text).fixedSize(horizontal: false, vertical: true)
+                } icon: {
+                    Image(systemName: "lightbulb.fill").foregroundStyle(theme.accent)
+                }
+                .font(.subheadline)
+            } else {
+                Button {
+                    withAnimation { show() }
+                } label: {
+                    Label("Show a hint", systemImage: "lightbulb")
+                        .font(.system(.subheadline, design: theme.titleDesign, weight: .bold))
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(theme.accent)
+            }
+        }
+        .padding(.leading, 48)
+    }
+}
+
 // MARK: - End
+
+/// The notation lesson's closing offer: the app's own "Show chess notation"
+/// switch. Leaving it alone changes nothing.
+struct NotationOffer: View {
+    @Binding var isOn: Bool
+    @Environment(\.chessTheme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if isOn {
+                Label("Chess notation is on", systemImage: "checkmark.circle.fill")
+                    .font(theme.titleFont(.headline, weight: .bold))
+                    .foregroundStyle(theme.accent)
+                Text("You can turn it off any time from the palette button on Home.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                CoachSays {
+                    Text("Want moves written this way in your reviews and practice too? If not, nothing changes.")
+                }
+                Button {
+                    withAnimation { isOn = true }
+                } label: {
+                    Label("Show chess notation", systemImage: "textformat")
+                }
+                .buttonStyle(.chunky)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+}
 
 /// The lesson's end: the key idea to remember, and the next lesson.
 struct LessonEndView: View {
     let model: LessonModel
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
@@ -634,6 +787,9 @@ struct LessonEndView: View {
                     .background(theme.inset, in: RoundedRectangle(cornerRadius: theme.cornerRadius * 0.6, style: .continuous))
             }
             .card()
+            if model.offersNotation {
+                NotationOffer(isOn: $showsNotation)
+            }
             if model.offersUnitPractice {
                 VStack(alignment: .leading, spacing: 10) {
                     CoachSays {
@@ -648,7 +804,8 @@ struct LessonEndView: View {
                 }
             }
             if let next = model.nextLesson {
-                if model.offersUnitPractice {
+                // One main button at a time: the offer above has it first.
+                if model.offersUnitPractice || (model.offersNotation && !showsNotation) {
                     Button {
                         withAnimation { model.startNextLesson() }
                     } label: {

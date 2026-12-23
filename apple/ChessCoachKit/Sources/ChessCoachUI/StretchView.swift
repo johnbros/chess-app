@@ -153,8 +153,8 @@ public struct StretchView: View {
                 }
             }
             .boardFrame()
-            if showsNotation, let last = model.lastMove {
-                Text("\(last.from.name)–\(last.to.name)")
+            if showsNotation, let last = model.lastMoveSan {
+                Text(last)
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }

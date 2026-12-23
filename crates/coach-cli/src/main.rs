@@ -1799,6 +1799,18 @@ fn run_lessons_show(file: &PathBuf, only: Option<&str>) -> Result<()> {
                     print_wrapped(&p.prompt, "     ");
                     println!("     Board: {}", p.fen);
                 }
+                lesson::Step::ReadMove(r) => {
+                    println!("  {}. Read the move: {}", i + 1, r.mv);
+                    print_wrapped(&r.prompt, "     ");
+                    println!("     Board: {}", r.fen);
+                    if !r.lead_in.is_empty() {
+                        println!("     First: {}", r.lead_in.join(" "));
+                    }
+                    if let Some(h) = &r.hint {
+                        println!("     Hint: {}", h.trim());
+                    }
+                    println!("     + {}", r.feedback.trim());
+                }
             }
             println!();
         }

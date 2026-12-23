@@ -1,0 +1,98 @@
+# Extras: optional lessons beside the path. They never count toward a unit
+# or the path's total. Format reference: docs/LESSONS.md.
+# Check with: coach lessons check lessons/extras/
+
+format = 1
+id = "extras"
+number = 0
+title = "Extras"
+summary = "Optional lessons, whenever you like."
+level = [400, 1600]
+
+# ---------------------------------------------------------------------------
+[[lesson]]
+id = "reading-moves"
+title = "Read chess notation"
+key_idea = "Piece, then square: Nf3 is a knight to f3. An x takes, a + is check, a # is checkmate."
+topics = ["notation"]
+
+[[lesson.step]]
+kind = "explain"
+text = "Every square has a name: a letter, then a number. The letters run along the bottom of the board and the numbers up the side. The marked square is g2."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+highlight = ["g2"]
+
+[[lesson.step]]
+kind = "read_move"
+prompt = "A pawn move is just the square it lands on. Play this one."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+move = "e4"
+hint = "Find the e along the bottom, then go up to 4."
+feedback = "Right. No capital letter means a pawn, and it landed on e4."
+
+[[lesson.step]]
+kind = "explain"
+text = "The other pieces get a capital letter: K for king, Q for queen, R for rook, B for bishop. The knight is N, because the king already has the K. So Nf3 is a knight to f3."
+fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+arrows = ["g1f3"]
+
+[[lesson.step]]
+kind = "read_move"
+prompt = "You're Black here, so the board is turned around. The squares keep their names."
+fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+move = "Nf6"
+hint = "N is the knight. Follow the f column to the 6."
+feedback = "Right. The knight went to f6."
+
+[[lesson.step]]
+kind = "explain"
+text = "An x means the piece takes something. A + at the end means check, and a # means checkmate. So Rxg2+ is: rook takes on g2, check."
+fen = "6rk/pb3p1p/1p6/8/8/2P5/PP3PPP/R2Q1RK1 b - - 0 20"
+highlight = ["g2"]
+arrows = ["g8g2"]
+
+[[lesson.step]]
+kind = "read_move"
+prompt = "Read it one piece at a time, then play it."
+fen = "3qr1k1/pp3ppp/2p5/8/8/2P5/PP2RPPP/4Q1K1 w - - 0 20"
+move = "Rxe8+"
+hint = "R is the rook, x means it takes, and e8 is where."
+feedback = "Right. The rook took on e8, and the king is in check."
+
+[[lesson.step]]
+kind = "read_move"
+prompt = "A pawn that takes is named by the column it starts on. Two pawns could take here. Which one is this?"
+fen = "rnbqkbnr/pp2pppp/2p5/3p4/2P1P3/8/PP1P1PPP/RNBQKBNR w KQkq - 0 3"
+move = "exd5"
+hint = "The small e is where the pawn starts. The d5 is where it lands."
+feedback = "Right. The pawn from the e column took on d5."
+
+[[lesson.step]]
+kind = "explain"
+text = "Three more to know. O-O is castling, and O-O-O is castling on the queen's side. e8=Q is a pawn reaching e8 and becoming a queen. In Nbd2 there's an extra b because both knights can reach d2: it's the one from the b column."
+fen = "r1bq1rk1/ppp2ppp/2np1n2/2b1p3/2B1P3/2PP1N2/PP3PPP/RNBQ1RK1 w - - 0 7"
+highlight = ["d2"]
+arrows = ["b1d2"]
+
+[[lesson.step]]
+kind = "read_move"
+prompt = "Both rooks can go to d1. Play the one this move names."
+fen = "r4rk1/pp1q1ppp/2n1pn2/8/8/2N2N2/PP2QPPP/R4RK1 w - - 0 14"
+move = "Rfd1"
+hint = "The f says which column the rook starts on."
+feedback = "Right. The f picks the rook that started on f1."
+
+[[lesson.step]]
+kind = "explain"
+text = "A game is written in numbered pairs: White's move, then Black's. So 1. e4 e5 means White played e4 and Black answered e5. Three dots, as in 1... e5, mean the move is Black's."
+fen = "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+highlight = ["e4", "e5"]
+
+[[lesson.step]]
+kind = "read_move"
+prompt = "This game went 1. e4 e5 2. Bc4 Nc6 3. Qh5 Nf6. Finish it with move 4."
+fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+lead_in = ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6"]
+move = "Qxf7#"
+hint = "The queen takes on f7."
+feedback = "Queen takes on f7, checkmate. You just read a whole game."
