@@ -579,6 +579,8 @@ pub struct StretchMove {
     pub explanation: Option<Explanation>,
     /// The bot's answer (SAN), if it had one.
     pub reply: Option<String>,
+    /// For a mistake the bot didn't punish, a sentence saying so.
+    pub let_off: Option<String>,
 }
 
 impl From<cs::StretchMove> for StretchMove {
@@ -588,6 +590,7 @@ impl From<cs::StretchMove> for StretchMove {
             note: m.note,
             explanation: m.explanation.map(Into::into),
             reply: m.reply,
+            let_off: m.let_off,
         }
     }
 }
@@ -599,6 +602,40 @@ impl From<StretchMove> for cs::StretchMove {
             note: m.note,
             explanation: m.explanation.map(Into::into),
             reply: m.reply,
+            let_off: m.let_off,
+        }
+    }
+}
+
+/// A move, by either side, that changed who was ahead.
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct StretchSwing {
+    /// The move, as an index into the review's moves.
+    pub ply: u32,
+    /// True for the player's own move, false for the bot's.
+    pub mine: bool,
+    /// The player's move number: their own, or the one the bot answered.
+    pub number: u32,
+    /// "Their reply to your move 3 let you back in".
+    pub headline: String,
+    /// The player's winning chances before and after it, 0 to 1.
+    pub chance_before: f32,
+    pub chance_after: f32,
+    /// The bot's move explained by the templates, for when no model writes
+    /// about it. Nil for the player's own moves (see `StretchMove`).
+    pub explanation: Option<Explanation>,
+}
+
+impl From<coach_core::swings::Swing> for StretchSwing {
+    fn from(w: coach_core::swings::Swing) -> Self {
+        StretchSwing {
+            ply: w.ply as u32,
+            mine: w.mine,
+            number: w.number as u32,
+            headline: w.headline,
+            chance_before: w.chance_before,
+            chance_after: w.chance_after,
+            explanation: w.explanation.map(Into::into),
         }
     }
 }
@@ -628,6 +665,8 @@ pub struct StretchReport {
     pub goal_met: Option<bool>,
     pub errors: u8,
     pub blunders: u8,
+    /// The moves, from either side, that changed who was ahead, in order.
+    pub swings: Vec<StretchSwing>,
     /// The whole review, the bot's moves too.
     pub review: GameReview,
 }
@@ -650,6 +689,7 @@ impl From<cs::StretchReport> for StretchReport {
             goal_met: r.goal_met,
             errors: r.errors,
             blunders: r.blunders,
+            swings: r.swings.into_iter().map(Into::into).collect(),
             review: r.review.into(),
         }
     }

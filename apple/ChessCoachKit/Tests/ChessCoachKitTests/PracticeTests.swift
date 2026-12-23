@@ -207,6 +207,49 @@ struct StretchTests {
         }
     }
 
+    /// A round against the bot that turns on one of its slips as well as on
+    /// the player's own first move: "Where it turned" names both, and the
+    /// words about the bot's move are written like the player's.
+    @Test func resultsSayWhereItTurned() async throws {
+        let service = try await service()
+        var found: StretchModel?
+        // The bot's moves depend on the seed: try some until it slips.
+        for seed in UInt64(1)...20 where found == nil {
+            let setup = StretchSetup(
+                fen: "3k3r/N1p2pp1/2p1pn1p/8/3P4/P7/1PP4P/R5K1 w - - 1 24",
+                leadIn: [], moves: 4, botLevel: 600, goal: nil, seed: seed,
+                teach: [], teachTopics: [], options: quick
+            )
+            let model = StretchModel(setup: setup, service: service, explainer: TemplateExplainer(), pacing: .zero)
+            model.start()
+            var plan = ["b4", "a4", "Nxc6+", "Nxb8"]
+            for _ in 0..<600 where model.stage != .done {
+                if case .failed(let message) = model.stage { Issue.record("failed: \(message)"); return }
+                if model.stage == .yourMove {
+                    let next = plan.isEmpty ? nil : plan.removeFirst()
+                    model.play(try #require(model.legalMoves.first { $0.san == next } ?? model.legalMoves.first))
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            if model.turns.contains(where: { !$0.mine }) { found = model }
+        }
+        let model = try #require(found, "the bot slipped in none of the rounds")
+        let slip = try #require(model.turns.first { !$0.mine })
+        #expect(slip.headline.hasPrefix("Their reply to your move \(slip.number)"))
+        #expect(slip.chanceAfter > slip.chanceBefore, "their slip helps the player")
+        #expect(model.move(for: slip) == nil)
+        try await wait(model) { $0.explaining.isEmpty }
+        #expect(model.explanation(at: slip.ply)?.text.isEmpty == false)
+
+        // On the board: told as "they", with what was really played next.
+        let moment = try #require(model.moment(for: slip))
+        #expect(!moment.isMine)
+        #expect(moment.standingBefore != moment.standingAfter)
+        #expect(moment.game != nil)
+        // The key move is the player's, and the list leaves its words to its card.
+        #expect(model.turns.filter { model.isKey($0) }.allSatisfy { $0.mine })
+    }
+
     /// The screen goes away mid-stretch (another tab) and comes back.
     @Test func aPausedStretchCarriesOn() async throws {
         let service = try await service()

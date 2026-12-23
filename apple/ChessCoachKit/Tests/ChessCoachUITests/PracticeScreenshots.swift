@@ -119,6 +119,84 @@ struct PracticeScreenshots {
         }
     }
 
+    /// "Where it turned": a round that turned on the bot's slip too, and one
+    /// that turned only on the player's move (its key card says so). The
+    /// bot's moves depend on the seed, so rounds are played until both turn
+    /// up; one that never does is left out.
+    @Test func whereItTurned() async throws {
+        await ScreenshotTurn.begin()
+        defer { ScreenshotTurn.end() }
+
+        let dir = try #require(screenshotDir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let service = try await CoachService.start(
+            networkPath: netPath, threads: 2, hashMegabytes: 64, humanPlayersFolder: practiceMaiaFolder
+        )
+        var options = StretchModel.defaultOptions
+        options.limits = SearchLimits(depth: 10, nodes: nil, movetimeMs: nil)
+        options.level = 750
+        var both: StretchModel?
+        var keyOnly: StretchModel?
+        for seed in UInt64(1)...24 where both == nil || keyOnly == nil {
+            let model = StretchModel(
+                setup: StretchSetup(
+                    fen: "3k3r/N1p2pp1/2p1pn1p/8/3P4/P7/1PP4P/R5K1 w - - 1 24",
+                    leadIn: [], moves: 4, botLevel: 600, goal: nil, seed: seed,
+                    teach: [], teachTopics: [], options: options
+                ),
+                service: service, explainer: TemplateExplainer(), pacing: .zero
+            )
+            model.start()
+            var plan = ["b4", "a4", "Nxc6+", "Nxb8"]
+            while model.stage != .done {
+                try await waitForTurn(model)
+                if case .failed = model.stage { return }
+                guard model.stage == .yourMove else { break }
+                let next = plan.isEmpty ? nil : plan.removeFirst()
+                model.play(try #require(model.legalMoves.first { $0.san == next } ?? model.legalMoves.first))
+            }
+            for _ in 0..<1200 where !model.explaining.isEmpty {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            if both == nil, model.turns.contains(where: { !$0.mine }) { both = model }
+            if keyOnly == nil, model.turns.isEmpty, model.keySwing != nil, model.keyMove?.letOff != nil { keyOnly = model }
+        }
+        let shots = [("7-turned", both), ("8-turned-on-key", keyOnly)]
+        #expect(both != nil, "no round turned on the bot's slip")
+        #if os(iOS)
+        let size = CGSize(width: 393, height: 1900)
+        let platform = ""
+        #else
+        let size = CGSize(width: 1280, height: 1250)
+        let platform = "-mac"
+        #endif
+        for (name, model) in shots {
+            guard let model else { continue }
+            for dark in [false, true] {
+                try await save(
+                    NavigationStack {
+                        stretchScreen(model, .lagoon)
+                        #if os(iOS)
+                            .toolbar(.hidden, for: .navigationBar)
+                        #endif
+                    }
+                    .environment(\.chessTheme, .lagoon).environment(\.animatesMoves, false),
+                    size: size, dark: dark, as: "lagoon-practice\(platform)-\(name)\(dark ? "-dark" : "")", in: dir
+                )
+            }
+        }
+        // The bot's slip opened on the board, as a tap on its row shows it.
+        if let both, let slip = both.turns.first(where: { !$0.mine }), let moment = both.moment(for: slip) {
+            try await save(
+                MomentDetailView(moment: moment, explanation: both.explanation(at: slip.ply), service: service,
+                                 flipped: both.flipped)
+                    .environment(\.chessTheme, .lagoon).environment(\.animatesMoves, false),
+                size: CGSize(width: size.width, height: 1150), dark: false,
+                as: "lagoon-practice\(platform)-9-turned-opened", in: dir
+            )
+        }
+    }
+
     /// Waits up to five minutes for the player's turn, and says what the
     /// stretch was doing if it never comes.
     private func waitForTurn(_ stretch: StretchModel) async throws {

@@ -135,6 +135,35 @@ each player move with its judgement, a short note and its plain-words
 explanation (template explainer), the key moment, a headline and summary, the
 chances before and after, and whether a lesson goal was met.
 
+### Where it turned
+
+The player's own moves aren't the whole story: a bot's slip can let them back
+in, and a mistake of theirs can go unpunished. `coach_core::swings` reads both
+from the review, which judges the bot's moves too:
+
+- **Swings** (`StretchReport.swings`). A move by either side that is a mistake
+  or worse, costs its side at least 20 points of winning chances, and moves
+  the player between ahead (clearly better and up), level and behind (clearly
+  worse and down). So a second blunder in a lost position isn't one, and
+  neither is a slip nobody could point to on the board. Each has a line for the
+  player ("Their reply to your move 3 let you back in") and the chances before
+  and after, shown as standing words.
+- **Let off** (`StretchMove.let_off`). For the player's mistake, whether the
+  bot's next move (or, when there was something to take, any move while the
+  punishing line would run) was itself a mistake that gave back at least half
+  of what was lost. It covers what `punished_in_game` doesn't: a won game
+  nearly let go to a draw, or a quiet slip. When the bot only hands back what
+  the player had just lost, the two are one swing, the player's. A round that
+  ends before the punishment could come says nothing either way, and the
+  explanations don't either.
+
+The results list the swings under "Where it turned", each opening on the
+board. The bot's slips are explained there by the same explainer as every
+other move, told as "they"; the player's own moves keep their explanation in
+their own place. When the only swing is the key move, its card says so instead
+of a list, and a round where nothing turned has neither. Lesson play-outs and
+the sets at the end of a unit show the same results view, so they have it too.
+
 When a practice stretch is reviewed, its moves also count a little toward the
 player's rating (`SkillTracker::record_practice`, see [SKILL.md](SKILL.md)):
 half a game move each, no result, so practising nudges the level along as the
