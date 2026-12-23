@@ -51,10 +51,10 @@ public final class StretchModel {
     /// The bot's last move.
     public private(set) var lastBotMove: BotMove?
     public private(set) var report: StretchReport?
-    /// Each of the player's moves explained by the explainer (Apple's
-    /// on-device model where there is one), by ply. The key move is written
-    /// before the results show; the others follow in order while the
-    /// player reads.
+    /// Each of the player's moves, and the bot's slips the stretch turned on,
+    /// explained by the explainer (Apple's on-device model where there is
+    /// one), by ply. The key move is written before the results show; the
+    /// others follow while the player reads.
     public private(set) var explanations: [UInt32: Explanation] = [:]
     /// The moves still being explained.
     public private(set) var explaining: Set<UInt32> = []
@@ -196,26 +196,65 @@ public final class StretchModel {
     /// The player's moves worth opening on their own, in order: mistakes
     /// (and slips) as misses, only-moves found as great finds.
     public var moments: [KeyMoment] {
-        guard let report else { return [] }
-        let great = Set(report.review.greatMoves)
-        return report.moves.compactMap { m in
-            let j = m.judgement
-            if j.verdict.isError { return KeyMoment(kind: .miss, judgement: j) }
-            if great.contains(j.ply) { return KeyMoment(kind: .great, judgement: j) }
-            return nil
-        }
+        (report?.moves ?? []).compactMap { moment(for: $0) }
+    }
+
+    /// True for a move of the player's that's worth opening on its own.
+    public func opens(_ move: StretchMove) -> Bool {
+        move.judgement.verdict.isError || report?.review.greatMoves.contains(move.judgement.ply) == true
     }
 
     /// The moment for one of the player's moves, if it is worth opening.
     public func moment(for move: StretchMove) -> KeyMoment? {
-        moments.first { $0.ply == move.judgement.ply }
+        guard opens(move), let review = report?.review else { return nil }
+        let j = move.judgement
+        return KeyMoment(kind: j.verdict.isError ? .miss : .great, judgement: j, player: player, review: review)
+    }
+
+    // MARK: Where it turned
+
+    /// The moves, from either side, that changed who was ahead, to list
+    /// under "Where it turned". Empty when nothing turned, and when the only
+    /// one is the key move: its own card says so (`keySwing`).
+    public var turns: [StretchSwing] {
+        guard let swings = report?.swings else { return [] }
+        return swings.allSatisfy { isKey($0) } ? [] : swings
+    }
+
+    /// The key move's swing, when the stretch turned on it.
+    public var keySwing: StretchSwing? { report?.swings.first { isKey($0) } }
+
+    /// True for the swing of the move the results open with.
+    public func isKey(_ swing: StretchSwing) -> Bool { swing.ply == keyMove?.judgement.ply }
+
+    /// The player's own move a swing is about; nil for the bot's.
+    public func move(for swing: StretchSwing) -> StretchMove? {
+        report?.moves.first { $0.judgement.ply == swing.ply }
+    }
+
+    /// The judgement of the move a swing is about.
+    public func judgement(for swing: StretchSwing) -> MoveJudgement? {
+        report?.review.moves.first { $0.ply == swing.ply }
+    }
+
+    /// A swing opened on the board, told to the player ("they" for the bot).
+    public func moment(for swing: StretchSwing) -> KeyMoment? {
+        judgement(for: swing).map { KeyMoment(kind: .miss, judgement: $0, player: player, review: report?.review) }
+    }
+
+    /// The words about the move at `ply`: the explainer's once written, else
+    /// the templates' once the explainer has given up (nil while it writes).
+    public func explanation(at ply: UInt32) -> Explanation? {
+        if let e = explanations[ply] { return e }
+        if explaining.contains(ply) { return nil }
+        return report?.moves.first { $0.judgement.ply == ply }?.explanation
+            ?? report?.swings.first { $0.ply == ply }?.explanation
     }
 
     /// A move's explanation: the explainer's once written, else the
     /// templates' once the explainer has given up (nil while it writes).
     public func explanation(for move: StretchMove) -> Explanation? {
-        if let e = explanations[move.judgement.ply] { return e }
-        return explaining.contains(move.judgement.ply) ? nil : move.explanation
+        explanation(at: move.judgement.ply)
     }
 
     /// True while the explainer is still writing about this move.
@@ -472,16 +511,21 @@ public final class StretchModel {
             let report = try await service.perform { try stretch.finish(engine: $0) }
             if cancelled { return }
             // Every move gets explained, the key move first so the results
-            // open with it; the rest are written while the player reads.
-            explaining = Set(report.moves.map(\.judgement.ply))
+            // open with it; the rest are written while the player reads: the
+            // bot's slips the stretch turned on, then the player's moves.
+            let slips = report.swings.filter { !$0.mine }.compactMap { swing in
+                report.review.moves.first { $0.ply == swing.ply }
+            }
+            let mine = report.moves.map(\.judgement)
+            explaining = Set((slips + mine).map(\.ply))
             self.report = report
             if let key = keyMove {
-                await explain(key)
+                await explain(key.judgement)
             }
             if cancelled { return }
             stage = .done
             onFinish?(report)
-            let rest = report.moves.filter { $0.judgement.ply != keyMove?.judgement.ply }
+            let rest = (slips + mine).filter { $0.ply != keyMove?.judgement.ply }
             explainingTask = Task { [weak self] in
                 for move in rest {
                     guard let self, !self.cancelled, !Task.isCancelled else { return }
@@ -495,11 +539,11 @@ public final class StretchModel {
         }
     }
 
-    /// Has the explainer write about one of the player's moves; the
+    /// Has the explainer write about one move, the player's or the bot's; the
     /// templates' words stand if it fails.
-    private func explain(_ move: StretchMove) async {
-        let ply = move.judgement.ply
-        var request = move.judgement.explainRequest(playerLevel: setup.options.level, player: player)
+    private func explain(_ judgement: MoveJudgement) async {
+        let ply = judgement.ply
+        var request = judgement.explainRequest(playerLevel: setup.options.level, player: player)
         request.notation = usesNotation
         let written = try? await explainer.explain(request)
         if cancelled { return }

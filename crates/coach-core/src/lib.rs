@@ -29,6 +29,7 @@ pub mod report;
 pub mod review;
 pub mod story;
 pub mod stretch;
+pub mod swings;
 pub mod unit_practice;
 
 pub use engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};

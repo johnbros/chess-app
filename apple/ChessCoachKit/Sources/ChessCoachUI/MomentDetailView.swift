@@ -191,7 +191,9 @@ public struct MomentDetailView: View {
                     playback: Binding(get: { stretch.playback }, set: { game?.playback = $0 }),
                     flipped: flipped,
                     isGoodLine: !moment.judgement.verdict.isError,
-                    startHint: "The position a little before the move. Step forward to see how the game got there.",
+                    startHint: stretch.startsAtMove
+                        ? "This is the position before the move."
+                        : "The position a little before the move. Step forward to see how the game got there.",
                     showsNotation: showsNotation,
                     title: stretch.title
                 )

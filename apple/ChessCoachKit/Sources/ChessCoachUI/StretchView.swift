@@ -186,7 +186,8 @@ struct MoveDots: View {
 }
 
 /// How the stretch went: the headline, the key moment explained with the
-/// better line to play through, and each of the player's moves.
+/// better line to play through, the moves it turned on (either side's), and
+/// each of the player's moves.
 struct StretchResultsView: View {
     let model: StretchModel
     var continueTitle: String
@@ -208,11 +209,11 @@ struct StretchResultsView: View {
                 .sheet(item: $opened) { moment in
                     NavigationStack {
                         MomentDetailView(
-                            moment: moment, explanation: nil, service: model.coachService,
+                            moment: moment, explanation: model.explanation(at: moment.ply), service: model.coachService,
                             flipped: model.flipped,
-                            known: model.report?.moves.map(\.judgement).filter { $0.fenBefore == moment.fenBefore } ?? []
+                            known: model.report?.review.moves.filter { $0.fenBefore == moment.fenBefore } ?? []
                         )
-                        .navigationTitle("Your move")
+                        .navigationTitle(moment.isMine ? "Your move" : "Their move")
                         #if os(iOS)
                         .navigationBarTitleDisplayMode(.inline)
                         #endif
@@ -241,6 +242,7 @@ struct StretchResultsView: View {
             VStack(spacing: 16) {
                 summaryCard(report)
                 keyCard(report)
+                turnsCard(report)
                 movesCard(report)
                 continueButton
             }
@@ -253,6 +255,7 @@ struct StretchResultsView: View {
             summaryCard(report)
             keyCard(report)
             lineCard(report)
+            turnsCard(report)
             movesCard(report)
             continueButton
         }
@@ -316,7 +319,7 @@ struct StretchResultsView: View {
         if let key = model.keyMove {
             let j = key.judgement
             VStack(alignment: .leading, spacing: 12) {
-                Text(j.verdict.isError ? "The moment to learn from" : "Your best moment")
+                Text(keyCaption(j))
                     .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
                     .foregroundStyle(.secondary)
                     .textCase(.uppercase)
@@ -342,8 +345,108 @@ struct StretchResultsView: View {
                 if let tip = model.explanation?.tip {
                     TipLine(text: tip)
                 }
+                if let swing = turnedOnKey {
+                    StandingChange(
+                        before: PlainWords.standing(Double(swing.chanceBefore)),
+                        after: PlainWords.standing(Double(swing.chanceAfter))
+                    )
+                }
+                if let words = key.letOff { LetOffLine(text: words) }
             }
             .card()
+        }
+    }
+
+    /// The key move's swing when it is the only one: the key card is then
+    /// where the stretch turned, with no list of its own under it.
+    private var turnedOnKey: StretchSwing? { model.turns.isEmpty ? model.keySwing : nil }
+
+    private func keyCaption(_ j: MoveJudgement) -> String {
+        if turnedOnKey != nil { return "Where it turned" }
+        return j.verdict.isError ? "The moment to learn from" : "Your best moment"
+    }
+
+    /// Each move that changed who was ahead, the bot's slips too: whose it
+    /// was, what it changed and why. Nothing when nothing turned, or only on
+    /// the key move (its card says so).
+    @ViewBuilder
+    private func turnsCard(_ report: StretchReport) -> some View {
+        let turns = model.turns
+        if !turns.isEmpty {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Where it turned")
+                    .font(.system(.caption, design: theme.titleDesign, weight: .heavy))
+                    .foregroundStyle(.secondary)
+                    .textCase(.uppercase)
+                    .padding(.bottom, 6)
+                ForEach(Array(turns.enumerated()), id: \.offset) { i, swing in
+                    if i > 0 { Divider() }
+                    Button { opened = model.moment(for: swing) } label: { turnRow(swing) }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Opens this move on its own board")
+                }
+            }
+            .card()
+        }
+    }
+
+    private func turnRow(_ swing: StretchSwing) -> some View {
+        let better = swing.chanceAfter > swing.chanceBefore
+        let color = TagColors.color(for: better ? .best : .blunder)
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: better ? "arrow.up.right" : "arrow.down.right")
+                .font(.system(.subheadline, design: theme.titleDesign, weight: .heavy))
+                .foregroundStyle(.white)
+                .frame(width: 28, height: 28)
+                .background(color, in: Circle())
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(swing.headline)
+                    .font(.subheadline.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Text(PlainWords.standing(Double(swing.chanceBefore)))
+                    Image(systemName: "arrow.right").font(.caption2.weight(.heavy)).accessibilityLabel("to")
+                    Text(PlainWords.standing(Double(swing.chanceAfter)))
+                    if showsNotation, let j = model.judgement(for: swing) {
+                        Text(j.played.san).monospaced().padding(.leading, 4)
+                    }
+                }
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary)
+                turnWords(swing)
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.bold))
+                .foregroundStyle(.secondary)
+                .padding(.top, 6)
+        }
+        .padding(.vertical, 6)
+        .contentShape(Rectangle())
+    }
+
+    /// Why it turned. The bot's slip gets the coach's words, since nothing
+    /// else here explains it; the player's own move is explained in its own
+    /// place, so only the short verdict is given.
+    @ViewBuilder
+    private func turnWords(_ swing: StretchSwing) -> some View {
+        if model.isKey(swing) {
+            Text("The coach talks you through this one above.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if let move = model.move(for: swing) {
+            Text(move.note)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+            if let words = move.letOff { LetOffLine(text: words) }
+        } else if let explanation = model.explanation(at: swing.ply) {
+            Text(explanation.text)
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+        } else {
+            WritingLine()
         }
     }
 
@@ -396,7 +499,7 @@ struct StretchResultsView: View {
     @ViewBuilder
     private func moveRow(_ i: Int, _ move: StretchMove) -> some View {
         let j = move.judgement
-        let moment = model.moment(for: move)
+        let opens = model.opens(move)
         let row = HStack(alignment: .top, spacing: 12) {
             Text("\(i + 1)")
                 .font(.system(.headline, design: theme.titleDesign, weight: .heavy))
@@ -412,7 +515,7 @@ struct StretchResultsView: View {
                 moveWords(move, isKey: model.keyMove?.judgement.ply == j.ply)
             }
             Spacer(minLength: 0)
-            if moment != nil {
+            if opens {
                 Image(systemName: "chevron.right")
                     .font(.footnote.weight(.bold))
                     .foregroundStyle(.secondary)
@@ -421,8 +524,8 @@ struct StretchResultsView: View {
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())
-        if let moment {
-            Button { opened = moment } label: { row }
+        if opens {
+            Button { opened = model.moment(for: move) } label: { row }
                 .buttonStyle(.plain)
                 .accessibilityHint("Opens this move on its own board")
         } else {
@@ -451,12 +554,11 @@ struct StretchResultsView: View {
                 .font(.subheadline)
                 .fixedSize(horizontal: false, vertical: true)
         } else if model.isExplaining(move) {
-            HStack(spacing: 6) {
-                ProgressView().controlSize(.small)
-                Text("Writing about this move…")
-            }
-            .font(.footnote)
-            .foregroundStyle(.secondary)
+            WritingLine()
+        }
+        // Said once: the key card and "Where it turned" have their own.
+        if let words = move.letOff, !isKey, !model.turns.contains(where: { $0.ply == move.judgement.ply }) {
+            LetOffLine(text: words)
         }
     }
 
@@ -472,5 +574,31 @@ struct StretchResultsView: View {
 
     private func moveIndex(of j: MoveJudgement, in report: StretchReport) -> Int {
         (report.moves.firstIndex { $0.judgement.ply == j.ply } ?? 0) + 1
+    }
+}
+
+/// A mistake the bot didn't punish: it still counts, and it says so.
+private struct LetOffLine: View {
+    let text: String
+
+    var body: some View {
+        Label {
+            Text(text).fixedSize(horizontal: false, vertical: true)
+        } icon: {
+            Image(systemName: "eye.slash").foregroundStyle(TagColors.color(for: .inaccuracy))
+        }
+        .font(.subheadline.weight(.medium))
+    }
+}
+
+/// While the coach's words on a move are still being written.
+private struct WritingLine: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            ProgressView().controlSize(.small)
+            Text("Writing about this move…")
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
     }
 }

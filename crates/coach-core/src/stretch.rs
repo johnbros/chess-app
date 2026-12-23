@@ -25,6 +25,7 @@ use crate::human::HumanModel;
 use crate::lesson::Goal;
 use crate::practice::PAYOFF_MATERIAL;
 use crate::review::{GameReview, LiveReview, MissKind, MoveJudgement, ReviewOptions, Verdict};
+use crate::swings::{self, Swing};
 
 /// Most player moves a stretch can ask for.
 pub const MAX_MOVES: u8 = 20;
@@ -357,7 +358,8 @@ impl Stretch {
     /// and how it went in plain words. Can be called before the end (the
     /// player stopped early); the stretch itself is unchanged.
     pub fn finish(&self, engine: &mut dyn Engine) -> Result<StretchReport, StretchError> {
-        let review = self.live.clone().finish(engine)?;
+        let mut review = self.live.clone().finish(engine)?;
+        swings::only_what_happened(&mut review);
         let ended = self.end().unwrap_or(StretchEnd::Stopped);
         Ok(report(self, review, ended))
     }
@@ -388,6 +390,10 @@ pub struct StretchMove {
     pub explanation: Option<Explanation>,
     /// The bot's answer (SAN), if it had one.
     pub reply: Option<String>,
+    /// For a mistake the bot didn't punish, a sentence saying so: "They
+    /// missed the draw, so you got away with this one."
+    #[serde(default)]
+    pub let_off: Option<String>,
 }
 
 /// How a stretch went.
@@ -417,6 +423,10 @@ pub struct StretchReport {
     pub goal_met: Option<bool>,
     pub errors: u8,
     pub blunders: u8,
+    /// The moves, from either side, that changed who was ahead, in order.
+    /// Empty when nothing turned.
+    #[serde(default)]
+    pub swings: Vec<Swing>,
     /// The whole review, the bot's moves too.
     pub review: GameReview,
 }
@@ -513,9 +523,15 @@ fn count(n: u8, one: &str, many: &str) -> String {
     }
 }
 
-fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
+fn report(s: &Stretch, mut review: GameReview, ended: StretchEnd) -> StretchReport {
     let player: Side = s.player.into();
     let level = review.options.level;
+    let let_off: Vec<Option<String>> = (0..review.moves.len()).map(|i| swings::let_off_words(&review, i)).collect();
+    let mut swings = swings::swings(&review, player);
+    // The results say it on a line of its own, so the explanation needn't.
+    for j in review.moves.iter_mut().filter(|j| j.mover == player && j.punished_in_game == Some(false)) {
+        j.punished_in_game = None;
+    }
     let mine: Vec<&MoveJudgement> = review.moves.iter().filter(|j| j.mover == player).collect();
     let moves: Vec<StretchMove> = mine
         .iter()
@@ -524,6 +540,7 @@ fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
             note: move_note(j),
             explanation: explain_move(j, level, player),
             reply: review.moves.get(j.ply + 1).map(|r| r.played.san.clone()),
+            let_off: let_off[j.ply].clone(),
         })
         .collect();
     let errors = mine.iter().filter(|j| j.verdict.is_error()).count() as u8;
@@ -644,6 +661,12 @@ fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
         }
     }
 
+    // The bot's slips are explained to the player too; their own moves
+    // already are, above.
+    for w in swings.iter_mut().filter(|w| !w.mine) {
+        w.explanation = explain_move(&review.moves[w.ply], level, player);
+    }
+
     StretchReport {
         start_fen: fen(&s.start),
         player,
@@ -660,6 +683,7 @@ fn report(s: &Stretch, review: GameReview, ended: StretchEnd) -> StretchReport {
         goal_met,
         errors,
         blunders,
+        swings,
         review,
     }
 }

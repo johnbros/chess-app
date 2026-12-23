@@ -22,7 +22,8 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     /// What really happened in the game around the move: the moves just
     /// before it, the move, and what was played after it until things
     /// settled. Opens on the position before the move. Nil outside a game
-    /// review (practice), where `refutation` is all there is.
+    /// review, or when nothing was played after the move: `refutation` is all
+    /// there is then.
     public private(set) var game: GameStretch?
 
     public var id: UInt32 { judgement.ply }
@@ -33,9 +34,12 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
     /// words and the headline are then told from that side ("They move ...").
     public let player: Side?
 
-    /// - Parameter player: the side the reader played; nil tells the moment
-    ///   from the mover's side.
-    public init(kind: Kind, judgement: MoveJudgement, player: Side? = nil) {
+    /// - Parameters:
+    ///   - player: the side the reader played; nil tells the moment from the
+    ///     mover's side.
+    ///   - review: a practice stretch's review, to show what was really
+    ///     played after the move.
+    public init(kind: Kind, judgement: MoveJudgement, player: Side? = nil, review: GameReview? = nil) {
         self.kind = kind
         self.judgement = judgement
         self.player = player
@@ -46,6 +50,9 @@ public struct KeyMoment: Identifiable, Hashable, Sendable {
         let best = try? BoardPlayback.line(from: fen, moves: judgement.shownBestLine, player: reader)
         self.bestLine = best ?? BoardPlayback(startFen: fen, steps: [])
         self.bestLineIsLikely = judgement.likelyBestLine != nil
+        if let review, review.moves.last.map({ $0.ply > judgement.ply }) == true {
+            self.game = GameStretch(review: review, ply: judgement.ply, player: reader)
+        }
     }
 
     /// "12... Nf6, a blunder" or "20. Rxe6, the only good move", for
@@ -140,10 +147,14 @@ public struct GameStretch: Hashable, Sendable {
     /// moves; nil at the start.
     public var currentPly: Int? { playback.index == 0 ? nil : firstPly + playback.index - 1 }
 
+    /// True when nothing was played before the move: the board starts right
+    /// before it.
+    public var startsAtMove: Bool { ply == firstPly }
+
     /// "Before it · Black, move 15", "The move · White, move 16",
     /// "Then in the game · Black, move 16".
     public var title: String {
-        guard let p = currentPly else { return "A move before" }
+        guard let p = currentPly else { return startsAtMove ? "Before the move" : "A move before" }
         let i = p - firstPly
         let when = "\(movers[i].name), move \(numbers[i])"
         if p < ply { return "Before it · \(when)" }
