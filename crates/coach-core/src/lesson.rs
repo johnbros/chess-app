@@ -18,7 +18,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use shakmaty::fen::Fen;
 use shakmaty::san::{San, SanPlus};
-use shakmaty::{CastlingMode, Chess, Move, Position, Square};
+use shakmaty::{CastlingMode, Chess, Move, Position, Role, Square};
 
 use crate::engine::{Engine, EngineError, Score, SearchLimits};
 use crate::facts::{parse_uci, san_line};
@@ -55,7 +55,8 @@ pub const MATE_CHECK_DEPTH: u32 = 22;
 pub struct Unit {
     pub format: u32,
     pub id: String,
-    /// Place in the path, 1 for the first unit.
+    /// Place in the path, 1 for the first unit. 0 for the extras, which
+    /// aren't on it.
     pub number: u32,
     pub title: String,
     pub summary: String,
@@ -91,6 +92,8 @@ pub enum Step {
     YourMove(YourMove),
     /// Play a few moves against the bot, then review them.
     PlayOut(PlayOut),
+    /// "Play the move written here": reading notation, no engine needed.
+    ReadMove(ReadMove),
 }
 
 impl Step {
@@ -100,6 +103,7 @@ impl Step {
             Step::Example(_) => "example",
             Step::YourMove(_) => "your_move",
             Step::PlayOut(_) => "play_out",
+            Step::ReadMove(_) => "read_move",
         }
     }
 }
@@ -198,6 +202,25 @@ pub struct PlayOut {
     pub bot: Option<u16>,
 }
 
+/// A move written in notation for the player to find and play. There is one
+/// right move, the one written, whatever the engine would think of it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadMove {
+    pub prompt: String,
+    pub fen: String,
+    /// Moves played on the board (animated) before it's the player's turn.
+    #[serde(default)]
+    pub lead_in: Vec<String>,
+    /// The move to read, written in full: "Rxe8+", not "Re8".
+    #[serde(rename = "move")]
+    pub mv: String,
+    /// Shown on request before the player moves.
+    pub hint: Option<String>,
+    /// Shown once they play it.
+    pub feedback: String,
+}
+
 /// What a play-out asks for; the checker confirms the position offers it.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -263,6 +286,8 @@ pub enum Topic {
     DrawnEndings,
     RookEndgames,
     Fortress,
+    // Extras, beside the path
+    Notation,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -310,6 +335,66 @@ pub fn parse_san(pos: &Chess, san: &str) -> Option<Move> {
 
 fn san_of(pos: &Chess, m: Move) -> String {
     SanPlus::from_move(pos.clone(), m).to_string()
+}
+
+// ---------------------------------------------------------------------------
+// Reading a move
+
+/// How the player did at playing the move a [`ReadMove`] step writes.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReadResult {
+    pub correct: bool,
+    /// How the move they played is written.
+    pub played: String,
+    /// The step's own words when it was right; otherwise what the part of
+    /// the written move they missed means.
+    pub text: String,
+}
+
+/// Compare the move the player made with the one written. None when the
+/// step's position or move doesn't play (the checker makes sure it does).
+pub fn read_move(step: &ReadMove, played: Move) -> Option<ReadResult> {
+    let pos = position(&step.fen, &step.lead_in).ok()?;
+    let wanted = parse_san(&pos, &step.mv)?;
+    let correct = played == wanted;
+    let text = if correct { step.feedback.clone() } else { misread(wanted, played) };
+    Some(ReadResult { correct, played: san_of(&pos, played), text })
+}
+
+/// The first part of `wanted`, as written, that `played` doesn't match:
+/// which piece, then where it lands, then which of two it is.
+fn misread(wanted: Move, played: Move) -> String {
+    use crate::facts::PieceKind;
+    if wanted.is_castle() {
+        return "The O's mean castling: move the king two squares toward the rook.".into();
+    }
+    let name = |m: Move| PieceKind::from(m.role()).name();
+    // Castling is the king's move, and isn't written with a square.
+    if wanted.role() != played.role() || played.is_castle() {
+        return if wanted.role() == Role::Pawn {
+            "There's no capital letter, so it's a pawn that moves.".into()
+        } else {
+            format!("The {} is the {}.", wanted.role().upper_char(), name(wanted))
+        };
+    }
+    if wanted.to() != played.to() {
+        let what = if wanted.role() == Role::Pawn { "pawn" } else { "piece" };
+        // "Right" only for the very piece: another knight may not reach it.
+        return if wanted.from() == played.from() {
+            format!("Right {what}. It should land on {}.", wanted.to())
+        } else {
+            format!("A {}, yes, but one that lands on {}.", name(wanted), wanted.to())
+        };
+    }
+    if wanted.promotion() != played.promotion()
+        && let Some(p) = wanted.promotion()
+    {
+        return format!("The ={} means it becomes a {}.", p.upper_char(), PieceKind::from(p).name());
+    }
+    match wanted.from() {
+        Some(from) => format!("Right square, but the other {}. You want the one on {from}.", name(wanted)),
+        None => "Not that one.".into(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -493,12 +578,13 @@ pub fn check_structure(unit: &Unit) -> Vec<Issue> {
         let your_moves = lesson
             .steps
             .iter()
-            .filter(|s| matches!(s, Step::YourMove(_)))
+            .filter(|s| matches!(s, Step::YourMove(_) | Step::ReadMove(_)))
             .count();
         match your_moves {
-            0 => issues.error("a lesson needs at least one your_move position"),
-            1 => issues
-                .warn("only one your_move position; two to four give the idea a chance to stick"),
+            0 => issues.error("a lesson needs at least one your_move (or read_move) position"),
+            1 => issues.warn(
+                "only one position for the player to move in; two to four give the idea a chance to stick",
+            ),
             _ => {}
         }
         for (i, step) in lesson.steps.iter().enumerate() {
@@ -618,6 +704,28 @@ fn check_step_structure(issues: &mut Issues, step: &Step) {
                 Err(msg) => issues.error(msg),
                 Ok(pos) if pos.is_game_over() => issues.error("the position is already over"),
                 Ok(_) => {}
+            }
+        }
+        Step::ReadMove(r) => {
+            if blank(&r.prompt) {
+                issues.error("empty prompt");
+            }
+            if blank(&r.feedback) {
+                issues.error(format!("{} has no feedback", r.mv));
+            }
+            match position(&r.fen, &r.lead_in) {
+                Err(msg) => issues.error(msg),
+                Ok(pos) => match parse_san(&pos, &r.mv) {
+                    None => issues.error(format!("{} isn't legal in this position", r.mv)),
+                    // The lesson teaches the writing itself, so every x, +
+                    // and # has to be there.
+                    Some(m) => {
+                        let full = san_of(&pos, m);
+                        if full != r.mv {
+                            issues.error(format!("{} should be written {full}", r.mv));
+                        }
+                    }
+                },
             }
         }
     }
@@ -1030,6 +1138,86 @@ mod tests {
     use super::*;
     use crate::engine::{Analysis, EngineLine};
     use std::collections::HashMap;
+
+    #[test]
+    fn reading_a_move_says_which_part_was_missed() {
+        let ask = |fen: &str, mv: &str| ReadMove {
+            prompt: "Play it.".into(),
+            fen: fen.into(),
+            lead_in: Vec::new(),
+            mv: mv.into(),
+            hint: None,
+            feedback: "Right.".into(),
+        };
+        let read = |step: &ReadMove, played: &str| {
+            let pos = position(&step.fen, &[]).unwrap();
+            read_move(step, parse_san(&pos, played).unwrap()).unwrap()
+        };
+        let rooks = ask("r4rk1/pp1q1ppp/2n1pn2/8/8/2N2N2/PP2QPPP/R4RK1 w - - 0 14", "Rfd1");
+        assert_eq!(
+            read(&rooks, "Rfd1"),
+            ReadResult { correct: true, played: "Rfd1".into(), text: "Right.".into() }
+        );
+        let other = read(&rooks, "Rad1");
+        assert!(!other.correct);
+        assert_eq!(other.text, "Right square, but the other rook. You want the one on f1.");
+        assert_eq!(read(&rooks, "Rfe1").text, "Right piece. It should land on d1.");
+        assert_eq!(read(&rooks, "Rae1").text, "A rook, yes, but one that lands on d1.");
+        assert_eq!(read(&rooks, "Nd4").text, "The R is the rook.");
+        let pawn = ask("4k3/8/8/8/8/8/4P3/4K1N1 w - - 0 1", "e4");
+        assert_eq!(read(&pawn, "e3").text, "Right pawn. It should land on e4.");
+        assert_eq!(read(&pawn, "Nf3").text, "There's no capital letter, so it's a pawn that moves.");
+        let queen = ask("8/4P1k1/8/8/8/8/8/4K3 w - - 0 1", "e8=Q");
+        assert_eq!(read(&queen, "e8=N+").text, "The =Q means it becomes a queen.");
+        let castle = ask("4k3/8/8/8/8/8/8/4K2R w K - 0 1", "O-O");
+        assert!(read(&castle, "O-O").correct);
+        assert!(read(&castle, "Rg1").text.contains("castling"));
+        // Castling is the king's move, but it isn't written with a K.
+        let king = ask("4k3/8/8/8/8/8/8/4K2R w K - 0 1", "Kf1");
+        assert_eq!(read(&king, "O-O").text, "The K is the king.");
+    }
+
+    #[test]
+    fn a_move_to_read_has_to_be_written_in_full() {
+        let unit = |mv: &str| {
+            Unit::from_toml(&format!(
+                r#"
+format = 1
+id = "t"
+number = 0
+title = "T"
+summary = "T."
+level = [400, 1200]
+[[lesson]]
+id = "read"
+title = "Read"
+key_idea = "Read."
+topics = ["notation"]
+[[lesson.step]]
+kind = "explain"
+text = "Read."
+[[lesson.step]]
+kind = "read_move"
+prompt = "Play it."
+fen = "3qr1k1/pp3ppp/2p5/8/8/2P5/PP2RPPP/4Q1K1 w - - 0 20"
+move = "{mv}"
+feedback = "Right."
+"#
+            ))
+            .unwrap()
+        };
+        let errors = |mv: &str| -> Vec<String> {
+            check_structure(&unit(mv))
+                .iter()
+                .filter(|i| i.severity == Severity::Error)
+                .map(|i| i.message.clone())
+                .collect()
+        };
+        assert!(errors("Rxe8+").is_empty());
+        assert_eq!(errors("Rxe8"), ["Rxe8 should be written Rxe8+"]);
+        assert_eq!(errors("Re8"), ["Re8 isn't legal in this position"], "a capture needs its x");
+        assert_eq!(errors("Ra8"), ["Ra8 isn't legal in this position"]);
+    }
 
     const UNIT: &str = r#"
 format = 1

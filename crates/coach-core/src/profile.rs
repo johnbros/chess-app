@@ -966,8 +966,8 @@ pub struct PlannedUnit {
     pub fit: Fit,
 }
 
-/// The area a lesson topic works on, if any (middlegame plans don't map to
-/// one of the five).
+/// The area a lesson topic works on, if any (middlegame plans and reading
+/// notation don't map to one of the five).
 pub fn topic_area(topic: Topic) -> Option<Focus> {
     use Topic::*;
     Some(match topic {
@@ -977,7 +977,7 @@ pub fn topic_area(topic: Topic) -> Option<Focus> {
         Fork | Pin | Skewer | DiscoveredAttack | RemovingTheDefender | Overloading | BackRank => Focus::Tactics,
         BasicMates | LadderMate | Stalemate | Conversion | Opposition | PassedPawns => Focus::Converting,
         PerpetualCheck | InsufficientMaterial | DrawnEndings | RookEndgames | Fortress => Focus::Endgames,
-        PieceActivity | Trades | OpenFiles | PawnStructure | KingAttack => return None,
+        PieceActivity | Trades | OpenFiles | PawnStructure | KingAttack | Notation => return None,
     })
 }
 

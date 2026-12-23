@@ -117,6 +117,19 @@ Saving half a point from a lost position.
 
 As written: opposite-colored bishops are explained but have no position yet, and the queen against a seventh-rank pawn is practiced with a c-pawn. The draws in this unit are checked by Stockfish's evaluation, not by endgame tablebases, which the build doesn't ship yet.
 
+## Extra: Read chess notation
+
+Optional, beside the path, and never counted in it. It teaches what a move
+like Rxg2+ says, one part at a time: the squares, the piece letters (N is the
+knight), x, + and #, pawns that take, castling, a pawn becoming a queen, two
+pieces that can reach the same square, and numbered moves. After each part the
+player plays a move that is written out, the last one a checkmate that ends a
+whole written game. It ends by offering to show notation in reviews and
+practice; left alone, those keep to plain words.
+
+The path's own lessons name moves this way in their text (Ng5, axb5), so it
+sits near the top of the Learn screen until it's done.
+
 ## How each lesson is built
 
 Every lesson follows the "your move" loop from [PRODUCT.md](PRODUCT.md):

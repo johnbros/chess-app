@@ -40,6 +40,9 @@ public struct LessonRequest: Equatable, Sendable {
 public final class LearnModel {
     /// Every unit, in curriculum order.
     public let units: [LearnUnit]
+    /// Optional lessons beside the path (reading notation). They open and
+    /// keep progress like any other, and never count toward the path.
+    public let extras: [LessonInfo]
     public let progress: LearnProgressStore
     /// The record of the sets of practice positions at the end of each
     /// unit (docs/UNIT_PRACTICE.md).
@@ -78,6 +81,7 @@ public final class LearnModel {
             for lesson in unit.lessons { byID[lesson.id] = (lesson, unit) }
         }
         self.lessonsByID = byID
+        self.extras = learnExtras()
         self.noProfile = (try! SkillTracker(json: nil)).summary()
         self.skill = skill
         self.progress = progress
@@ -109,7 +113,10 @@ public final class LearnModel {
         return SuggestedNext(lesson: found.0, unit: found.1, step: Int(s.step), resumes: s.resumes, reason: s.reason)
     }
 
-    public func lesson(_ id: String) -> LessonInfo? { lessonsByID[id]?.0 }
+    /// A lesson by its full id, on the path or beside it.
+    public func lesson(_ id: String) -> LessonInfo? {
+        lessonsByID[id]?.0 ?? extras.first { $0.id == id }
+    }
     public func unit(_ id: String) -> LearnUnit? { units.first { $0.id == id } }
     public func unit(of lessonID: String) -> LearnUnit? { lessonsByID[lessonID]?.1 }
 
@@ -124,6 +131,7 @@ public final class LearnModel {
         unit.lessons.filter { progress.isFinished($0.id) }.count
     }
 
+    /// Lessons on the path.
     public var totalLessons: Int { lessonsByID.count }
 
     /// "about 750", once the profile has something to go on.
@@ -136,6 +144,8 @@ public final class LearnModel {
     /// path after it, else the first unfinished one anywhere.
     public func nextLesson(after id: String) -> LessonInfo? {
         let order = path.lessons
+        // From an optional lesson, on to what the Learn screen suggests.
+        if !order.contains(id), let suggested { return suggested.lesson }
         let start = (order.firstIndex(of: id) ?? -1) + 1
         let rest = order[start...] + order[..<min(start, order.count)]
         return rest.first { $0 != id && !progress.isFinished($0) }.flatMap { lesson($0) }

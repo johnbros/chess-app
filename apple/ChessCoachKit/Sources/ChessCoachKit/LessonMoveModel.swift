@@ -47,7 +47,7 @@ public final class LessonMoveModel {
     private let options: ReviewOptions
     private let explainer: any Explainer
     private let level: UInt16?
-    private let usesNotation: Bool
+    let usesNotation: Bool
     private let leadIn: BoardPlayback
     @ObservationIgnored private var task: Task<Void, Never>?
 

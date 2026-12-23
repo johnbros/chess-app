@@ -78,6 +78,11 @@ func sample(_ name: String) throws -> String {
         #expect(line.index == 3)
         line.stepBack()
         #expect(line.currentStep?.san == "e5")
+        #expect(line.currentNotation == "1... e5")
+        line.stepForward()
+        #expect(line.currentNotation == "2. Nf3")
+        line.goToStart()
+        #expect(line.currentNotation == nil)
     }
 
     @Test func notationFromBlackToMove() throws {

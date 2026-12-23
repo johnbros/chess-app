@@ -45,6 +45,21 @@ pub const UNIT_FILES: [(&str, &str); 6] = [
     ),
 ];
 
+/// Lessons beside the path, in the same format: optional, so they are never
+/// in [`units`], the path, a unit's count or its practice set.
+pub const EXTRAS_FILE: (&str, &str) = (
+    "extras/reading-moves",
+    include_str!("../../../lessons/extras/reading-moves.toml"),
+);
+
+/// The optional lessons, parsed once.
+pub fn extras() -> Option<&'static Unit> {
+    static EXTRAS: OnceLock<Option<Unit>> = OnceLock::new();
+    EXTRAS
+        .get_or_init(|| Unit::from_toml(EXTRAS_FILE.1).ok())
+        .as_ref()
+}
+
 /// Every built-in unit, parsed once, in curriculum order. A file that fails
 /// to parse is left out (the tests make sure none does).
 pub fn units() -> &'static [Unit] {
@@ -64,10 +79,14 @@ pub fn lesson_id(unit: &Unit, lesson: &crate::lesson::Lesson) -> String {
     format!("{}/{}", unit.id, lesson.id)
 }
 
-/// The unit and lesson for a full id, among the built-in units.
+/// The unit and lesson for a full id, among the built-in units and the
+/// extras.
 pub fn find(id: &str) -> Option<(&'static Unit, &'static crate::lesson::Lesson)> {
     let (unit_id, lesson) = id.split_once('/')?;
-    let unit = units().iter().find(|u| u.id == unit_id)?;
+    let unit = units()
+        .iter()
+        .chain(extras())
+        .find(|u| u.id == unit_id)?;
     Some((unit, unit.lesson(lesson)?))
 }
 
@@ -190,9 +209,17 @@ impl Progress {
 
     /// The lesson most recently started and not finished.
     pub fn latest_in_progress(&self) -> Option<(&str, &LessonRecord)> {
+        self.latest_in_progress_where(|_| true)
+    }
+
+    /// The same, among the lessons whose id `wanted` accepts.
+    pub fn latest_in_progress_where(
+        &self,
+        wanted: impl Fn(&str) -> bool,
+    ) -> Option<(&str, &LessonRecord)> {
         self.lessons
             .iter()
-            .filter(|(_, r)| r.in_progress())
+            .filter(|(id, r)| r.in_progress() && wanted(id))
             .max_by_key(|(_, r)| r.touched)
             .map(|(id, r)| (id.as_str(), r))
     }
@@ -371,8 +398,14 @@ fn suggest(
     planned: &[(&Unit, PathUnit)],
     progress: &Progress,
 ) -> Option<Suggestion> {
-    // A lesson they left halfway comes first, if it is still in the path.
-    if let Some((id, record)) = progress.latest_in_progress()
+    // A lesson they left halfway comes first. One that isn't on the path (an
+    // extra, or from another build) doesn't hide one that is.
+    let on_path = |id: &str| {
+        planned
+            .iter()
+            .any(|(u, _)| u.lessons.iter().any(|l| lesson_id(u, l) == id))
+    };
+    if let Some((id, record)) = progress.latest_in_progress_where(on_path)
         && let Some((unit, lesson)) = planned.iter().find_map(|(u, _)| {
             u.lessons
                 .iter()
@@ -488,6 +521,30 @@ mod tests {
         assert_eq!(lesson.title, "What does their move do?");
         assert!(find("blunder-check/nope").is_none());
         assert!(find("nope").is_none());
+    }
+
+    #[test]
+    fn extras_are_well_formed_and_beside_the_path() {
+        let extras = extras().expect("the extras parse");
+        let issues = check_structure(extras);
+        assert!(issues.is_empty(), "{issues:?}");
+        let id = "extras/reading-moves";
+        assert_eq!(find(id).unwrap().1.title, "Read chess notation");
+        assert!(units().iter().all(|u| u.id != extras.id));
+
+        // Left halfway after a path lesson, it doesn't take over "Continue".
+        let mut progress = Progress::new();
+        progress.step_done("tactics/pins", 0);
+        progress.step_done(id, 0);
+        let p = path(&PlayerView::unknown(), units(), &progress);
+        assert!(!p.lessons.iter().any(|l| l == id));
+        let s = p.suggested.unwrap();
+        assert_eq!((s.lesson.as_str(), s.why), ("tactics/pins", Why::Resume));
+        // On its own it leaves the path's suggestion as it was.
+        let mut progress = Progress::new();
+        progress.step_done(id, 0);
+        let s = path(&PlayerView::unknown(), units(), &progress).suggested.unwrap();
+        assert_eq!(s.why, Why::Start);
     }
 
     #[test]

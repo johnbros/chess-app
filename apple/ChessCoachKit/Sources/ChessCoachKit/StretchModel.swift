@@ -64,7 +64,10 @@ public final class StretchModel {
         return explanation(for: key)
     }
     /// The plain-words line for the move just played on the board.
-    public private(set) var lastMoveWords: String?
+    public var lastMoveWords: String? { lastStep?.words }
+    /// The same move in chess notation, "Qxf7+".
+    public var lastMoveSan: String? { lastStep?.san }
+    private var lastStep: LineStep?
     /// Called once with the report when the review is done.
     @ObservationIgnored public var onFinish: ((StretchReport) -> Void)?
 
@@ -287,7 +290,7 @@ public final class StretchModel {
             player = stretch.player()
             let steps = stretch.leadInSteps()
             if steps.isEmpty {
-                handOver(fen: stretch.startFen(), last: nil, words: nil)
+                handOver(fen: stretch.startFen(), last: nil, step: nil)
             } else {
                 stage = .leadIn
                 guard !paused else { return }
@@ -298,7 +301,7 @@ public final class StretchModel {
                     for step in steps {
                         self.fen = step.fenAfter
                         self.lastMove = MoveSquares(uci: step.uci)
-                        self.lastMoveWords = step.words
+                        self.lastStep = step
                         try? await Task.sleep(for: self.pacing)
                         if !self.isCurrent(gen) { return }
                     }
@@ -313,16 +316,16 @@ public final class StretchModel {
     private func finishLeadIn(_ stretch: PracticeStretch) {
         let steps = stretch.leadInSteps()
         handOver(fen: stretch.startFen(), last: steps.last.flatMap { MoveSquares(uci: $0.uci) },
-                 words: steps.last?.words)
+                 step: steps.last)
     }
 
     /// True while work started in generation `gen` should go on.
     private func isCurrent(_ gen: Int) -> Bool { !cancelled && generation == gen }
 
-    private func handOver(fen: String, last: MoveSquares?, words: String?) {
+    private func handOver(fen: String, last: MoveSquares?, step: LineStep?) {
         self.fen = fen
         lastMove = last
-        lastMoveWords = words
+        lastStep = step
         legalMoves = (try? CoachCore.legalMoves(fen: fen)) ?? []
         selected = nil
         stage = .yourMove
@@ -388,7 +391,7 @@ public final class StretchModel {
         // Show it at once; the core takes it once the engine is free.
         if let step = try? playLineFor(fen: fen, moves: [move.uci], player: player).first {
             fen = step.fenAfter
-            lastMoveWords = step.words
+            lastStep = step
         }
         lastMove = MoveSquares(uci: move.uci)
         legalMoves = []
@@ -432,14 +435,14 @@ public final class StretchModel {
             guard isCurrent(gen) else { return }
             target = Int(after.target)
             lastBotMove = bot
-            let words = try? playLineFor(fen: fen, moves: [bot.uci], player: player).first?.words
+            let step = try? playLineFor(fen: fen, moves: [bot.uci], player: player).first
             if after.end != nil {
                 fen = after.fen
                 lastMove = MoveSquares(uci: bot.uci)
-                lastMoveWords = words
+                lastStep = step
                 await review(stretch)
             } else {
-                handOver(fen: after.fen, last: MoveSquares(uci: bot.uci), words: words)
+                handOver(fen: after.fen, last: MoveSquares(uci: bot.uci), step: step)
             }
         } catch {
             failed(error, gen: gen)
@@ -463,17 +466,17 @@ public final class StretchModel {
             playerMoves = Int(state.playerMoves)
             target = Int(state.target)
             let last = state.lastMove
-            let words = last.flatMap { try? playLineFor(fen: fen, moves: [$0], player: self.player).first?.words }
+            let step = last.flatMap { try? playLineFor(fen: fen, moves: [$0], player: self.player).first }
             if state.end != nil {
                 if state.fen != fen {
                     fen = state.fen
                     lastMove = last.flatMap { MoveSquares(uci: $0) }
-                    lastMoveWords = words
+                    lastStep = step
                 }
                 await review(stretch)
             } else if state.playersTurn {
                 // The bot answered while the screen was away.
-                handOver(fen: state.fen, last: last.flatMap { MoveSquares(uci: $0) }, words: words)
+                handOver(fen: state.fen, last: last.flatMap { MoveSquares(uci: $0) }, step: step)
             } else {
                 await botTurn(stretch, gen: gen)
             }
