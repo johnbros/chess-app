@@ -79,6 +79,7 @@ extension MoveJudgement {
         case .allowedTactic?: return "Walks into a trick"
         case .missedMate?: return "Misses a checkmate"
         case .missedTactic?: return "Misses a chance to win something"
+        case .letThemDraw?: return "Lets them escape with a draw"
         case .positional?, nil: return "A stronger move was there"
         }
     }

@@ -496,6 +496,7 @@ pub fn move_note(j: &MoveJudgement) -> String {
         Some(MissKind::AllowedTactic) => "Walks into a trick.",
         Some(MissKind::MissedMate) => "Misses a checkmate.",
         Some(MissKind::MissedTactic) => "Misses a chance to win something.",
+        Some(MissKind::LetThemDraw) => "Lets them escape with a draw.",
         Some(MissKind::Positional) | None => "A stronger move was there.",
     }
     .into()

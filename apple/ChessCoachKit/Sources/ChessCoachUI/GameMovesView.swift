@@ -357,6 +357,7 @@ public struct GameMovesView: View {
     private func words(for move: MoveJudgement) -> some View {
         if let explanation = model.explanation(for: move) {
             CoachSays { Text(explanation.text) }
+            ExplainerTag(explainer: explanation.explainer)
             if hasBetterMove(move) && betterLine == nil {
                 Button {
                     showBetterLine(for: move)

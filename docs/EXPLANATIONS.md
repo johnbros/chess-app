@@ -135,13 +135,28 @@ The core builds the whole prompt, so every platform sends the same thing:
   as the player's own ("you made", "your move"). The template drafts may run
   longer.
 - `check_plain(request, text)` reads the model's answer and lists problems:
-  chess notation, engine symbols or percentages, numbers the facts don't give,
-  checkmate the engine didn't see, pieces that aren't involved, any mention
-  of an engine, a computer or analysis, and guesses at what the player was
-  thinking or hoping. If it finds
-  any, the app shows the template draft instead. The prompt's own sentences
-  are written to pass this check, so a model that only repeats what it is
-  told passes too.
+  move notation ("Rxg2+", "exd5"; a plain square like "g2" is fine), engine
+  symbols or percentages, numbers the facts don't give, checkmate no line
+  has, pieces that none of the moves use, take or guard, any mention of an
+  engine, a computer or analysis, and guesses at what the player was thinking
+  or hoping. The prompt's own sentences are written to pass this check, so a
+  model that only repeats what it is told passes too.
+- `check_model_answer(request, text)` sorts those problems into `wrong`
+  (something the moves don't back: a checkmate, piece or number, a good move
+  called a mistake, the opponent's move told as the player's) and `style`
+  (how it reads). The Apple explainer shows an answer with only style
+  problems as it is. A wrong one gets the model asked again in the same
+  conversation, with the problem named, up to three answers in all; only then
+  does the template draft show. Model errors are retried where that can help
+  (busy, a refused turn). Every answer, retry and fallback, with the reason,
+  is counted on the device (`ModelStats`) and shown in the settings menu
+  under "On-device model"; debug builds also label each explanation with who
+  wrote it. Nothing is sent anywhere.
+- A won game let go to a draw (a perpetual check, a repetition or a
+  stalemate in the line after the move) is told as that: what the move
+  stopped guarding and the reply that goes after it, how the draw comes, and
+  what the better move keeps. The prompt gets the same under "What decides
+  it".
 
 Through `coach-ffi` these are `modelPrompt`, `checkExplanation`,
 `templateExplanation` and `explainRequest(judgement:playerLevel:player:)`.

@@ -78,6 +78,7 @@ public struct YourMoveView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let explanation = model.explanation {
                     CoachSays { Text(explanation.text) }
+                    ExplainerTag(explainer: explanation.explainer)
                     if let tip = explanation.tip {
                         TipLine(text: tip)
                     }

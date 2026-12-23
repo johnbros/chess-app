@@ -114,6 +114,8 @@ pub enum MissKind {
     MissedMate,
     MissedTactic,
     Positional,
+    /// Had a won game and let them force a draw.
+    LetThemDraw,
 }
 
 impl From<cr::MissKind> for MissKind {
@@ -126,6 +128,7 @@ impl From<cr::MissKind> for MissKind {
             cr::MissKind::MissedMate => MissKind::MissedMate,
             cr::MissKind::MissedTactic => MissKind::MissedTactic,
             cr::MissKind::Positional => MissKind::Positional,
+            cr::MissKind::LetThemDraw => MissKind::LetThemDraw,
         }
     }
 }
@@ -140,6 +143,7 @@ impl From<MissKind> for cr::MissKind {
             MissKind::MissedMate => cr::MissKind::MissedMate,
             MissKind::MissedTactic => cr::MissKind::MissedTactic,
             MissKind::Positional => cr::MissKind::Positional,
+            MissKind::LetThemDraw => cr::MissKind::LetThemDraw,
         }
     }
 }
@@ -786,6 +790,12 @@ pub enum LineEnd {
     Quiet,
     /// The line stopped before things calmed down.
     Unfinished,
+    /// Check after check that can't be escaped: a draw.
+    PerpetualCheck,
+    /// The same position comes back: a draw.
+    Repetition,
+    /// No legal move and not in check: a draw.
+    Stalemate,
 }
 
 impl From<cs::LineEnd> for LineEnd {
@@ -796,6 +806,9 @@ impl From<cs::LineEnd> for LineEnd {
             cs::LineEnd::Trade => LineEnd::Trade,
             cs::LineEnd::Quiet => LineEnd::Quiet,
             cs::LineEnd::Unfinished => LineEnd::Unfinished,
+            cs::LineEnd::PerpetualCheck => LineEnd::PerpetualCheck,
+            cs::LineEnd::Repetition => LineEnd::Repetition,
+            cs::LineEnd::Stalemate => LineEnd::Stalemate,
         }
     }
 }
@@ -808,6 +821,9 @@ impl From<LineEnd> for cs::LineEnd {
             LineEnd::Trade => cs::LineEnd::Trade,
             LineEnd::Quiet => cs::LineEnd::Quiet,
             LineEnd::Unfinished => cs::LineEnd::Unfinished,
+            LineEnd::PerpetualCheck => cs::LineEnd::PerpetualCheck,
+            LineEnd::Repetition => cs::LineEnd::Repetition,
+            LineEnd::Stalemate => cs::LineEnd::Stalemate,
         }
     }
 }

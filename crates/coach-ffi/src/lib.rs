@@ -501,6 +501,23 @@ pub fn check_model_explanation(request: ExplainRequest, text: String) -> Vec<Str
     coach_core::check_model(&r, &text)
 }
 
+/// A model's answer, sorted: `wrong` says something the moves don't back
+/// (ask the model again, and show the template only if it keeps happening);
+/// `style` is how it reads (show it anyway).
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct ModelAnswerCheck {
+    pub wrong: Vec<String>,
+    pub style: Vec<String>,
+}
+
+/// [`check_model_explanation`], sorted into what's wrong and what's style.
+#[uniffi::export]
+pub fn check_model_answer(request: ExplainRequest, text: String) -> ModelAnswerCheck {
+    let r: CoreRequest = request.into();
+    let c = coach_core::check_model_answer(&r, &text);
+    ModelAnswerCheck { wrong: c.wrong, style: c.style }
+}
+
 /// A move idea in plain words, as a "to ..." phrase: "castle and get your
 /// king safe". `mine` is false for the opponent's move ("their knight").
 #[uniffi::export]
