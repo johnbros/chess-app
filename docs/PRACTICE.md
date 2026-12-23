@@ -152,10 +152,12 @@ from the review, which judges the bot's moves too:
   bot's next move (or, when there was something to take, any move while the
   punishing line would run) was itself a mistake that gave back at least half
   of what was lost. It covers what `punished_in_game` doesn't: a won game
-  nearly let go to a draw, or a quiet slip. When the bot only hands back what
-  the player had just lost, the two are one swing, the player's. A round that
-  ends before the punishment could come says nothing either way, and the
-  explanations don't either.
+  nearly let go to a draw, or a quiet slip. When the bot hands back just
+  what the player had lost, the two are one swing, the player's; when it hands
+  back less or more, both are listed, and the words say whether the player got
+  away with it or it only cost them less. A round that ends before the
+  punishment could come says nothing either way, and the explanations claim
+  "they took advantage" only when something was really lost.
 
 The results list the swings under "Where it turned", each opening on the
 board. The bot's slips are explained there by the same explainer as every

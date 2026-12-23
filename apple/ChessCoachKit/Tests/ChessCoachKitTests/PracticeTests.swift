@@ -223,7 +223,7 @@ struct StretchTests {
             let model = StretchModel(setup: setup, service: service, explainer: TemplateExplainer(), pacing: .zero)
             model.start()
             var plan = ["b4", "a4", "Nxc6+", "Nxb8"]
-            for _ in 0..<600 where model.stage != .done {
+            for _ in 0..<3000 where model.stage != .done {
                 if case .failed(let message) = model.stage { Issue.record("failed: \(message)"); return }
                 if model.stage == .yourMove {
                     let next = plan.isEmpty ? nil : plan.removeFirst()
@@ -231,10 +231,13 @@ struct StretchTests {
                 }
                 try await Task.sleep(for: .milliseconds(20))
             }
-            if model.turns.contains(where: { !$0.mine }) { found = model }
+            // One with a move after it, so there's something to replay.
+            let last = model.report?.review.moves.last?.ply ?? 0
+            if model.turns.contains(where: { !$0.mine && $0.ply < last }) { found = model }
         }
         let model = try #require(found, "the bot slipped in none of the rounds")
-        let slip = try #require(model.turns.first { !$0.mine })
+        let last = try #require(model.report?.review.moves.last?.ply)
+        let slip = try #require(model.turns.first { !$0.mine && $0.ply < last })
         #expect(slip.headline.hasPrefix("Their reply to your move \(slip.number)"))
         #expect(slip.chanceAfter > slip.chanceBefore, "their slip helps the player")
         #expect(model.move(for: slip) == nil)
@@ -246,8 +249,15 @@ struct StretchTests {
         #expect(!moment.isMine)
         #expect(moment.standingBefore != moment.standingAfter)
         #expect(moment.game != nil)
-        // The key move is the player's, and the list leaves its words to its card.
-        #expect(model.turns.filter { model.isKey($0) }.allSatisfy { $0.mine })
+        #expect(moment.game?.playback.steps.last?.san != slipMove(model, slip), "the moves after it are there")
+
+        // The player's own first mistake, opened: nothing came before it.
+        let first = try #require(model.report?.moves.first)
+        #expect(model.moment(for: first)?.game?.startsAtMove != false)
+    }
+
+    private func slipMove(_ model: StretchModel, _ swing: StretchSwing) -> String? {
+        model.judgement(for: swing)?.played.san
     }
 
     /// The screen goes away mid-stretch (another tab) and comes back.

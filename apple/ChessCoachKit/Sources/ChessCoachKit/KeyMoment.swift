@@ -147,10 +147,14 @@ public struct GameStretch: Hashable, Sendable {
     /// moves; nil at the start.
     public var currentPly: Int? { playback.index == 0 ? nil : firstPly + playback.index - 1 }
 
+    /// True when nothing was played before the move: the board starts right
+    /// before it.
+    public var startsAtMove: Bool { ply == firstPly }
+
     /// "Before it · Black, move 15", "The move · White, move 16",
     /// "Then in the game · Black, move 16".
     public var title: String {
-        guard let p = currentPly else { return "A move before" }
+        guard let p = currentPly else { return startsAtMove ? "Before the move" : "A move before" }
         let i = p - firstPly
         let when = "\(movers[i].name), move \(numbers[i])"
         if p < ply { return "Before it · \(when)" }

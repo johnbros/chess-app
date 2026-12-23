@@ -13,9 +13,11 @@
 //! but nothing turned on it.
 
 use serde::{Deserialize, Serialize};
+use shakmaty::{Chess, Color, Position};
 
 use crate::explain::Explanation;
-use crate::game::Side;
+use crate::facts::{material, parse_uci};
+use crate::game::{Side, parse_fen};
 use crate::review::{GameReview, MissKind, MoveJudgement, Verdict};
 
 /// The least a move must change the winning chances to be a swing: the same
@@ -24,9 +26,9 @@ const SWING_LOSS: f32 = 0.2;
 /// The least drop that has something to win back, so a move can be said to
 /// have gone unpunished by the chances alone.
 const FELT_LOSS: f32 = 0.1;
-/// Their slip only hands back what the player had just given away when it
-/// leaves the player at most this much better off than before.
-const NO_GAIN: f32 = 0.1;
+/// Their slip undoes the player's mistake when it leaves the player within
+/// this much of where they were before it.
+const UNDONE: f32 = 0.1;
 
 /// One move the stretch turned on.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -100,7 +102,7 @@ pub fn let_off_by(review: &GameReview, ply: usize) -> Option<usize> {
     let (before, after) = chances(j, j.mover);
     let lost = before - after;
     // The moves they needed to make them pay, when there was something to take.
-    let line = j.played_story.as_ref().filter(|s| s.value() < 0 || s.end.is_draw()).map_or(1, |s| s.san.len().max(1));
+    let line = j.played_story.as_ref().filter(|s| s.value() < 0 || s.end.is_draw()).map_or(1, |s| s.san.len().saturating_sub(1).max(1));
     let last = (ply + line).min(review.moves.len().saturating_sub(1));
     (ply + 1..=last).step_by(2).find(|&k| {
         let reply = &review.moves[k];
@@ -115,31 +117,76 @@ pub fn let_off_by(review: &GameReview, ply: usize) -> Option<usize> {
     })
 }
 
+/// Whether the opponent's move `k` put the player all the way back where
+/// they were before their mistake at `ply`, not only part of the way.
+fn undone(review: &GameReview, ply: usize, k: usize) -> bool {
+    let me = review.moves[ply].mover;
+    chances(&review.moves[k], me).1 >= chances(&review.moves[ply], me).0 - UNDONE
+}
+
 /// What to say to the player about a mistake of theirs the opponent let go,
 /// or None when they didn't (or nobody can tell).
 pub fn let_off_words(review: &GameReview, ply: usize) -> Option<String> {
-    let_off_by(review, ply)?;
-    let j = &review.moves[ply];
+    let k = let_off_by(review, ply)?;
+    let all = undone(review, ply, k);
     Some(
-        match j.miss {
-            Some(MissKind::AllowedMate) => "They missed the checkmate, so you got away with this one.",
-            Some(MissKind::LetThemDraw) => "They missed the draw, so you got away with this one.",
+        match (review.moves[ply].miss, all) {
+            (Some(MissKind::AllowedMate), true) => "They missed the checkmate, so you got away with this one.",
+            (Some(MissKind::AllowedMate), false) => "They missed the checkmate, so it cost you less than it could have.",
+            (Some(MissKind::LetThemDraw), true) => "They missed the draw, so you got away with this one.",
+            (Some(MissKind::LetThemDraw), false) => "They missed the draw, so it cost you less than it could have.",
             // Nothing for them to take: the chance the player missed came back.
-            Some(MissKind::MissedMate | MissKind::MissedTactic) => "They slipped right after, so it didn't cost you.",
-            _ => "They didn't make you pay for it, so you got away with this one.",
+            (Some(MissKind::MissedMate | MissKind::MissedTactic), true) => {
+                "They slipped right after, so it didn't cost you."
+            }
+            (Some(MissKind::MissedMate | MissKind::MissedTactic), false) => {
+                "They slipped right after, so it cost you less than it could have."
+            }
+            (_, true) => "They didn't make you pay for it, so you got away with this one.",
+            (_, false) => "They didn't make the most of it, so it cost you less than it could have.",
         }
         .into(),
     )
 }
 
-/// Takes back "it wasn't punished" where the round only ended too soon to
-/// tell. A game's review reads a line that was never played out as let go
-/// ([`MoveJudgement::punished_in_game`]); a stretch stops after a few moves,
-/// often right after the mistake, so here it stands only where a move that
-/// let it go can be pointed to. The explanations say the same as the results.
-pub fn only_seen_let_offs(review: &mut GameReview) {
+/// The position after a judged move.
+fn position_after(j: &MoveJudgement) -> Option<Chess> {
+    let mut pos = parse_fen(&j.fen_before)?;
+    let m = parse_uci(&pos, &j.played.uci)?;
+    pos.play_unchecked(m);
+    Some(pos)
+}
+
+/// Whether the player at `ply` really came out behind: checkmated, or down
+/// material once they had answered (or when the round stopped before that).
+fn paid_for(review: &GameReview, ply: usize) -> bool {
+    let j = &review.moves[ply];
+    let me: Color = j.mover.into();
+    let balance = |p: &Chess| material(p, me) - material(p, !me);
+    let Some(before) = parse_fen(&j.fen_before).map(|p| balance(&p)) else { return false };
+    let line = j.played_story.as_ref().map_or(0, |s| s.san.len());
+    let last = (ply + line + 1).min(review.moves.len() - 1);
+    (ply + 1..=last).any(|k| {
+        let Some(pos) = position_after(&review.moves[k]) else { return false };
+        let settled = review.moves[k].mover == j.mover || k == review.moves.len() - 1;
+        (pos.is_checkmate() && pos.turn() == me) || (settled && balance(&pos) < before)
+    })
+}
+
+/// Keeps what a stretch's review says happened after a mistake
+/// ([`MoveJudgement::punished_in_game`]) only where the moves played show it.
+/// A game's review reads a line that was never played out one way or the
+/// other; a stretch stops after a few moves, often right after the mistake.
+/// So "they missed it" needs a move that let it go, "they took advantage"
+/// needs something lost, and otherwise nothing is said.
+pub fn only_what_happened(review: &mut GameReview) {
     for ply in 0..review.moves.len() {
-        if review.moves[ply].punished_in_game == Some(false) && let_off_by(review, ply).is_none() {
+        let seen = match review.moves[ply].punished_in_game {
+            Some(true) => paid_for(review, ply),
+            Some(false) => let_off_by(review, ply).is_some(),
+            None => continue,
+        };
+        if !seen {
             review.moves[ply].punished_in_game = None;
         }
     }
@@ -148,7 +195,8 @@ pub fn only_seen_let_offs(review: &mut GameReview) {
 /// The swings of a reviewed stretch, in order. The player moves first, so
 /// their moves are the even ones. A slip by the opponent that only hands
 /// back what the player had just given away isn't a swing of its own: the
-/// player's mistake is, with [`let_off_words`]. Explanations are left out.
+/// player's mistake is, with [`let_off_words`]. One that hands back less, or
+/// more, is. Explanations are left out.
 pub fn swings(review: &GameReview, player: Side) -> Vec<Swing> {
     let handed_back: Vec<usize> = (0..review.moves.len())
         .filter(|&i| review.moves[i].mover == player && is_swing(&review.moves[i], player))
@@ -156,7 +204,7 @@ pub fn swings(review: &GameReview, player: Side) -> Vec<Swing> {
             let k = let_off_by(review, i)?;
             let had = chances(&review.moves[i], player).0;
             let has = chances(&review.moves[k], player).1;
-            (has <= had + NO_GAIN).then_some(k)
+            ((has - had).abs() <= UNDONE).then_some(k)
         })
         .collect();
     review
@@ -286,7 +334,7 @@ mod tests {
             vec![(Score::Cp(400), vec!["c2c4", "g8g7"]), (Score::Cp(500), vec!["d8d3", "a2a4"])],
         );
         assert_eq!(let_off_words(&r, 0), None);
-        only_seen_let_offs(&mut r);
+        only_what_happened(&mut r);
         assert_eq!(r.moves[0].punished_in_game, None);
 
         // Taken, it's punished: nothing to add.
@@ -341,5 +389,46 @@ mod tests {
             ],
         );
         assert!(swings(&r, Side::White).is_empty());
+    }
+
+    #[test]
+    fn a_slip_that_gives_back_only_part_is_a_swing_too() {
+        // Winning, then losing the queen, then only level again: the bot let
+        // the player back in, but the player didn't get away with it.
+        let r = reviewed(
+            "3r2k1/7p/8/8/8/8/P1Q5/4K3 w - - 0 1",
+            "1. Qd3 h6 2. Qxd8+",
+            vec![
+                (Score::Cp(900), vec!["c2c4", "g8g7"]),
+                (Score::Cp(900), vec!["d8d3", "a2a4"]),
+                (Score::Cp(0), vec!["d3d8", "g8g7"]),
+                (Score::Cp(0), vec!["g8g7", "a2a4"]),
+            ],
+        );
+        let s = swings(&r, Side::White);
+        assert_eq!(s.len(), 2, "{s:?}");
+        assert_eq!(s[1].headline, "Their reply to your move 1 let you back in");
+        assert_eq!(
+            let_off_words(&r, 0).as_deref(),
+            Some("They didn't make the most of it, so it cost you less than it could have.")
+        );
+    }
+
+    #[test]
+    fn they_took_advantage_only_when_something_was_lost() {
+        // The player leaves a rook untaken and a pawn hanging: most of what's
+        // at stake is the missed rook, and the bot hasn't answered.
+        let start = "3r2k1/8/8/8/6p1/7P/3Q4/4K3 w - - 0 1";
+        let before = (Score::Cp(900), vec!["d2d8", "g8f7"]);
+        let after = (Score::Cp(200), vec!["g4h3", "e2f2"]);
+        let mut r = reviewed(start, "1. Qe2", vec![before.clone(), after.clone()]);
+        r.moves[0].punished_in_game = Some(true);
+        only_what_happened(&mut r);
+        assert_eq!(r.moves[0].punished_in_game, None, "nobody has answered yet");
+
+        let mut r = reviewed(start, "1. Qe2 gxh3", vec![before, after, (Score::Cp(-200), vec!["e2f2", "g8g7"])]);
+        r.moves[0].punished_in_game = Some(true);
+        only_what_happened(&mut r);
+        assert_eq!(r.moves[0].punished_in_game, Some(true), "the pawn went");
     }
 }
