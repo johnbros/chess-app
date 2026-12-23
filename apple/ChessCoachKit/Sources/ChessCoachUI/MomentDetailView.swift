@@ -149,6 +149,9 @@ public struct MomentDetailView: View {
                 Text("Let me look at this one…").foregroundStyle(.secondary)
             }
         }
+        if let explanation {
+            ExplainerTag(explainer: explanation.explainer)
+        }
         if let tip = explanation?.tip {
             TipLine(text: tip)
         }

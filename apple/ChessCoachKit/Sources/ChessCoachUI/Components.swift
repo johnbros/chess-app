@@ -470,6 +470,24 @@ extension AdvantageChart {
     }
 }
 
+/// Which explainer wrote the words above it, and why the app's own words
+/// were used when the model's weren't: shown only in debug builds, so
+/// screenshots from a phone say which one it was.
+struct ExplainerTag: View {
+    let explainer: String
+
+    var body: some View {
+        #if DEBUG
+        Text("Written by: \(explainer)")
+            .font(.caption2)
+            .foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        #else
+        EmptyView()
+        #endif
+    }
+}
+
 /// A small board for a list row.
 struct MiniBoard: View {
     let fen: String

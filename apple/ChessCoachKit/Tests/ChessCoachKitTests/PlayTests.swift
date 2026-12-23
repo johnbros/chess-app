@@ -441,3 +441,25 @@ final class Gate {
         continuation = nil
     }
 }
+
+/// The on-device model's counts: answers, retries and fallbacks with why,
+/// kept on the device for the settings menu.
+struct ModelStatsTests {
+    @Test func countsAnswersRetriesAndFallbacks() {
+        let defaults = UserDefaults(suiteName: "model-stats-\(UUID().uuidString)")!
+        let stats = ModelStats(defaults: defaults)
+        stats.answered(.explanation, tries: 1)
+        stats.answered(.explanation, tries: 2, styleSlips: 1)
+        stats.fellBack(.explanation, .wrongClaims, detail: "names a rook")
+        stats.fellBack(.hint, .busy)
+        #expect(stats.count(.explanation, "answered") == 2)
+        #expect(stats.count(.explanation, "retried") == 1)
+        #expect(stats.fallbacks(.explanation) == 1)
+        #expect(stats.fallbacks(.hint, .busy) == 1)
+        #expect(stats.summary.first == "Explanations: 2 by the model (1 on another try), 1 in the app's words")
+        #expect(stats.recent.first?.hasSuffix("hint: model busy") == true)
+        stats.reset()
+        #expect(stats.count(.explanation, "answered") == 0)
+        #expect(stats.recent.isEmpty)
+    }
+}

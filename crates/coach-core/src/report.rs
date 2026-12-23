@@ -612,6 +612,7 @@ impl FindingKind {
             MissKind::AllowedMate => FindingKind::GotMated,
             MissKind::MissedTactic => FindingKind::MissedWins,
             MissKind::MissedMate => FindingKind::MissedMates,
+            MissKind::LetThemDraw => FindingKind::LostWins,
             MissKind::Positional => return None,
         })
     }

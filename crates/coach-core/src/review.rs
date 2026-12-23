@@ -148,6 +148,9 @@ pub enum MissKind {
     MissedTactic,
     /// No tactic either way: a positional or long-term slip.
     Positional,
+    /// Had a won game and let them force a draw: a perpetual check, a
+    /// repetition or a stalemate.
+    LetThemDraw,
 }
 
 impl MissKind {
@@ -161,6 +164,7 @@ impl MissKind {
             MissKind::MissedMate => "missed a mate",
             MissKind::MissedTactic => "missed a tactic",
             MissKind::Positional => "positional",
+            MissKind::LetThemDraw => "let them draw",
         }
     }
 
@@ -343,7 +347,15 @@ pub fn judge_with(
     let reply_pv: Vec<String> = after.best().map(|l| l.pv.clone()).unwrap_or_default();
     let mut played_line = vec![ply.uci()];
     played_line.extend(reply_pv.iter().cloned());
-    let played_story = told(&ply.before, &played_line, mover, more);
+    let mut played_story = told(&ply.before, &played_line, mover, more);
+    // The engine calls it a draw while the line says someone came out
+    // ahead: follow the line on to the checks or the repetition that make
+    // the extra material worth nothing.
+    if suspects_draw(&played_story, eval_after)
+        && let (Some(drawn), _) = chase_draw(&ply.before, &played_story, more)
+    {
+        played_story = drawn;
+    }
     let best_story = told(&ply.before, best_line_uci, mover, more);
     // A best line that gives material back on purpose (a sacrifice the
     // engine likes) is worth what the engine says, not what it gives away.
@@ -385,7 +397,13 @@ pub fn judge_with(
         win_chance_loss: loss as f32,
         accuracy: move_accuracy(loss) as f32,
         verdict,
-        miss: verdict.is_error().then(|| MissKind::from_facts(&fact_list)),
+        miss: verdict.is_error().then(|| {
+            let from_facts = MissKind::from_facts(&fact_list);
+            // A won game let go to a draw is the story, unless the move
+            // also lets them checkmate.
+            let threw_win = played_story.end.is_draw() && chance_before >= WON_CHANCE;
+            if threw_win && from_facts != MissKind::AllowedMate { MissKind::LetThemDraw } else { from_facts }
+        }),
         concept: facts::concept(&fact_list),
         facts: fact_list,
         phase: facts::phase(&ply.before),
@@ -423,6 +441,52 @@ fn told(start: &Chess, line: &[String], side: Color, more: &dyn Fn(&Chess) -> Op
     s
 }
 
+/// How many more searches to spend following a line the engine calls a
+/// draw, to reach the moves that make it one.
+const DRAW_CHASES: usize = 3;
+
+/// Winning chances at or above this count as a won game: letting it go to a
+/// draw is the moment's story.
+const WON_CHANCE: f64 = 0.75;
+
+/// True when the engine scores the position after a move as a dead draw
+/// while the line's material says someone won something: a perpetual check
+/// or a repetition the engine's line stopped short of.
+fn suspects_draw(story: &LineStory, eval_after: Score) -> bool {
+    !story.end.is_draw() && story.mated.is_none() && story.material.abs() >= 2 && centipawns(eval_after).abs() <= 2
+}
+
+/// Follows a settled line on with the engine's lines from its end, up to
+/// [`DRAW_CHASES`] times, looking for the draw. Returns the drawn story if
+/// it turns up, and otherwise the position that still needs a search, if
+/// any.
+fn chase_draw(
+    start: &Chess,
+    story: &LineStory,
+    more: &dyn Fn(&Chess) -> Option<Vec<String>>,
+) -> (Option<LineStory>, Option<Chess>) {
+    let mut full = story.uci.clone();
+    for _ in 0..DRAW_CHASES {
+        let Some(end) = line_end(start, &full) else { return (None, None) };
+        if end.is_game_over() || full.len() >= story::MAX_LINE_PLIES {
+            return (None, None);
+        }
+        match more(&end) {
+            Some(ext) if !ext.is_empty() => {
+                full.extend(ext);
+                let s = story::settle_line(start, &full, story.side.into());
+                if s.end.is_draw() {
+                    return (Some(s), None);
+                }
+                full.truncate(story::MAX_LINE_PLIES);
+            }
+            Some(_) => return (None, None),
+            None => return (None, Some(end)),
+        }
+    }
+    (None, None)
+}
+
 /// The position after playing `line` (UCI) from `start`.
 fn line_end(start: &Chess, line: &[String]) -> Option<Chess> {
     let mut pos = start.clone();
@@ -435,14 +499,22 @@ fn line_end(start: &Chess, line: &[String]) -> Option<Chess> {
 
 /// The end positions of a judgement's lines that stopped before their story
 /// did: searching there lets [`judge_with`] finish them.
-fn unfinished_ends(j: &MoveJudgement) -> Vec<Chess> {
+fn unfinished_ends(j: &MoveJudgement, more: &dyn Fn(&Chess) -> Option<Vec<String>>) -> Vec<Chess> {
     let Some(start) = game::parse_fen(&j.fen_before) else { return Vec::new() };
     let stories = j.played_story.iter().chain(&j.best_story);
-    stories
+    let mut ends: Vec<Chess> = stories
         .filter(|s| !s.settled() && s.uci.len() < story::MAX_LINE_PLIES)
         .filter_map(|s| line_end(&start, &s.uci))
         .filter(|p| !p.is_game_over())
-        .collect()
+        .collect();
+    // A line the engine calls a draw: the next place to search on from.
+    if let Some(played) = &j.played_story
+        && suspects_draw(played, j.eval_after)
+        && let (None, Some(end)) = chase_draw(&start, played, more)
+    {
+        ends.push(end);
+    }
+    ends
 }
 
 /// Centipawns from a score, with mates as ±10000 (nearer mates larger).
@@ -580,9 +652,12 @@ pub fn judge_move(
     // so the verdict is the same as the review's for this move.
     let mut extra: HashMap<String, Vec<String>> = HashMap::new();
     let mut j = judge(&ply, &before_analysis, &after_analysis);
-    for _ in 0..LINE_EXTENSIONS {
+    for _ in 0..LINE_EXTENSIONS + DRAW_CHASES {
         let todo: Vec<Chess> =
-            unfinished_ends(&j).into_iter().filter(|p| !extra.contains_key(&position_key(p))).collect();
+            unfinished_ends(&j, &|p| extra.get(&position_key(p)).cloned())
+                .into_iter()
+                .filter(|p| !extra.contains_key(&position_key(p)))
+                .collect();
         if todo.is_empty() {
             break;
         }
@@ -870,10 +945,10 @@ impl LiveReview {
     /// judge those moves again with the longer lines.
     fn finish_lines(&mut self, engine: &mut dyn Engine) -> Result<(), EngineError> {
         let mut searches = 0;
-        for _ in 0..LINE_EXTENSIONS {
+        for _ in 0..LINE_EXTENSIONS + DRAW_CHASES {
             let mut todo: Vec<(String, Chess)> = Vec::new();
             for j in self.judgements.iter().flatten() {
-                for end in unfinished_ends(j) {
+                for end in unfinished_ends(j, &|p| self.extra.get(&position_key(p)).cloned()) {
                     let key = position_key(&end);
                     if !self.extra.contains_key(&key) && !todo.iter().any(|(k, _)| *k == key) {
                         todo.push((key, end));

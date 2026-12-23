@@ -97,6 +97,18 @@ public struct SettingsMenu: View {
                     Toggle("Move vibration", isOn: $vibration)
                 }
             }
+            // How the on-device model is doing, counted on this device only.
+            Section("On-device model") {
+                ForEach(ModelStats.shared.summary, id: \.self) { line in
+                    Text(line)
+                }
+                if let latest = ModelStats.shared.recent.first {
+                    Text("Last fallback: \(latest)")
+                }
+                Button("Reset these counts", role: .destructive) {
+                    ModelStats.shared.reset()
+                }
+            }
             Section {
                 Text(ChessTheme.named(themeID).pieceCredit)
             }

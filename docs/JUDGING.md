@@ -39,6 +39,12 @@ pawns (a mate counts as 100):
   pawn (1) an inaccuracy or mistake;
 - nothing concrete at stake: at most an inaccuracy, and fine when the engine
   loss is under 60 centipawns;
+- a line that ends in a draw (a perpetual check, a repetition or a
+  stalemate) is worth nothing, whatever material it wins on the way. So a
+  won game let go to a perpetual check has the whole advantage at stake and
+  is a blunder, not a slip. When the engine scores the position after the
+  move as a dead draw but its line stops short of the draw, the line is
+  searched on until the checks or the repetition show;
 - when both lines win material and the engine sees under 40 centipawns for
   each pawn between them, the gap doesn't count: it is only how the other side
   chose to lose the piece (traded in one line, dropped in the other).

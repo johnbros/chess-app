@@ -43,6 +43,20 @@ pub enum LineEnd {
     /// The line stopped before things calmed down (it ran out mid-exchange
     /// or hit the length limit). Searching on from its end can finish it.
     Unfinished,
+    /// One side gives check after check and the other can't get away: the
+    /// same position comes back, so the game is a draw whatever the material.
+    PerpetualCheck,
+    /// The same position comes back without checks: a draw by repetition.
+    Repetition,
+    /// The side to move has no legal move and isn't in check: a draw.
+    Stalemate,
+}
+
+impl LineEnd {
+    /// True when the line ends in a draw, whatever the material says.
+    pub fn is_draw(self) -> bool {
+        matches!(self, LineEnd::PerpetualCheck | LineEnd::Repetition | LineEnd::Stalemate)
+    }
 }
 
 /// One line of moves and how it plays out, from one side's point of view.
@@ -78,6 +92,8 @@ impl LineStory {
         match self.mated {
             Some(s) if s == self.side => -100,
             Some(_) => 100,
+            // A draw is a draw: extra material doesn't count for anything.
+            None if self.end.is_draw() => 0,
             None => self.material,
         }
     }
@@ -136,6 +152,9 @@ pub fn settle_line(start: &Chess, line: &[String], side: Color) -> LineStory {
         positions.push(next);
     }
     let first_capture = moves.iter().position(|m| m.is_capture() || m.is_promotion());
+    // A draw anywhere in the line is the story: a stalemate, or a position
+    // that comes back (the engine only repeats when it can't do better).
+    let draw = draw_in(&positions);
 
     let quiet_after = |i: usize| -> Option<bool> {
         // Is the position after `i` plies calm? None when we can't tell
@@ -167,6 +186,16 @@ pub fn settle_line(start: &Chess, line: &[String], side: Color) -> LineStory {
     // before it.
     let mate_at = positions.iter().position(Chess::is_checkmate);
     for (i, pos) in positions.iter().enumerate().skip(1) {
+        if mate_at.is_none()
+            && let Some((at, kind)) = draw
+        {
+            if i == at {
+                cut = i;
+                end = kind;
+                break;
+            }
+            continue;
+        }
         if mate_at.is_some() && Some(i) != mate_at {
             continue;
         }
@@ -210,6 +239,7 @@ pub fn settle_line(start: &Chess, line: &[String], side: Color) -> LineStory {
     // A long line that comes back to even material says nothing more than
     // its first few moves: show those, ending at a calm, even point.
     if end != LineEnd::Checkmate
+        && !end.is_draw()
         && cut > QUIET_LINE_PLIES
         && balance(&positions[cut]) == balance(start)
         && let Some(i) = (2..=QUIET_LINE_PLIES.min(cut))
@@ -245,6 +275,31 @@ pub fn settle_line(start: &Chess, line: &[String], side: Color) -> LineStory {
         story.uci.push(UciMove::from_standard(*m).to_string());
     }
     story
+}
+
+/// Where a line runs into a draw, if it does: the first stalemate, or the
+/// first position that comes back with the same side to move. A position
+/// that comes back while one side checks with every move is a perpetual
+/// check; without the checks it is a repetition.
+fn draw_in(positions: &[Chess]) -> Option<(usize, LineEnd)> {
+    let same = |a: &Chess, b: &Chess| {
+        a.board() == b.board() && a.turn() == b.turn() && a.castles().castling_rights() == b.castles().castling_rights()
+    };
+    for r in 1..positions.len() {
+        if positions[r].is_stalemate() {
+            return Some((r, LineEnd::Stalemate));
+        }
+        let Some(k) = (0..r).rev().find(|&k| (r - k) % 2 == 0 && same(&positions[k], &positions[r]))
+        else {
+            continue;
+        };
+        // The side that moved first from the repeated position: does every
+        // one of its moves until the position comes back give check?
+        let checks = |first: usize| (first..r).step_by(2).all(|j| positions[j + 1].is_check());
+        let perpetual = checks(k) || checks(k + 1);
+        return Some((r, if perpetual { LineEnd::PerpetualCheck } else { LineEnd::Repetition }));
+    }
+    None
 }
 
 /// A line made of the moves a model picks one at a time (for example the
@@ -303,6 +358,22 @@ pub fn outcome_words(s: &LineStory) -> String {
             }
             None => lost_left.push(p),
         }
+    }
+    if s.end.is_draw() {
+        let why = match s.end {
+            LineEnd::PerpetualCheck => "the checks never stop, so the game is a draw",
+            LineEnd::Stalemate => "it's stalemate, so the game is a draw",
+            _ => "the same moves keep repeating, so the game is a draw",
+        };
+        // What was won on the way, and why it doesn't count.
+        let mut plain = s.clone();
+        plain.end = LineEnd::Trade;
+        let material = outcome_words(&plain);
+        return if s.won.is_empty() && s.lost.is_empty() || plain.material == 0 {
+            why.into()
+        } else {
+            format!("{material}, but {why}")
+        };
     }
     if s.won.is_empty() && s.lost.is_empty() {
         return "nothing is won or lost".into();
@@ -370,6 +441,31 @@ mod tests {
 
     fn pos(fen: &str) -> Chess {
         fen.parse::<Fen>().unwrap().into_position(CastlingMode::Standard).unwrap()
+    }
+
+    fn uci(moves: &str) -> Vec<String> {
+        moves.split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn checks_that_never_stop_make_a_draw_whatever_the_material() {
+        // Up a rook and more, the queen takes on a7 and leaves g2 unguarded:
+        // the rook takes there and the queen checks forever.
+        let p = pos("5kr1/pQ5p/4pp2/2p2n2/2P4q/P1B5/P4PPP/R4RK1 w - - 0 26");
+        let s = settle_line(&p, &uci("b7a7 g8g2 g1g2 h4g4 g2h1 g4f3 h1g1 f3g4 g1h1 g4f3"), Color::White);
+        assert_eq!(s.end, LineEnd::PerpetualCheck);
+        assert!(s.material > 0, "the rook is still won on the way");
+        assert_eq!(s.value(), 0, "but a draw is a draw");
+        assert_eq!(outcome_words(&s), "{you} win a rook, after some trades, but the checks never stop, so the game is a draw");
+    }
+
+    #[test]
+    fn a_stalemate_is_a_draw() {
+        let p = pos("k7/8/8/8/8/8/8/1Q5K w - - 0 1");
+        let s = settle_line(&p, &uci("b1b6"), Color::White);
+        assert_eq!(s.end, LineEnd::Stalemate);
+        assert_eq!(s.value(), 0);
+        assert_eq!(outcome_words(&s), "it's stalemate, so the game is a draw");
     }
 
     fn line(s: &str) -> Vec<String> {

@@ -19,7 +19,7 @@ use crate::facts::{Concept, Fact, PieceKind, PieceOn, Phase};
 use crate::game::Side;
 use crate::human::{HumanView, chance_words};
 use crate::ideas::{MoveIdea, VerbForm};
-use crate::story::{LineStory, outcome_words};
+use crate::story::{LineEnd, LineStory, outcome_words};
 use crate::review::{Candidate, MissKind, MoveJudgement, MoveRef, Verdict};
 use crate::words::{self, Form};
 
@@ -403,7 +403,10 @@ fn better_line_walk(r: &ExplainRequest) -> Option<String> {
     if r.detail == Detail::Brief
         || r.notation
         || !better(r)
-        || !matches!(r.miss, Some(MissKind::MissedTactic | MissKind::MissedMate | MissKind::Positional) | None)
+        || !matches!(
+            r.miss,
+            Some(MissKind::MissedTactic | MissKind::MissedMate | MissKind::Positional | MissKind::LetThemDraw) | None
+        )
     {
         return None;
     }
@@ -425,6 +428,21 @@ fn better_line_walk(r: &ExplainRequest) -> Option<String> {
     Some(format!("Played out, {lower}"))
 }
 
+/// A move written in notation ("Rxg2+", "exd5", "Nf6", "e2e4", "O-O"), as
+/// opposed to a plain square name ("g2"), which is fine in plain words.
+fn is_move_notation(t: &str) -> bool {
+    if t.starts_with("O-O") || t.starts_with("0-0") {
+        return true;
+    }
+    let b = t.as_bytes();
+    let squares = b.windows(2).filter(|w| (b'a'..=b'h').contains(&w[0]) && (b'1'..=b'8').contains(&w[1])).count();
+    if squares == 0 || t.len() > 7 || (t.len() == 2 && squares == 1) {
+        return false;
+    }
+    let piece = matches!(b[0], b'K' | b'Q' | b'R' | b'B' | b'N');
+    piece || t.contains('x') || t.ends_with('+') || t.ends_with('#') || t.contains('=') || squares == 2
+}
+
 /// The most sentences and words [`check_model`] lets through.
 const MAX_SENTENCES: usize = 4;
 const MAX_BRIEF_SENTENCES: usize = 3;
@@ -432,6 +450,56 @@ const MAX_WORDS: usize = 75;
 /// Sentences that say what is won or lost: one for the move played, one
 /// for the better move.
 const MAX_MATERIAL_CLAIMS: usize = 2;
+
+/// For a won game let go to a draw, three sentences from the reader's side:
+/// that the win is gone, what the move stopped guarding and the reply that
+/// goes after it (when there is one), and how the draw comes. None unless
+/// the move played ends in a draw.
+struct DrawStory {
+    lead: String,
+    guard: Option<String>,
+    how: String,
+    /// "your queen guarding your pawn on g2", when the better move moves
+    /// another piece and so keeps that guard.
+    kept: Option<String>,
+}
+
+fn draw_story(r: &ExplainRequest, v: &Voice) -> Option<DrawStory> {
+    let story = r.played_story.as_ref().filter(|s| s.end.is_draw())?;
+    let how = match story.end {
+        LineEnd::PerpetualCheck => "Then {they} can give check after check that {you} can't get away from, so the game is a draw.",
+        LineEnd::Stalemate => "Then it ends in stalemate, so the game is a draw.",
+        _ => "Then the same moves keep repeating, so the game is a draw.",
+    };
+    let mut kept = None;
+    let guard = (|| {
+        let (pos, reader) = plain_context(r)?;
+        let mv = words::parse_any(&pos, &r.played.uci)?;
+        let mut after = pos.clone();
+        after.play_unchecked(mv);
+        let reply = story.uci.get(1).and_then(|u| words::parse_any(&after, u))?;
+        let g = crate::facts::left_guard(&pos, mv, reply)?;
+        let what = match g.guarded {
+            Some(p) => format!("{{your}} {} on {}", p.name(), g.square),
+            None => g.square.to_string(),
+        };
+        let answer = words::describe_move(&after, reply, reader, Some(mv), Form::Infinitive);
+        let best_from = r.best.as_ref().and_then(|b| words::parse_any(&pos, &b.uci)).and_then(|b| b.from());
+        if best_from.is_some() && best_from != mv.from() {
+            kept = Some(v.fill(&format!("{{your}} {} guarding {what}", g.piece.name())));
+        }
+        Some(v.fill(&format!(
+            "{{Your}} {} was guarding {what}. Once it moves, {{they}} can {answer}.",
+            g.piece.name()
+        )))
+    })();
+    Some(DrawStory {
+        lead: v.fill("{You} were winning, but this lets {them} escape with a draw."),
+        guard,
+        how: v.fill(how),
+        kept,
+    })
+}
 
 /// The most moves after the better move that the templates walk through.
 const MAX_WALK_AFTER: usize = 5;
@@ -559,6 +627,10 @@ fn plain_miss_core(r: &ExplainRequest) -> String {
                 (f, w) => f.or(w).or(only),
             }
         }
+        Some(MissKind::LetThemDraw) => draw_story(r, &v).map(|d| match d.guard {
+            Some(g) => format!("{} {g} {}", d.lead, d.how),
+            None => format!("{} {}", d.lead, d.how),
+        }),
         Some(MissKind::Positional) | None => None,
     };
     out.push(lead.or_else(loses).unwrap_or_else(positional));
@@ -593,6 +665,15 @@ fn plain_miss_core(r: &ExplainRequest) -> String {
         (None, Some(words)) => out.push(v.fill(&format!("A better move{{for_them}} was to {words}."))),
         (None, None) if r.best.is_some() => out.push("There was a better move here.".to_owned()),
         _ => {}
+    }
+    // A won game let go: the better move keeps the guard the move gave up.
+    if matches!(r.miss, Some(MissKind::LetThemDraw))
+        && let Some(kept) = draw_story(r, &v).and_then(|d| d.kept)
+        && let Some(last) = out.last_mut()
+        && last.starts_with("A better move")
+        && let Some(stem) = last.strip_suffix('.')
+    {
+        *last = format!("{stem}, which keeps {kept}.");
     }
     out.join(" ")
 }
@@ -688,6 +769,9 @@ fn tip(r: &ExplainRequest) -> Option<String> {
             "Before each move, look at the checks and captures they would have after it."
         }
         (_, Some(MissKind::MissedMate), true) => "Every turn, look at all your checks first. That's where checkmates hide.",
+        (_, Some(MissKind::LetThemDraw), true) => {
+            "When you're winning, check what each piece is guarding before you move it, and look at every check they could give."
+        }
         (_, Some(MissKind::MissedTactic), true) if recapture => {
             "When they take something, first check whether you can take back."
         }
@@ -700,6 +784,9 @@ fn tip(r: &ExplainRequest) -> Option<String> {
         }
         (_, Some(MissKind::Positional) | None, true) => {
             "When nothing is under attack, find your least useful piece and give it a better square."
+        }
+        (_, Some(MissKind::LetThemDraw), false) => {
+            "When you're losing, look for checks that never stop: a draw is a lot better than a loss."
         }
         (_, Some(MissKind::MissedMate | MissKind::MissedTactic), false) => {
             "They had a chance here. Look at the checks and captures they had, so you spot the danger next time."
@@ -776,9 +863,9 @@ Don't give a general tip; the app shows one separately.";
 const WHOSE_MOVES: &str = " \"You\" always means the player. Each move in the lines says whose it is: \
 a move marked \"Their move\" was made by the player's opponent, so say \"they\" for it, never \"you\".";
 
-pub(crate) const MODEL_PLAIN_RULES: &str = "Write in plain words only: no chess notation (like Nf6 or exd5), \
-no move symbols (like ?! or !!), no square names, and no numbers for scores, percentages or pawns. \
-Say \"your knight takes their bishop\", not \"Nxb5\".";
+pub(crate) const MODEL_PLAIN_RULES: &str = "Write in plain words: no move notation (like Nf6 or exd5) and no move symbols \
+(like ?! or !!). Naming a square is fine when it helps (\"your queen was guarding g2\"). Say \"your knight takes their \
+bishop\", not \"Nxb5\", and give no numbers for scores, percentages or pawns.";
 
 const MODEL_NOTATION_RULES: &str = "The player reads chess notation, so you may name moves in the notation given.";
 
@@ -821,6 +908,18 @@ or what the player has to deal with next."
     if let Some(standing) = standing_words(r, &v) {
         p.push_str(&standing);
         p.push('\n');
+    }
+    // A won game let go: the reason, spelled out, so it leads the words.
+    if let Some(d) = draw_story(r, &v) {
+        p.push_str("\nWhat decides it:\n");
+        p.push_str(&format!("- {}\n", d.lead));
+        if let Some(g) = d.guard {
+            p.push_str(&format!("- {g}\n"));
+        }
+        p.push_str(&format!("- {}\n", d.how));
+        if let Some(kept) = d.kept {
+            p.push_str(&format!("- The better move keeps {kept}.\n"));
+        }
     }
 
     let lines = |title: &str, words: &[String], san: &[String], p: &mut String| {
@@ -1375,6 +1474,31 @@ pub fn check_model(r: &ExplainRequest, text: &str) -> Vec<String> {
     problems
 }
 
+/// A model's answer, sorted: what it gets wrong about the position (a
+/// checkmate, piece or number the moves don't back, a good move called a
+/// mistake, the opponent's move told as the player's), which is worth
+/// asking again about, and how it reads (notation, too long, citing the
+/// engine), which isn't worth throwing a right answer away for.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AnswerCheck {
+    pub wrong: Vec<String>,
+    pub style: Vec<String>,
+}
+
+/// [`check_model`], sorted into [`AnswerCheck`].
+pub fn check_model_answer(r: &ExplainRequest, text: &str) -> AnswerCheck {
+    let mut out = AnswerCheck::default();
+    for p in check_model(r, text) {
+        let wrong = p.starts_with("talks about checkmate")
+            || p.starts_with("names a ")
+            || p.starts_with("number not in the facts")
+            || p.starts_with("calls a good move a mistake")
+            || p.starts_with("tells their move as the player's");
+        if wrong { out.wrong.push(p) } else { out.style.push(p) }
+    }
+    out
+}
+
 /// Problems with a plain-words explanation of `r`: notation, engine numbers,
 /// or pieces and checkmates the request doesn't support. Empty means it
 /// passes. Model explainers run their answer through this and fall back to
@@ -1390,10 +1514,7 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
 
     if !r.notation {
         for t in &tokens {
-            let b = t.as_bytes();
-            let square = b.windows(2).any(|w| (b'a'..=b'h').contains(&w[0]) && (b'1'..=b'8').contains(&w[1]))
-                && t.len() <= 7;
-            if square || t.starts_with("O-O") || t.starts_with("0-0") {
+            if is_move_notation(t) {
                 problems.push(format!("chess notation: {t}"));
             }
         }
@@ -1500,6 +1621,10 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
                 | Fact::AlternativeFails { allows_mate_in: Some(_), .. }
         )
     }) || all_ideas(r).chain(&shown).any(|i| matches!(i, MoveIdea::Checkmate | MoveIdea::StopMate))
+        || [r.played_story.as_ref(), r.best_story.as_ref(), human_best_line(r)]
+            .into_iter()
+            .flatten()
+            .any(|s| s.mated.is_some())
         || r.candidates.iter().any(|c| c.line.iter().any(|m| m.ends_with('#')))
         || r.refutation.iter().chain(&r.best_line).any(|m| m.ends_with('#'));
     if !mate_known && tokens.iter().any(|t| matches!(t.to_lowercase().as_str(), "checkmate" | "checkmates" | "mate" | "mates")) {
@@ -1545,6 +1670,16 @@ fn involved_pieces(r: &ExplainRequest, shown: &[MoveIdea]) -> Vec<PieceKind> {
             let mut pos = start.clone();
             for mv in line {
                 let Some(m) = words::parse_any(&pos, mv) else { break };
+                // Pieces that guard or attack the square a move lands on are
+                // part of its story too ("your queen was guarding g2").
+                let board = pos.board();
+                for at in board.attacks_to(m.to(), Color::White, board.occupied())
+                    | board.attacks_to(m.to(), Color::Black, board.occupied())
+                {
+                    if let Some(role) = board.role_at(at) {
+                        add(role.into());
+                    }
+                }
                 add(m.role().into());
                 if let Some(c) = m.capture() {
                     add(c.into());
@@ -1705,6 +1840,17 @@ fn explain_miss(r: &ExplainRequest) -> String {
                 (f, w) => f.or(w).or(only),
             }
         }
+        Some(MissKind::LetThemDraw) => draw_story(r, &Voice::of(r)).map(|d| {
+            let mut text = format!(
+                "You were winning, but {played} lets your opponent escape with a draw: {}.",
+                r.refutation.join(" ")
+            );
+            if let Some(g) = d.guard {
+                text.push(' ');
+                text.push_str(&g);
+            }
+            text
+        }),
         Some(MissKind::Positional) | None => Some(format!(
             "{played} doesn't lose anything right away, but your position goes from {} to {}.",
             band(r.win_chance_before),
@@ -1842,6 +1988,54 @@ mod tests {
     fn judged(pgn: &str, ply: usize, before: crate::engine::Analysis, after: crate::engine::Analysis) -> MoveJudgement {
         let game = Game::from_pgn(pgn).unwrap();
         judge(&game.plies()[ply], &before, &after)
+    }
+
+    /// From a game John played, move 26, queen takes on a7: up a rook and
+    /// more, the queen leaves b7, where it guarded g2, and the rook
+    /// sacrifice on g2 gives them checks that never end.
+    fn threw_away_win() -> MoveJudgement {
+        judged(
+            "[FEN \"5kr1/pQ5p/4pp2/2p2n2/2P4q/P1B5/P4PPP/R4RK1 w - - 0 26\"]\n\n26. Qxa7 *",
+            0,
+            analysis(vec![(Score::Cp(959), vec!["f1d1", "g8g2", "b7g2", "h4g5", "g2g5", "f6g5"])]),
+            // After it, the engine's line: the checks repeat.
+            analysis(vec![(
+                Score::Cp(0),
+                vec!["g8g2", "g1g2", "h4g4", "g2h1", "g4f3", "h1g1", "f3g4", "g1h1", "g4f3"],
+            )]),
+        )
+    }
+
+    #[test]
+    fn a_won_game_let_go_to_a_draw_is_a_blunder_and_says_why() {
+        let j = threw_away_win();
+        assert_eq!(j.played_story.as_ref().unwrap().end, LineEnd::PerpetualCheck);
+        assert_eq!(j.verdict, Verdict::Blunder, "a won game turned into a draw is no slip");
+        assert_eq!(j.miss, Some(MissKind::LetThemDraw));
+
+        let req = ExplainRequest::from_judgement(&j, Some(750));
+        let text = TemplateExplainer.explain(&req).unwrap();
+        assert!(text.text.starts_with("You were winning, but this lets them escape with a draw."), "{}", text.text);
+        assert!(text.text.contains("Your queen was guarding your pawn on g2."), "{}", text.text);
+        assert!(text.text.contains("check after check"), "{}", text.text);
+        assert!(text.text.contains("which keeps your queen guarding your pawn on g2"), "{}", text.text);
+        assert!(!text.text.contains("Nothing is lost"), "{}", text.text);
+        assert!(text.tip.as_deref().unwrap().contains("guarding"), "{:?}", text.tip);
+
+        let mp = model_prompt(&req);
+        assert!(mp.prompt.starts_with("Your move was a blunder"), "{}", mp.prompt);
+        assert!(mp.prompt.contains("What decides it:"), "{}", mp.prompt);
+        assert!(mp.prompt.contains("the checks never stop, so the game is a draw"), "{}", mp.prompt);
+        assert!(!mp.prompt.contains("small slip"), "{}", mp.prompt);
+
+        // A good answer naming the square, the endless checks and the draw
+        // isn't thrown out.
+        let good = "You were winning, but taking that pawn pulled your queen away from guarding g2. \
+            They give up their rook on g2 with check, and then their queen checks your king again and again, so it's a draw. \
+            Moving your rook instead keeps that guard, and you stay winning.";
+        assert!(check_model(&req, good).is_empty(), "{:?}", check_model(&req, good));
+        // Move notation still counts as notation.
+        assert!(check_model(&req, "After Rxg2+ the checks never stop.").iter().any(|p| p.contains("notation")));
     }
 
     #[test]
