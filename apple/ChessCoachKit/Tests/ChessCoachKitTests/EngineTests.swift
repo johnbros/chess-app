@@ -256,3 +256,64 @@ final class ProgressLog: @unchecked Sendable {
     func add(_ p: ReviewProgress) { lock.withLock { items.append(p) } }
     var last: ReviewProgress? { lock.withLock { items.last } }
 }
+
+/// A review saved by older judging is made again when its game is opened:
+/// John's game where taking on a7 let a won game go to a perpetual check.
+@MainActor
+@Suite(.enabled(if: networkPath != nil, "needs Stockfish's network file"), .serialized)
+struct OutdatedReviewTests {
+    static let month = """
+    {"games": [{
+      "url": "https://www.chess.com/game/live/3000000001",
+      "pgn": "[Event \\"Live Chess\\"]\\n[White \\"TestPlayer\\"]\\n[Black \\"rival_one\\"]\\n[Result \\"1/2-1/2\\"]\\n[SetUp \\"1\\"]\\n[FEN \\"5kr1/pQ5p/4pp2/2p2n2/2P4q/P1B5/P4PPP/R4RK1 w - - 0 26\\"]\\n\\n26. Qxa7 Rxg2+ 27. Kxg2 Qg4+ 28. Kh1 Qf3+ 29. Kg1 Qg4+ 30. Kh1 Qf3+ 31. Kg1 Qg4+ 1/2-1/2\\n",
+      "end_time": 1766400000, "time_class": "rapid", "rules": "chess",
+      "white": {"rating": 760, "result": "repetition", "username": "TestPlayer"},
+      "black": {"rating": 744, "result": "repetition", "username": "rival_one"}
+    }]}
+    """
+
+    @Test func anOldReviewIsMadeAgainWhenTheGameIsOpened() async throws {
+        let (library, folder) = try tempLibrary()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let replies: [String: (String, Int)] = [
+            ChessComFixtures.archivesURL: (
+                "{\"archives\": [\"https://api.chess.com/pub/player/testplayer/games/2026/12\"]}", 200
+            ),
+            "https://api.chess.com/pub/player/testplayer/games/2026/12": (Self.month, 200),
+        ]
+        let defaults = UserDefaults(suiteName: "outdated-\(UUID().uuidString)")!
+        let games = GamesModel(library: library, importer: ChessComImporter(fetcher: FixtureFetcher(replies: replies)), defaults: defaults)
+        games.username = "TestPlayer"
+        await games.importFromChessCom()
+        let row = try #require(games.games.first)
+        #expect(row.player == .white)
+
+        // Saved as an older app would have: no judging mark, and the move
+        // judged as a slip.
+        let service = try await CoachService.start(networkPath: networkPath, threads: 1, hashMegabytes: 16)
+        var options = ReviewOptions.standard
+        options.limits = SearchLimits(depth: 12, nodes: nil, movetimeMs: nil)
+        options.side = .white
+        var old = try await service.review(pgn: try library.pgn(id: row.id), options: options) { _ in }
+        old.judging = 0
+        old.moves[0].verdict = .inaccuracy
+        old.moves[0].miss = .positional
+        try library.saveReview(id: row.id, review: old)
+        games.refresh()
+        let listed = try #require(games.games.first)
+        #expect(listed.hasReview && !listed.reviewIsCurrent)
+
+        let opened = SavedGameModel(
+            game: listed, library: library, skill: nil, explainer: TemplateExplainer(), makeService: { service }
+        )
+        opened.load()
+        try await waitUntil(seconds: 300) { opened.phase == .ready }
+        let review = try #require(opened.review?.review)
+        #expect(review.judging == judgingVersion())
+        #expect(review.moves[0].verdict == .blunder)
+        #expect(review.moves[0].miss == .letThemDraw)
+        #expect(try library.review(id: row.id)?.judging == judgingVersion(), "saved, made again")
+        games.refresh()
+        #expect(games.games.first?.reviewIsCurrent == true)
+    }
+}

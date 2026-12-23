@@ -62,6 +62,10 @@ pub struct OwnGame {
     pub opponent: Opponent,
     pub result: Option<PlayerResult>,
     pub insights: GameInsights,
+    /// The judging version of the review it was taken in from (0: before
+    /// reviews were marked). A newer review takes it in again.
+    #[serde(default)]
+    pub judging: u32,
 }
 
 /// A game a position went wrong in, enough to say which it was after the
@@ -216,9 +220,13 @@ impl OwnGames {
         serde_json::to_string(self).unwrap_or_default()
     }
 
-    /// True when a finished game played at `played` hasn't been taken in.
-    pub fn wants(&self, id: &str, played: i64) -> bool {
-        !self.games.contains_key(id) && played > self.dropped_before
+    /// True when a finished game played at `played` hasn't been taken in,
+    /// or was taken in from a review older than one judged at `judging`.
+    pub fn wants(&self, id: &str, played: i64, judging: u32) -> bool {
+        match self.games.get(id) {
+            Some(g) => g.judging < judging,
+            None => played > self.dropped_before,
+        }
     }
 
     /// Take in a reviewed game, from the side the player had. False when
@@ -227,9 +235,12 @@ impl OwnGames {
     pub fn take_in(&mut self, saved: &SavedGame, review: &GameReview) -> bool {
         let played = saved.sort_time() as i64;
         let Some(side) = saved.player else { return false };
-        if !saved.is_finished() || !self.wants(&saved.id, played) {
+        if !saved.is_finished() || !self.wants(&saved.id, played, review.judging) {
             return false;
         }
+        // Taken in before from an older review: its facts and positions go,
+        // keeping how practising each position was going.
+        let progress = if self.games.contains_key(&saved.id) { self.retake(&saved.id) } else { Vec::new() };
         let Ok(game) = Game::from_pgn(&saved.pgn) else { return false };
         if game.moves.len() < review.moves.len() || review.evals_white.len() != review.moves.len() + 1 {
             return false;
@@ -246,11 +257,26 @@ impl OwnGames {
         }
         self.games.insert(
             saved.id.clone(),
-            OwnGame { played, kind: saved.kind, opponent: saved.opponent.clone(), result: saved.result, insights },
+            OwnGame {
+                played,
+                kind: saved.kind,
+                opponent: saved.opponent.clone(),
+                result: saved.result,
+                insights,
+                judging: review.judging,
+            },
         );
         let here =
             Occurrence { game: saved.id.clone(), played, kind: saved.kind, opponent: saved.opponent.clone() };
-        for m in mistakes_of(&game, review, side, &here) {
+        for mut m in mistakes_of(&game, review, side, &here) {
+            let key = position_key(&m.position.fen);
+            if let Some(old) = progress.iter().find(|o| position_key(&o.position.fen) == key) {
+                m.step = old.step;
+                m.due = old.due;
+                m.tries = old.tries;
+                m.right = old.right;
+                m.learned = old.learned;
+            }
             self.add_mistake(m);
         }
         self.tidy();
@@ -296,6 +322,24 @@ impl OwnGames {
             self.mistakes.sort_by_key(|m| (m.learned, m.tries == 0, std::cmp::Reverse(m.latest().played)));
             self.mistakes.truncate(KEEP_MISTAKES);
         }
+    }
+
+    /// Takes a game out to take it in again from a newer review: like
+    /// [`forget`](Self::forget), but returns the positions that went wrong
+    /// in it alone, so their practice carries on.
+    fn retake(&mut self, game: &str) -> Vec<OwnMistake> {
+        self.games.remove(game);
+        let mut gone = Vec::new();
+        self.mistakes.retain_mut(|m| {
+            m.games.retain(|g| g.game != game);
+            if m.games.is_empty() {
+                gone.push(m.clone());
+                false
+            } else {
+                true
+            }
+        });
+        gone
     }
 
     /// The player deleted a game: its facts go, and the positions that went
@@ -617,6 +661,7 @@ mod tests {
             time_class: None,
             recorded: false,
             play: None,
+            review_judging: 0,
         };
         (saved, review)
     }
@@ -664,6 +709,60 @@ mod tests {
         let (mut g, r) = scholars("c", 100, Side::Black);
         g.result = None;
         assert!(!own.take_in(&g, &r));
+    }
+
+    #[test]
+    fn a_review_is_marked_with_the_judging_that_made_it() {
+        use crate::review::JUDGING_VERSION;
+        let store = crate::games::tests::temp_store("judging");
+        let (game, review) = scholars("g", 100, Side::Black);
+        assert_eq!(review.judging, JUDGING_VERSION, "a new review is marked");
+        store.save(&game).unwrap();
+        // A review as saved before reviews were marked: no "judging" at all.
+        let mut json = serde_json::to_value(&review).unwrap();
+        json.as_object_mut().unwrap().remove("judging");
+        let old: GameReview = serde_json::from_value(json).unwrap();
+        assert_eq!(old.judging, 0);
+        assert!(!old.is_current());
+        store.save_review("g", &old).unwrap();
+        let row = store.list().remove(0);
+        assert!(row.has_review && !row.review_is_current, "out of date");
+
+        store.save_review("g", &review).unwrap();
+        assert!(store.list()[0].review_is_current);
+        assert_eq!(store.load("g").unwrap().review_judging, JUDGING_VERSION);
+        // Saving the game again (as a game being played is, every move)
+        // keeps the mark.
+        store.save(&game).unwrap();
+        assert!(store.list()[0].review_is_current);
+        let _ = std::fs::remove_dir_all(store.dir());
+    }
+
+    #[test]
+    fn a_game_reviewed_again_is_taken_in_again_once_keeping_its_practice() {
+        let mut own = OwnGames::new();
+        let (g, mut r) = scholars("a", 100, Side::Black);
+        // Taken in from a review saved before reviews were marked.
+        r.judging = 0;
+        assert!(own.take_in(&g, &r));
+        let now = 100 * DAY + FIRST_AFTER;
+        own.record("a-5", "g6", Verdict::Good, now).unwrap();
+        let before = own.mistakes[0].clone();
+        assert_eq!(before.tries, 1);
+        assert!(!own.take_in(&g, &r), "the same old review again is nothing new");
+
+        // Its review made again by this app's judging: taken in again.
+        r.judging = crate::review::JUDGING_VERSION;
+        assert!(own.wants("a", 100 * DAY, r.judging));
+        assert!(own.take_in(&g, &r));
+        assert_eq!(own.games.len(), 1, "one game, not two");
+        assert_eq!(own.mistakes.len(), 1, "one position, not two");
+        let after = &own.mistakes[0];
+        assert_eq!(after.games.len(), 1);
+        assert_eq!((after.tries, after.right, after.step, after.due), (before.tries, before.right, before.step, before.due));
+        assert_eq!(own.games["a"].judging, crate::review::JUDGING_VERSION);
+        assert!(!own.take_in(&g, &r), "and then once only");
+        assert_eq!(own.report().games, 1);
     }
 
     #[test]
@@ -785,7 +884,7 @@ mod tests {
             own.take_in(&g, &r);
         }
         assert_eq!(own.games.len(), KEEP_GAMES);
-        assert!(!own.wants("g0", DAY));
-        assert!(own.wants("new", 1000 * DAY));
+        assert!(!own.wants("g0", DAY, 0));
+        assert!(own.wants("new", 1000 * DAY, 0));
     }
 }

@@ -194,6 +194,7 @@ impl ChessComGame {
             time_class: self.time_class.clone(),
             recorded: false,
             play: None,
+            review_judging: 0,
         })
     }
 }

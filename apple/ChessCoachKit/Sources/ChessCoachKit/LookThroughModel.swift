@@ -54,9 +54,10 @@ public final class LookThroughModel {
     public var nextCount: Int { min(waiting, Self.batch) }
 
     /// The games still to look through, newest first: finished, the
-    /// player's side known, and long enough to say something.
+    /// player's side known, long enough to say something, and with no
+    /// review or one made by older judging.
     private func unreviewed() -> [SavedGameSummary] {
-        library.list().filter { $0.isFinished && $0.player != nil && !$0.hasReview && $0.plies >= 10 }
+        library.list().filter { $0.isFinished && $0.player != nil && !$0.reviewIsCurrent && $0.plies >= 10 }
     }
 
     /// Counts the games again, and takes in any reviewed since.
@@ -123,7 +124,7 @@ public final class LookThroughModel {
         at game: SavedGameSummary, number: Int, of count: Int, work: SavedGameWork, service: CoachService
     ) async throws {
         // Opened, or deleted, by the player meanwhile.
-        guard let current = library.list().first(where: { $0.id == game.id }), !current.hasReview else { return }
+        guard let current = library.list().first(where: { $0.id == game.id }), !current.reviewIsCurrent else { return }
         let review = try await work.review(
             current, level: skill?.level, service: service,
             progress: { progress in

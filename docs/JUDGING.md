@@ -88,3 +88,21 @@ so a game against a strong bot is judged by strong replies. Below Maia-1's
 range (1100) the 1100 network is made more random and the view is marked
 `approximate`; above it (1900) the 1900 network is blended with the engine.
 See [SKILL.md](SKILL.md) for the bands, the profile and Maia-2.
+
+## Saved reviews and the judging version
+
+Every review is marked with the judging that made it
+(`review::JUDGING_VERSION`, saved as `judging` in the review and as
+`review_judging` on the game). **Bump `JUDGING_VERSION` whenever the
+verdicts, the lines' stories, the facts or the kinds of miss change**, and
+say what changed in its doc comment.
+
+A saved review with a lower mark (or none, from before reviews were marked)
+is out of date. It is made again when its game is opened, with the options
+it was made with, and the old one is shown only if that can't be done. The
+look-through counts out-of-date reviews as not yet looked through. Nothing
+is redone at launch. The skill profile's claim on a game stays as it was, so
+a game made again never counts twice toward the level. Own-mistakes practice
+and the report take the game in again from the newer review, replacing what
+the old one said and keeping how practising each position was going.
+

@@ -142,6 +142,9 @@ pub struct SavedGameSummary {
     pub time_class: Option<String>,
     /// A finished review is saved with it, so it opens at once.
     pub has_review: bool,
+    /// That review was made by this app's judging; an older one is made
+    /// again when the game is opened or looked through.
+    pub review_is_current: bool,
     /// It has counted toward the skill profile.
     pub recorded: bool,
     /// The position now, for a game still being played (to draw it).
@@ -169,6 +172,7 @@ impl From<cgs::GameSummary> for SavedGameSummary {
             url: g.url,
             time_class: g.time_class,
             has_review: g.has_review,
+            review_is_current: g.review_is_current,
             recorded: g.recorded,
             fen: g.fen,
             hints_used: g.hints.len() as u32,
@@ -230,6 +234,7 @@ impl From<GameReview> for cr::GameReview {
     fn from(r: GameReview) -> Self {
         let indexes = |v: Vec<u32>| v.into_iter().map(|i| i as usize).collect();
         cr::GameReview {
+            judging: r.judging,
             headers: r.headers.into(),
             engine: r.engine,
             options: r.options.into(),

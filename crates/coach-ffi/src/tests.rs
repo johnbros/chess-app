@@ -386,6 +386,7 @@ fn own_games_become_practice_and_a_report() {
                 time_class: None,
                 recorded: false,
                 play: None,
+                review_judging: 0,
             };
             library.store.save(&saved).unwrap();
             let live = LiveReview::from_pgn(pgn, shallow()).unwrap();

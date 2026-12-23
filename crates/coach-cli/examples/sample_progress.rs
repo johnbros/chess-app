@@ -50,6 +50,7 @@ fn reviewed(path: &Path, n: usize) -> Result<(SavedGame, Game, GameReview)> {
         time_class: None,
         recorded: true,
         play: None,
+        review_judging: 0,
     };
     Ok((saved, game, review))
 }
