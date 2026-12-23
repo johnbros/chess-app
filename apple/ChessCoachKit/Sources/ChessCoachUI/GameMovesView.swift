@@ -199,13 +199,23 @@ public struct GameMovesView: View {
             Text(captionWords)
                 .font(.body.weight(.semibold))
                 .lineLimit(3, reservesSpace: true)
-            if showsNotation, betterLine == nil, let move = current {
-                Text("\(move.moveNumber)\(move.mover == .white ? "." : "...") \(move.played.san)")
+            if showsNotation, let notation = captionNotation {
+                Text(notation)
                     .font(.footnote.monospaced())
                     .foregroundStyle(.secondary)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// The move on the board in chess notation: "12... Nf6". Before a better
+    /// move is played the row stays, empty, so what's under it stays put.
+    private var captionNotation: String? {
+        if let line = betterLine {
+            return line.currentNotation ?? " "
+        }
+        guard let move = current else { return nil }
+        return "\(move.moveNumber)\(move.mover == .white ? "." : "...") \(move.played.san)"
     }
 
     private var captionTitle: String {

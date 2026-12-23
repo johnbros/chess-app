@@ -1,4 +1,5 @@
 import SwiftUI
+import ChessCoachKit
 
 /// The visible area of the screen a board sits on, so the board can be as
 /// big as the screen allows. `themedScreen` measures it.
@@ -73,6 +74,38 @@ struct BoardFrame: ViewModifier {
 
     func body(content: Content) -> some View {
         content.frame(maxWidth: room?.maxSide ?? .infinity)
+    }
+}
+
+/// The column letters and row numbers in a margin round the board, big
+/// enough to look squares up by, where a lesson teaches reading them. Use it
+/// with a board that has `showsCoordinates` off, inside `boardFrame()`.
+struct BoardEdgeLabels: ViewModifier {
+    let geometry: BoardGeometry
+    static let margin: CGFloat = 20
+    @Environment(\.chessTheme) private var theme
+
+    func body(content: Content) -> some View {
+        content
+            .padding(.leading, Self.margin)
+            .padding(.bottom, Self.margin)
+            .overlay {
+                GeometryReader { proxy in
+                    let cell = (min(proxy.size.width, proxy.size.height) - Self.margin) / 8
+                    ForEach(0..<8, id: \.self) { i in
+                        let along = (CGFloat(i) + 0.5) * cell
+                        Text("\(geometry.leftRanks[i])")
+                            .position(x: Self.margin * 0.35, y: along)
+                        Text(String(geometry.bottomFiles[i]))
+                            .position(x: Self.margin + along, y: 8 * cell + Self.margin * 0.6)
+                    }
+                }
+                .font(.system(size: 15, weight: .heavy, design: theme.titleDesign))
+                .foregroundStyle(.secondary)
+                .allowsHitTesting(false)
+                // Every square already says its name.
+                .accessibilityHidden(true)
+            }
     }
 }
 
