@@ -57,7 +57,10 @@ public struct LessonPlayOutView: View {
         ScrollView {
             Group {
                 if let stretch {
-                    StretchView(model: stretch, prompt: step.prompt, continueTitle: "Continue", onContinue: done)
+                    StretchView(
+                        model: stretch, prompt: step.prompt.shown(notation: showsNotation),
+                        continueTitle: "Continue", onContinue: done
+                    )
                 } else if let problem {
                     VStack(alignment: .leading, spacing: 12) {
                         Label(problem, systemImage: "exclamationmark.triangle")

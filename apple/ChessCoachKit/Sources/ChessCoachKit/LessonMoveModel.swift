@@ -197,9 +197,11 @@ public final class LessonMoveModel {
 
     /// What the coach says about the move: the lesson's own words, or the
     /// explanation from the engine's facts (nil until it is written).
-    public var feedback: String? {
+    /// `notation` is the app's switch, for the lesson's words; the
+    /// explanation was written for `usesNotation`.
+    public func feedback(notation: Bool) -> String? {
         switch grade?.feedback {
-        case .authored(let text)?: text
+        case .authored(let text)?: text.shown(notation: notation)
         case .generated?: explanation?.text
         case nil: nil
         }

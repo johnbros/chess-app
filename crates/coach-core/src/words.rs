@@ -9,6 +9,61 @@ use shakmaty::{Chess, Color, Move, Piece, Position, Rank, Role, attacks};
 
 use crate::facts::{PieceKind, parse_uci};
 
+/// Words that make a square name after them a place on the board ("on g2",
+/// "guards f7") rather than a pawn move ("Black played g6", "after f6").
+const PLACES: &[&str] = &[
+    "on", "to", "onto", "into", "from", "at", "off", "of", "through", "via", "for", "about", "around", "against",
+    "near", "toward", "towards", "behind", "between", "beside", "past", "the", "your", "their", "white's",
+    "black's", "both", "not", "has", "left", "reach", "reaches", "reaching", "guard", "guards", "guarding",
+    "defend", "defends", "defending", "cover", "covers", "covering", "attack", "attacks", "attacking", "hit",
+    "hits", "hitting", "take", "takes", "taking", "leave", "leaves", "leaving", "control", "controls", "hold",
+    "holds", "eye", "eyes", "eyeing", "block", "blocks",
+];
+
+/// The moves `text` writes in chess notation, for text that should keep to
+/// plain words: anything like "Nxg2+", "exd5", "O-O", "1.e4" or "...c5", and
+/// a bare square used as a pawn move ("Black played g6"). Naming a square as
+/// a place is plain words ("your queen was guarding g2"), so a square is fine
+/// after a word that makes it one, and in a list that starts that way ("on
+/// d4, e4 and e5"). It errs on the strict side: "f7 is weak" is reported,
+/// "the pawn on f7 is weak" isn't.
+pub fn moves_in_notation(text: &str) -> Vec<String> {
+    let is_square = |t: &str| {
+        let b = t.as_bytes();
+        b.len() == 2 && (b'a'..=b'h').contains(&b[0]) && (b'1'..=b'8').contains(&b[1])
+    };
+    let punctuation = |c: char| ".,;:()\"'!?\u{2026}".contains(c);
+    let mut found = Vec::new();
+    let mut previous = "";
+    // The words so far are a list of squares that began as places.
+    let mut listing = false;
+    for raw in text.split_whitespace() {
+        let word = raw.trim_matches(punctuation);
+        let word = word.strip_suffix("'s").unwrap_or(word);
+        // "1.e4", "12...Nf6", "...c5": numbered or dotted moves.
+        let unnumbered = word.trim_start_matches(|c: char| c.is_ascii_digit());
+        let dotted = raw.trim_start_matches(['(', '"', '\'']).starts_with("..")
+            || (unnumbered.len() < word.len() && unnumbered.starts_with('.'));
+        let mv = unnumbered.trim_start_matches('.');
+        if crate::explain::is_move_notation(mv) || (is_square(mv) && dotted) {
+            found.push(word.to_owned());
+            listing = false;
+        } else if is_square(word) {
+            let ends = previous.ends_with(['.', '!', '?', ':', ';']);
+            let before = previous.trim_matches(punctuation).to_lowercase();
+            let continues = listing && (is_square(&before) || before == "and" || before == "or");
+            listing = continues || (!ends && PLACES.contains(&before.as_str()));
+            if !listing {
+                found.push(format!("{previous} {word}").trim().to_owned());
+            }
+        } else if !matches!(word, "and" | "or") {
+            listing = false;
+        }
+        previous = raw;
+    }
+    found
+}
+
 /// How a move is put into words.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum Form {
@@ -234,6 +289,36 @@ pub fn capitalize(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_moves_in_notation_and_leaves_places_alone() {
+        for plain in [
+            "Your queen was guarding g2.",
+            "The knight lands on e4 and attacks the pawn on f2.",
+            "Pawns on or aimed at e4, d4, e5 and d5 take space.",
+            "It covers g7 and h8, the king's only other squares.",
+            "Your d4 pawn holds. Push the e-pawn two squares.",
+            "The diagonal from e8 to h5 is open, and White's c4 bishop takes f7's guard.",
+            "Queen takes, rook takes, checkmate in 2 moves. It's 3 points for 1.",
+        ] {
+            assert_eq!(moves_in_notation(plain), Vec::<String>::new(), "{plain}");
+        }
+        for (text, moves) in [
+            ("After Nxf7 the queen is hit.", vec!["Nxf7"]),
+            ("It's mate: Qxf7#.", vec!["Qxf7#"]),
+            ("Black played g6.", vec!["played g6"]),
+            ("Now g6 attacks it.", vec!["Now g6"]),
+            ("After exd5, play Na5.", vec!["exd5", "Na5"]),
+            ("Usually 1.e4 e5, then 2. Nf3 Nc6.", vec!["1.e4", "1.e4 e5", "Nf3", "Nc6"]),
+            ("Follow up with ...b5 and castle (O-O).", vec!["b5", "O-O"]),
+            ("Promote with e8=Q+.", vec!["e8=Q+"]),
+            ("White castles. e4 is next.", vec!["castles. e4"]),
+            ("e4 first.", vec!["e4"]),
+            ("The e8-h5 diagonal.", vec!["e8-h5"]),
+        ] {
+            assert_eq!(moves_in_notation(text), moves, "{text}");
+        }
+    }
     use shakmaty::CastlingMode;
     use shakmaty::fen::Fen;
 

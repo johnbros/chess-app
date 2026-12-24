@@ -339,6 +339,9 @@ enum LessonsCommand {
         /// Only this lesson (its id).
         #[arg(long)]
         lesson: Option<String>,
+        /// Show the words for players who read chess notation.
+        #[arg(long)]
+        notation: bool,
     },
 }
 
@@ -605,8 +608,8 @@ fn run(cli: Cli) -> Result<()> {
         Command::Lessons { command: LessonsCommand::Check { paths, no_engine, verbose, json, engine } } => {
             run_lessons_check(&paths, no_engine, verbose, json, &engine)?;
         }
-        Command::Lessons { command: LessonsCommand::Show { file, lesson } } => {
-            run_lessons_show(&file, lesson.as_deref())?;
+        Command::Lessons { command: LessonsCommand::Show { file, lesson, notation } } => {
+            run_lessons_show(&file, lesson.as_deref(), notation)?;
         }
         Command::Judge { fen, mv, json, engine } => {
             let pos: Chess = fen
@@ -1737,7 +1740,7 @@ fn print_lesson_report(file: &str, r: &lesson::CheckReport, verbose: bool) {
     }
 }
 
-fn run_lessons_show(file: &PathBuf, only: Option<&str>) -> Result<()> {
+fn run_lessons_show(file: &PathBuf, only: Option<&str>, notation: bool) -> Result<()> {
     let unit = load_unit(file)?;
     println!(
         "Unit {}: {} ({} to {})",
@@ -1756,37 +1759,37 @@ fn run_lessons_show(file: &PathBuf, only: Option<&str>) -> Result<()> {
             match step {
                 lesson::Step::Explain(e) => {
                     println!("  {}. Explain", i + 1);
-                    print_wrapped(&e.text, "     ");
+                    print_wrapped(e.text.shown(notation), "     ");
                     if let Some(fen) = &e.fen {
                         println!("     Board: {fen}");
                     }
                 }
                 lesson::Step::Example(e) => {
                     println!("  {}. Example", i + 1);
-                    print_wrapped(&e.text, "     ");
+                    print_wrapped(e.text.shown(notation), "     ");
                     println!("     Board: {}", e.fen);
                     for m in &e.moves {
-                        println!("       {}  {}", m.san, m.note.as_deref().unwrap_or(""));
+                        println!("       {}  {}", m.san, m.note.as_ref().map_or("", |n| n.shown(notation)));
                     }
                 }
                 lesson::Step::YourMove(y) => {
                     println!("  {}. Your move", i + 1);
-                    print_wrapped(&y.prompt, "     ");
+                    print_wrapped(y.prompt.shown(notation), "     ");
                     println!("     Board: {}", y.fen);
                     if !y.lead_in.is_empty() {
                         println!("     First: {}", y.lead_in.join(" "));
                     }
                     if let Some(h) = &y.hint {
-                        println!("     Hint: {}", h.trim());
+                        println!("     Hint: {}", h.shown(notation).trim());
                     }
                     if let Some(s) = y.mate_slack {
                         println!("     Mate: within {s} move(s) of the fastest");
                     }
                     for a in &y.answers {
-                        println!("     + {}: {}", a.mv, a.feedback.trim());
+                        println!("     + {}: {}", a.mv, a.feedback.shown(notation).trim());
                     }
                     for w in &y.wrong {
-                        println!("     - {}: {}", w.mv, w.feedback.trim());
+                        println!("     - {}: {}", w.mv, w.feedback.shown(notation).trim());
                     }
                 }
                 lesson::Step::PlayOut(p) => {
@@ -1796,7 +1799,7 @@ fn run_lessons_show(file: &PathBuf, only: Option<&str>) -> Result<()> {
                         p.moves,
                         p.goal
                     );
-                    print_wrapped(&p.prompt, "     ");
+                    print_wrapped(p.prompt.shown(notation), "     ");
                     println!("     Board: {}", p.fen);
                 }
                 lesson::Step::ReadMove(r) => {

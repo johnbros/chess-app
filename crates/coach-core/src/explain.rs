@@ -430,7 +430,7 @@ fn better_line_walk(r: &ExplainRequest) -> Option<String> {
 
 /// A move written in notation ("Rxg2+", "exd5", "Nf6", "e2e4", "O-O"), as
 /// opposed to a plain square name ("g2"), which is fine in plain words.
-fn is_move_notation(t: &str) -> bool {
+pub(crate) fn is_move_notation(t: &str) -> bool {
     if t.starts_with("O-O") || t.starts_with("0-0") {
         return true;
     }

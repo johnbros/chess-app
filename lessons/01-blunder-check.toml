@@ -21,14 +21,14 @@ text = "Every move your opponent makes is a message. Before you look for your ow
 
 [[lesson.step]]
 kind = "example"
-text = "White's knight jumps to g5. It looks harmless, but together with the bishop it now hits f7 twice, and f7 is only defended by the king. Watch what happens when Black ignores it."
+text = "White's knight jumps to g5. It looks harmless, but together with the bishop it now hits f7 twice, and only the king defends that square. Watch what happens when Black ignores it."
 fen = "r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
 [[lesson.step.move]]
 san = "Ng5"
 note = "The knight and bishop both aim at f7."
 [[lesson.step.move]]
 san = "d6"
-note = "Black plays a normal developing move and never asks what Ng5 wanted."
+note = "Black plays a normal developing move and never asks what {Ng5|the knight on g5} wanted."
 [[lesson.step.move]]
 san = "Nxf7"
 note = "The knight takes on f7 and forks the queen and the rook."
@@ -41,7 +41,7 @@ note = "White wins a whole rook. One skipped question cost five points."
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "Black just played a6. What does that pawn want, and how do you answer?"
+prompt = "Black just {played a6|pushed a pawn to a6}. What does that pawn want, and how do you answer?"
 fen = "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
 lead_in = ["a6"]
 hint = "Look at what the pawn on a6 attacks."
@@ -59,14 +59,14 @@ move = "Be2"
 feedback = "Safe. The bishop is out of danger, though it is a little passive on e2."
 [[lesson.step.wrong]]
 move = "O-O"
-feedback = "Castling is a good habit, but a6 attacked your bishop. After axb5 you have lost a piece for nothing."
+feedback = "Castling is a good habit, but {a6|that pawn move} attacked your bishop. {After axb5|Black's pawn takes it on b5, and} you have lost a piece for nothing."
 [[lesson.step.wrong]]
 move = "d4"
-feedback = "A strong central move in general, but it ignores a6. Black takes the bishop with axb5."
+feedback = "A strong central move in general, but it ignores {a6|the pawn on a6}. Black takes the bishop {with axb5|on b5}."
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "Black just pushed e5. What is the pawn attacking?"
+prompt = "Black just pushed {e5|a pawn to e5}. What is the pawn attacking?"
 fen = "rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 2 5"
 lead_in = ["e5"]
 hint = "Your knight on d4 is in the pawn's way."
@@ -90,7 +90,7 @@ move = "Nde2"
 feedback = "Safe. The knight is out of danger, though it is a little passive."
 [[lesson.step.wrong]]
 move = "Be3"
-feedback = "Developing is good, but e5 attacked your knight on d4. After exd4 you are a piece down."
+feedback = "Developing is good, but {e5|the pawn} attacked your knight on d4. {After exd4 you lose a knight for a pawn|It takes the knight, and all you get back is a pawn}."
 [[lesson.step.wrong]]
 move = "Bg5"
 feedback = "The pin looks tempting, but the pawn on e5 takes your knight on d4 first."
@@ -115,11 +115,11 @@ move = "Nh6"
 feedback = "It works. The knight on h6 guards f7, though it is a clumsy square for it."
 [[lesson.step.wrong]]
 move = "Nf6"
-feedback = "It attacks the queen, but it doesn't stop the threat. Qxf7 is checkmate."
+feedback = "It attacks the queen, but it doesn't stop the threat. {Qxf7|The queen takes on f7, and that} is checkmate."
 miss = "allowed_mate"
 [[lesson.step.wrong]]
 move = "d6"
-feedback = "A natural move, but Qxf7 is checkmate. The queen was aiming at f7, not at e5."
+feedback = "A natural move, but {Qxf7|the queen takes on f7 and that} is checkmate. The queen was aiming at more than the pawn on e5."
 miss = "allowed_mate"
 
 # ---------------------------------------------------------------------------
@@ -155,7 +155,7 @@ note = "Free knight. Nothing white can take back."
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "White just played Ng5, going after f7. What's the best answer?"
+prompt = "White just {played Ng5, going after f7|jumped to g5 with the knight and is aiming at f7}. What's the best answer?"
 fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
 lead_in = ["Ng5"]
 hint = "Is the knight on g5 defended?"
@@ -164,10 +164,10 @@ move = "Qxg5"
 feedback = "Yes. Nothing defends the knight, so you take it for free. The threat on f7 disappears with it."
 [[lesson.step.wrong]]
 move = "Nh6"
-feedback = "It defends f7, but you can just take the knight. Qxg5 wins a whole piece."
+feedback = "It defends f7, but you can just take the knight. {Qxg5|Your queen takes it on g5 and} wins a whole piece."
 [[lesson.step.wrong]]
 move = "d5"
-feedback = "It blocks the bishop, but you missed a free knight. Qxg5 wins it."
+feedback = "It blocks the bishop, but you missed a free knight. {Qxg5 wins it|Your queen could take it on g5}."
 
 [[lesson.step]]
 kind = "your_move"
@@ -179,7 +179,7 @@ move = "Qxd7"
 feedback = "Right. The queen takes, and it still defends your bishop on d6."
 [[lesson.step.wrong]]
 move = "Nxd7"
-feedback = "You win the bishop, but your queen no longer guards d6. Qxd6 wins your bishop right back."
+feedback = "You win the bishop, but your queen no longer guards d6. {Qxd6|White's queen takes there and} wins your bishop right back."
 
 [[lesson.step]]
 kind = "your_move"
@@ -191,7 +191,7 @@ move = "dxe5"
 feedback = "Yes. Your d6 pawn attacks e5 and nothing defends the knight, so you win it for free."
 [[lesson.step.wrong]]
 move = "O-O"
-feedback = "Castling is good, but the knight on e5 was free. dxe5 wins a piece."
+feedback = "Castling is good, but the knight on e5 was free. {dxe5|Taking it with the d-pawn} wins a piece."
 [[lesson.step.wrong]]
 move = "Nxe4"
 feedback = "You grab a pawn, but the knight on e5 was worth three. Take the knight first."
@@ -223,7 +223,7 @@ note = "Black takes back. White gave a knight for a pawn."
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "Black just played h6, attacking your bishop. Where should it go?"
+prompt = "Black just {played h6|pushed a pawn to h6}, attacking your bishop. Where should it go?"
 fen = "r1bq1rk1/ppp2ppp/2np1n2/2b1p1B1/2B1P3/2NP1N2/PPP2PPP/R2Q1RK1 b - - 3 7"
 lead_in = ["h6"]
 hint = "A pawn attacking a bishop wins it even if you defend it."
@@ -244,7 +244,7 @@ move = "Bc1"
 feedback = "Safe, but the bishop goes all the way home."
 [[lesson.step.wrong]]
 move = "Qd2"
-feedback = "Now the bishop is defended, but hxg5 still wins it. A pawn for a bishop is a bad trade for you, whatever the count."
+feedback = "Now the bishop is defended, but {hxg5|the pawn} still wins it. A pawn for a bishop is a bad trade for you, whatever the count."
 miss = "ignored_threat"
 
 [[lesson.step]]
@@ -254,13 +254,13 @@ fen = "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4"
 hint = "How many pieces attack e5, and how many defend it?"
 [[lesson.step.answer]]
 move = "c3"
-feedback = "Good. You leave e5 alone, since the knight on c6 defends it, and prepare d4."
+feedback = "Good. You leave {e5|the pawn on e5} alone, since the knight on c6 defends it, and prepare {d4|to push your d-pawn}."
 [[lesson.step.answer]]
 move = "O-O"
-feedback = "Good. e5 is defended once and attacked once, so you castle instead."
+feedback = "Good. {e5|The pawn on e5} is defended once and attacked once, so you castle instead."
 [[lesson.step.answer]]
 move = "d3"
-feedback = "Good. You defend e4 and develop calmly. e5 isn't free."
+feedback = "Good. You defend e4 and develop calmly. {e5|The pawn on e5} isn't free."
 [[lesson.step.answer]]
 move = "Nc3"
 feedback = "Good. You develop a piece instead of grabbing a defended pawn."
@@ -272,7 +272,7 @@ move = "a4"
 feedback = "Fine. A quiet move that makes room for the bishop on a2."
 [[lesson.step.wrong]]
 move = "Nxe5"
-feedback = "One attacker against one defender: after Nxe5 you have given a knight for a pawn."
+feedback = "One attacker against one defender: {after Nxe5|when Black takes back,} you have given a knight for a pawn."
 
 # ---------------------------------------------------------------------------
 [[lesson]]
@@ -316,15 +316,15 @@ move = "Nc6+"
 feedback = "Yes. The knight gives a discovered check from your queen and attacks the queen on d8 at the same time. Black has to answer the check, and you take the queen."
 [[lesson.step.wrong]]
 move = "d4"
-feedback = "A solid move, but you had a discovered check. Nc6+ wins the queen."
+feedback = "A solid move, but you had a discovered check. {Nc6+ wins the queen|Jumping to c6 with the knight checks the king and wins the queen}."
 miss = "missed_tactic"
 [[lesson.step.wrong]]
 move = "Ng4+"
-feedback = "A discovered check, but the wrong one. Nc6+ checks and attacks the queen."
+feedback = "A discovered check, but the wrong one. {Nc6+ checks and attacks the queen|From c6 the knight would give the same check and attack the queen too}."
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "Black just played Nf6 to attack your queen. Check your captures first."
+prompt = "Black just {played Nf6|brought a knight to f6} to attack your queen. Check your captures first."
 fen = "r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3"
 lead_in = ["Nf6"]
 hint = "What can your queen take, and with what support?"
@@ -333,11 +333,11 @@ move = "Qxf7#"
 feedback = "Checkmate. The capture on f7 was also a check, and the bishop protects the queen."
 [[lesson.step.wrong]]
 move = "Qh4"
-feedback = "Saving the queen is natural, but you had mate in one: Qxf7#."
+feedback = "Saving the queen is natural, but you had mate in one{: Qxf7#|, with the queen taking on f7}."
 miss = "missed_mate"
 [[lesson.step.wrong]]
 move = "Bxf7+"
-feedback = "A check, but you lose the queen to Nxh5. Qxf7 was checkmate."
+feedback = "A check, but {after Ke7|when the king steps to e7} both your queen and your bishop are attacked, and you can't save both. {Qxf7|Taking with the queen instead} was checkmate."
 
 # ---------------------------------------------------------------------------
 [[lesson]]
@@ -355,7 +355,7 @@ kind = "your_move"
 prompt = "Black just put a knight on d4. The pawn on e5 looks free. Run the safety check before you take it."
 fen = "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
 lead_in = ["Nd4"]
-hint = "After Nxe5, what can Black's queen do?"
+hint = "After {Nxe5|your knight takes on e5}, what can Black's queen do?"
 [[lesson.step.answer]]
 move = "Nxd4"
 feedback = "Good. You trade off the strong knight, and nothing of yours is left loose."
@@ -370,14 +370,14 @@ move = "d3"
 feedback = "Fine. You defend e4 and leave the e5 bait alone."
 [[lesson.step.wrong]]
 move = "Nxe5"
-feedback = "It fails the safety check. Qg5 attacks your knight and g2 at once. You can wriggle out with Bxf7+, but you still end up giving more than you took."
+feedback = "It fails the safety check. {Qg5 attacks your knight and g2 at once. You can wriggle out with Bxf7+|Black's queen comes to g5 and attacks your knight and the pawn on g2 at once. You can wriggle out by taking on f7 with check}, but you still end up giving more than you took."
 
 [[lesson.step]]
 kind = "your_move"
 prompt = "The pawn on d5 looks free. Is it? Check Black's forcing moves after you take."
 fen = "r1bqkb1r/pppn1ppp/4pn2/3P2B1/3P4/2N5/PP2PPPP/R2QKBNR b KQkq - 0 5"
 lead_in = ["exd5"]
-hint = "After Nxd5 Nxd5 Bxd8, does Black have a check?"
+hint = "{After Nxd5 Nxd5 Bxd8|Say you take the pawn, Black's knight takes back, and your bishop takes the queen}{,|.} {does|Does} Black have a check?"
 [[lesson.step.answer]]
 move = "e3"
 feedback = "Right. You develop and leave d5 alone. Taking it walks into a trap."
@@ -389,13 +389,13 @@ move = "Nf3"
 feedback = "Good. You develop and don't fall for the free pawn."
 [[lesson.step.answer]]
 move = "Rc1"
-feedback = "Fine. The rook goes to the open file, and d5 stays a trap."
+feedback = "Fine. The rook goes to a file with none of your own pawns in the way, and {d5|the pawn on d5} stays a trap."
 [[lesson.step.answer]]
 move = "a3"
 feedback = "Fine. It keeps the bishop off b4 for good, which is exactly the trick behind the d5 bait."
 [[lesson.step.wrong]]
 move = "Nxd5"
-feedback = "It fails the safety check. After Nxd5 Bxd8 Bb4+, White has to block with the queen and Black wins it back with interest."
+feedback = "It fails the safety check. {After Nxd5 Bxd8 Bb4+, White has to block with the queen and Black wins it back|Black's knight takes back, and if your bishop takes the queen, Black's other bishop checks from b4. You have to block with your queen, and Black wins it back} with interest."
 
 [[lesson.step]]
 kind = "play_out"

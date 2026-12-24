@@ -261,6 +261,7 @@ struct ExplainStepView: View {
     let step: ExplainStep
     var edgeLabels = false
     let next: () -> Void
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
@@ -288,7 +289,7 @@ struct ExplainStepView: View {
     private var idea: some View {
         VStack(alignment: .leading, spacing: 12) {
             CardLabel("The idea", symbol: "lightbulb.fill")
-            CoachSays { Text(step.text) }
+            CoachSays { Text(step.text.shown(notation: showsNotation)) }
         }
         .card()
     }
@@ -308,6 +309,7 @@ struct ExplainStepView: View {
 struct ExampleStepView: View {
     let step: ExampleStep
     @Bindable var model: LessonModel
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
@@ -348,7 +350,7 @@ struct ExampleStepView: View {
         } top: {
             VStack(alignment: .leading, spacing: 12) {
                 CardLabel("Watch", symbol: "play.rectangle.fill")
-                CoachSays { Text(step.text) }
+                CoachSays { Text(step.text.shown(notation: showsNotation)) }
             }
             .card()
         } bottom: {
@@ -381,7 +383,7 @@ struct ExampleStepView: View {
     private func words(_ playback: BoardPlayback, at index: Int) -> String {
         guard index > 0, index <= playback.steps.count else { return "Press Next move to play the first move." }
         let note = index <= step.moves.count ? step.moves[index - 1].note : nil
-        return note ?? playback.steps[index - 1].words
+        return note?.shown(notation: showsNotation) ?? playback.steps[index - 1].words
     }
 }
 
@@ -459,7 +461,7 @@ public struct LessonMoveView: View {
         case .choosing, .judging:
             VStack(alignment: .leading, spacing: 12) {
                 CardLabel("Your move · you're \(model.side.name)", symbol: "hand.tap.fill")
-                Text(model.step.prompt)
+                Text(model.step.prompt.shown(notation: showsNotation))
                     .font(theme.titleFont(.title3))
                     .fixedSize(horizontal: false, vertical: true)
                 if case .judging = model.state {
@@ -483,8 +485,8 @@ public struct LessonMoveView: View {
                     .font(theme.titleFont(.title2))
                     .fixedSize(horizontal: false, vertical: true)
                 if model.showingAnswer, let answer = model.answer {
-                    CoachSays { Text(answer.feedback) }
-                } else if let feedback = model.feedback {
+                    CoachSays { Text(answer.feedback.shown(notation: showsNotation)) }
+                } else if let feedback = model.feedback(notation: showsNotation) {
                     CoachSays { Text(feedback) }
                 } else {
                     HStack(spacing: 10) {
@@ -506,7 +508,7 @@ public struct LessonMoveView: View {
 
     @ViewBuilder
     private var hint: some View {
-        if let text = model.step.hint {
+        if let text = model.step.hint?.shown(notation: showsNotation) {
             HintLine(text: text, isShown: model.showingHint) { model.toggleHint() }
         }
     }
@@ -567,13 +569,14 @@ struct PlayOutStepView: View {
     let canPlay: Bool
     let play: () -> Void
     let skip: () -> Void
+    @AppStorage(ChessSettings.notationKey) private var showsNotation = false
     @Environment(\.chessTheme) private var theme
 
     var body: some View {
         VStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 12) {
                 CardLabel("Play it out", symbol: "figure.fencing")
-                CoachSays { Text(step.prompt) }
+                CoachSays { Text(step.prompt.shown(notation: showsNotation)) }
                 HStack(spacing: 14) {
                     MiniBoard(fen: step.playFen, flipped: step.playFen.sideToMove == .black)
                         .frame(width: 96, height: 96)

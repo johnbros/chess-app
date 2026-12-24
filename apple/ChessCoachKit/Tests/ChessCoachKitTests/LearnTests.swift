@@ -262,7 +262,7 @@ struct LessonMoveTests {
     func waitForJudgement(_ model: LessonMoveModel) async throws {
         for _ in 0..<600 {
             switch model.state {
-            case .judged where model.feedback != nil, .failed: return
+            case .judged where model.feedback(notation: false) != nil, .failed: return
             default: try await Task.sleep(for: .milliseconds(50))
             }
         }
@@ -282,7 +282,7 @@ struct LessonMoveTests {
         #expect(good.accepted)
         #expect(model.solvedFirstTry)
         #expect(model.headline != nil)
-        #expect(model.feedback?.hasPrefix("Right.") == true)
+        #expect(model.feedback(notation: false)?.hasPrefix("Right.") == true)
 
         model.tryAgain()
         #expect(model.state == .choosing)
@@ -292,7 +292,11 @@ struct LessonMoveTests {
         try await waitForJudgement(model)
         let bad = try #require(model.grade)
         #expect(!bad.accepted)
-        #expect(model.feedback?.contains("axb5") == true)
+        // The same words, with the move written out only for players who
+        // turned notation on.
+        #expect(model.feedback(notation: true)?.contains("axb5") == true)
+        #expect(model.feedback(notation: false)?.contains("axb5") == false)
+        #expect(model.feedback(notation: false)?.contains("takes it on b5") == true)
         model.showAnswer()
         #expect(model.showingAnswer)
         #expect(model.playback.currentStep?.san.hasPrefix("Ba4") == true)
@@ -306,7 +310,7 @@ struct LessonMoveTests {
         try await waitForJudgement(model)
         #expect(model.grade?.accepted == false)
         #expect(model.grade?.feedback == .generated)
-        #expect(model.feedback?.isEmpty == false)
+        #expect(model.feedback(notation: false)?.isEmpty == false)
         #expect(model.attempts == 3)
     }
 
