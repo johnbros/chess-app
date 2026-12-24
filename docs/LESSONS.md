@@ -55,7 +55,9 @@ app plays (`san`, `lead_in`, `move`) are always written in notation, and
 nobody sees them.
 
 The structure check, and so the build's tests, fail on a move in notation in
-any plain text (`words::moves_in_notation`).
+any plain text (`words::moves_in_notation`). It can't catch every pawn move
+named by its square ("your d5 opens the center"), so read a new lesson once
+with `coach lessons show`, which prints the plain words.
 
 ## Steps
 

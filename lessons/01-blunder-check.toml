@@ -69,7 +69,7 @@ kind = "your_move"
 prompt = "Black just pushed {e5|a pawn to e5}. What is the pawn attacking?"
 fen = "rnbqkb1r/pp2pppp/3p1n2/8/3NP3/2N5/PPP2PPP/R1BQKB1R b KQkq - 2 5"
 lead_in = ["e5"]
-hint = "Your knight on d4 is in the pawn's way."
+hint = "Pawns take diagonally. What can the pawn on e5 take?"
 [[lesson.step.answer]]
 move = "Bb5+"
 feedback = "Nice. You answer with a check first, and the knight can move away after Black blocks."
@@ -103,7 +103,7 @@ lead_in = ["Qh5"]
 hint = "Count how many white pieces aim at f7."
 [[lesson.step.answer]]
 move = "g6"
-feedback = "Right. The queen and bishop threatened mate on f7. g6 kicks the queen and blocks its path."
+feedback = "Right. The queen and bishop threatened mate on f7. {g6|The g-pawn} kicks the queen and blocks its path."
 [[lesson.step.answer]]
 move = "Qe7"
 feedback = "Good. Your queen now defends f7, so the mate is off."
@@ -131,7 +131,7 @@ topics = ["hanging_pieces", "piece_values"]
 
 [[lesson.step]]
 kind = "explain"
-text = "A piece is hanging when the other side can take it and lose nothing back. Pieces are worth roughly: pawn 1, knight 3, bishop 3, rook 5, queen 9. Taking a free piece is often the best move on the board, and leaving one of yours en prise is the most common way games are lost."
+text = "A piece is hanging when the other side can take it and lose nothing back. Pieces are worth roughly: pawn 1, knight 3, bishop 3, rook 5, queen 9. Taking a free piece is often the best move on the board, and leaving one of yours hanging is the most common way games are lost."
 
 [[lesson.step]]
 kind = "example"
@@ -244,7 +244,7 @@ move = "Bc1"
 feedback = "Safe, but the bishop goes all the way home."
 [[lesson.step.wrong]]
 move = "Qd2"
-feedback = "Now the bishop is defended, but {hxg5|the pawn} still wins it. A pawn for a bishop is a bad trade for you, whatever the count."
+feedback = "That defends the bishop once more, but {hxg5|the pawn} still wins it. A pawn for a bishop is a bad trade for you, whatever the count."
 miss = "ignored_threat"
 
 [[lesson.step]]
@@ -291,7 +291,7 @@ text = "Black has just pinned the knight to the queen. White uses forcing moves 
 fen = "rn1qkbnr/ppp2p1p/3p2p1/4p3/2B1P1b1/2N2N2/PPPP1PPP/R1BQK2R w KQkq - 0 5"
 [[lesson.step.move]]
 san = "Nxe5"
-note = "A capture, and it lets the pin happen on purpose."
+note = "A capture, and it leaves the queen to be taken on purpose."
 [[lesson.step.move]]
 san = "Bxd1"
 note = "Black grabs the queen without looking at White's checks."
@@ -310,7 +310,7 @@ kind = "your_move"
 prompt = "Black's knight just went back to f6. Find White's strongest forcing move."
 fen = "rnbqkb1r/pppp1ppp/8/4N3/4n3/8/PPPPQPPP/RNB1KB1R b KQkq - 1 4"
 lead_in = ["Nf6"]
-hint = "Your queen and Black's queen are on the same file."
+hint = "Your queen and Black's king are on the same file, with only your knight between them."
 [[lesson.step.answer]]
 move = "Nc6+"
 feedback = "Yes. The knight gives a discovered check from your queen and attacks the queen on d8 at the same time. Black has to answer the check, and you take the queen."
@@ -358,7 +358,7 @@ lead_in = ["Nd4"]
 hint = "After {Nxe5|your knight takes on e5}, what can Black's queen do?"
 [[lesson.step.answer]]
 move = "Nxd4"
-feedback = "Good. You trade off the strong knight, and nothing of yours is left loose."
+feedback = "Good. You trade off the strong knight, and Black's trick is gone."
 [[lesson.step.answer]]
 move = "O-O"
 feedback = "Good. You castle and leave the e5 bait alone."
@@ -395,7 +395,7 @@ move = "a3"
 feedback = "Fine. It keeps the bishop off b4 for good, which is exactly the trick behind the d5 bait."
 [[lesson.step.wrong]]
 move = "Nxd5"
-feedback = "It fails the safety check. {After Nxd5 Bxd8 Bb4+, White has to block with the queen and Black wins it back|Black's knight takes back, and if your bishop takes the queen, Black's other bishop checks from b4. You have to block with your queen, and Black wins it back} with interest."
+feedback = "It fails the safety check. {After Nxd5 Bxd8 Bb4+, White has to block with the queen and Black wins it back|Black's knight takes back, and if your bishop takes the queen, Black's bishop checks from b4. You have to block with your queen, and Black wins it back} with interest."
 
 [[lesson.step]]
 kind = "play_out"

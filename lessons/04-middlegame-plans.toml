@@ -53,7 +53,7 @@ san = "Nf3"
 note = "White develops."
 [[lesson.step.move]]
 san = "Qd7"
-note = "Black guards a6 ahead of time, so the bishop can go there."
+note = "Black gets ready to trade bishops on a6. With the queen on d7, White can't check from a4 and win the piece that ends up there."
 [[lesson.step.move]]
 san = "c3"
 note = "White supports {d4|the pawn on d4}."
@@ -65,7 +65,7 @@ san = "Bxa6"
 note = "White takes."
 [[lesson.step.move]]
 san = "Nxa6"
-note = "Black's worst piece is gone and White's best minor piece went with it. The knight on a6 can come back to the game through c7 or b8."
+note = "Black's worst piece is gone and White's best minor piece went with it. The knight on a6 can come back to the game through b8, or through c7 once the c-pawn has moved."
 
 [[lesson.step]]
 kind = "your_move"
@@ -206,13 +206,13 @@ san = "Rxa7"
 note = "The rook on the seventh wins a pawn."
 [[lesson.step.move]]
 san = "Rc1+"
-note = "Black's rook uses its own open file. Thanks to h3, this check isn't mate."
+note = "Black's rook uses its own open file. Thanks to the pawn on h3, this check isn't mate."
 [[lesson.step.move]]
 san = "Kh2"
 note = "The king steps into the square {h3|your h-pawn's move} made for it."
 [[lesson.step.move]]
 san = "Rc2"
-note = "Now Black's rook is on White's second rank and wins {b2|the pawn on b2} back. Open files and the seventh rank work for both sides, so get there first."
+note = "Now Black's rook is on White's second rank, where it attacks b2 and f2 and wins a pawn back. Open files and the seventh rank work for both sides, so get there first."
 
 [[lesson.step]]
 kind = "your_move"
@@ -323,7 +323,7 @@ move = "Bf3"
 feedback = "Exactly. Now three pieces attack d5 and only two defend it. Black can't add a defender, so the pawn falls next move."
 [[lesson.step.answer]]
 move = "Bc4"
-feedback = "Good. The bishop adds a third attacker on d5 from the other side. If the pawn runs forward {with d4|one square}, it gets even weaker."
+feedback = "Good. The bishop adds a third attacker on d5 from the other side. If the pawn takes your bishop, your rook takes the rook on d8. If it runs forward {with d4|one square}, it gets even weaker."
 [[lesson.step.wrong]]
 move = "Nxd5"
 feedback = "Too early. With two attackers against two defenders, the side that takes first comes out behind: {after Rxd5 Rxd5 Nxd5|once everything is traded on d5,} you've given a knight and a rook for a pawn and a rook, so you're a knight down for a pawn. Add a third attacker before you take."
@@ -350,7 +350,7 @@ move = "Rc4"
 feedback = "Good. The rook blocks the pawns and gets ready to go after them, and it can swing to a4 against the a-pawn too."
 [[lesson.step.answer]]
 move = "Ne5"
-feedback = "Good. The knight heads for c4 or d3, where it hits c5, and it attacks c6 right away."
+feedback = "Good. The knight heads for d3, where it hits c5, and it attacks c6 right away."
 [[lesson.step.answer]]
 move = "Kf1"
 feedback = "Fine. In an endgame the king attacks weak pawns too; it heads for d3 and c4. The pawns can't run away."
@@ -430,7 +430,7 @@ lead_in = ["O-O"]
 hint = "Your bishop hits h7, your knight can reach g5 and your queen can reach h5. Which Black piece could stop the knight on g5?"
 [[lesson.step.answer]]
 move = "Bxh7+"
-feedback = "Yes. This is the Greek gift. {After Kxh7 Ng5+ your knight can't be taken for free|If the king takes, your knight checks from g5. It can't be taken for free}, because Black's bishop is on b4 instead of e7, and {Qh5|your queen} comes {next|to h5 next} with the threat of mate on h7. Bishop, knight and queen join the attack, and Black has no knight on f6 to defend."
+feedback = "Yes. This is the Greek gift. {After Kxh7 Ng5+ your knight can't be taken for free|If the king takes, your knight checks from g5. It can't be taken for free}, because Black's bishop is on b4, not on e7, and {Qh5|your queen} comes {next|to h5 next} with the threat of mate on h7. Bishop, knight and queen join the attack, and Black has no knight on f6 to defend."
 [[lesson.step.wrong]]
 move = "Ng5"
 feedback = "The right pieces, the wrong order. Black {answers h6 to hit your knight, and your attack stalls. Bxh7+ first, then Ng5+ with check|pushes the h-pawn to hit your knight, and your attack stalls. Take on h7 with the bishop first, then the knight comes to g5 with check}."

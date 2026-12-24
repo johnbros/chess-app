@@ -127,7 +127,7 @@ lead_in = ["b6"]
 hint = "Black's king has no g-pawn in front of it. How many checks do you have?"
 [[lesson.step.answer]]
 move = "Qg5+"
-feedback = "Yes. Black's king has nowhere to hide: {after Kf8 or Kh8 you check on d8 and come back to g5, and if Black blocks with Qg7, Qd8+ Qf8 Qg5+ repeats|if it steps to f8 or h8 you check from d8, then from g5 again, and if Black's queen blocks, the same two checks keep coming}. Perpetual check, a draw."
+feedback = "Yes. Black's king has nowhere to hide: {after Kf8 or Kh8 you check on d8 and come back to g5, and if Black blocks with Qg7, Qd8+ Qf8 Qg5+ goes on, with Qf6+ against Kh8|if it steps to f8 or h8 you check from d8, then from g5 again, and if Black's queen blocks, you keep checking from d8, g5 or f6}. Perpetual check, a draw."
 [[lesson.step.wrong]]
 move = "gxh3"
 feedback = "The rook was bait. {bxa5|The b-pawn} takes your queen, and then you're a queen down."
@@ -211,7 +211,7 @@ feedback = "You leave the rook where Black can take it: {Rxd1 Kxd1, and|the rook
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "Black has a bishop and you have nothing but one pawn. Black's last pawn faces yours. What now?"
+prompt = "Black has a bishop and a pawn, and you have nothing but one pawn. The two pawns attack each other. What now?"
 fen = "8/4k3/8/2b2p2/4P3/5K2/8/8 b - - 0 50"
 lead_in = ["Kf6"]
 hint = "What can a bishop do on its own?"
@@ -582,7 +582,7 @@ move = "Rh4"
 feedback = "Fine. The rook gets out of the corner and is ready to check."
 [[lesson.step.wrong]]
 move = "Kf8"
-feedback = "{Ra8+ Kg7 Rxh8 Kxh8 trades the rooks, and|White's rook checks from a8, and your king has to leave your rook. The rooks come off, and} with your king stuck in the corner, White's king walks the pawn in."
+feedback = "{Ra8+ Kg7 Rxh8 Kxh8 trades the rooks. With|White's rook checks from a8, your king steps to g7 to guard your rook, and the rooks come off. With} your king stuck in the corner, White's king walks the pawn in."
 [[lesson.step.wrong]]
 move = "Rg8"
 feedback = "A passive rook on the back rank. {After Ra8+ Kf7 Rxg8 Kxg8 the rooks are gone|White checks from a8 and trades the rooks}, and the king and pawn ending is lost."

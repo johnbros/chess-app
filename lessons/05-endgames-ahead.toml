@@ -113,7 +113,7 @@ move = "Qf6"
 feedback = "That takes every square from the king, but it isn't check. Black has no legal move, so it's stalemate and a draw."
 [[lesson.step.wrong]]
 move = "Qe2+"
-feedback = "The check lets the king back out to h6 or g5, and the mate is suddenly several moves away instead of two."
+feedback = "The check lets the king back out to h6 or the g-file, and the mate is suddenly several moves away instead of two."
 [[lesson.step.wrong]]
 move = "Qg6+"
 feedback = "The queen gives check from right next to the king, and nothing guards it. {Kxg6|Black's king takes it} and it's a draw."
@@ -336,7 +336,7 @@ move = "Rc6"
 feedback = "Right. Far from the king and still on the sixth rank, so the ladder carries on and mates in three."
 [[lesson.step.answer]]
 move = "Rd6"
-feedback = "Good. Out of the king's reach and still on the sixth rank. {b6 or c6 is a little farther away|Going to b6 or c6 is a little farther away} and mates one move sooner."
+feedback = "Good. Out of the king's reach and still on the sixth rank. On b6 or c6 the rook is a little farther away and mates one move sooner."
 [[lesson.step.answer]]
 move = "Raa6"
 feedback = "That works too: the a-rook now guards the h6 rook along the sixth rank. Moving the h-rook to the far side is a move faster."
@@ -498,7 +498,7 @@ hint = "The black rook is the only thing guarding c8. Can your rook attack it?"
 mate_slack = 2
 [[lesson.step.answer]]
 move = "Rb8"
-feedback = "Exactly. If {Rxb8, cxb8=Q|the rook takes yours, your pawn takes back, becomes a queen and} is mate. Black can check {with Rg8+ first, but after Rxg8+ Kxg8|from g8 first, but when the rooks are traded there} the pawn promotes with mate anyway."
+feedback = "Exactly. If {Rxb8, cxb8=Q|the rook takes yours, your pawn takes back and becomes a queen, and that} is mate. Black can check {with Rg8+ first, but after Rxg8+ Kxg8|from g8 first, but when the rooks are traded there} the pawn promotes with mate anyway."
 [[lesson.step.wrong]]
 move = "Rc1"
 feedback = "Defending the pawn keeps a winning position, but your rook is passive and the win is a long way off. {Rb8 forces a queen|Attacking the rook from b8 forces a new queen} and mate in three."
@@ -679,7 +679,7 @@ arrows = ["a1a5"]
 
 [[lesson.step]]
 kind = "example"
-text = "Three pawns against three, all on the fifth rank. White can force a passed pawn by giving up two of them."
+text = "Three pawns against three, and White's are all on the fifth rank. White can force a passed pawn by giving up two of them."
 fen = "8/k4ppp/8/5PPP/8/8/8/K7 w - - 0 1"
 [[lesson.step.move]]
 san = "g6"

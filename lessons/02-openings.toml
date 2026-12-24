@@ -346,11 +346,11 @@ move = "c6"
 feedback = "Good. You support {d5|your d-pawn} and keep the c8 bishop free to come out."
 [[lesson.step.answer]]
 move = "dxc4"
-feedback = "Fine. You take, but this pawn usually comes back: White {plays e3 and Bxc4|moves the e-pawn and takes it with the bishop}. Use the time to develop, not to hold on to the pawn."
+feedback = "Fine. You take, but this pawn usually comes back: White {plays e3 and Bxc4|moves the e-pawn, and then the bishop takes on c4}. Use the time to develop, not to hold on to the pawn."
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "Black took on c4 and is now holding on to the pawn {with b5|by pushing the b-pawn next to it}. How do you make that cost Black?"
+prompt = "Black took on c4 and is now holding on to the pawn {with b5|by guarding it with the b-pawn}. How do you make that cost Black?"
 fen = "rnbqkbnr/ppp1pppp/8/8/2pP4/4P3/PP3PPP/RNBQKBNR b KQkq - 0 3"
 lead_in = ["b5"]
 hint = "Attack the pawn that holds the extra pawn."
@@ -359,7 +359,7 @@ move = "a4"
 feedback = "Right. The pawn on b5 is the support, so you attack it. Black can't keep both pawns, and every move Black spends on them is a move not spent developing."
 [[lesson.step.answer]]
 move = "Nf3"
-feedback = "Fine. You develop first and leave a4 for next move. Black's queenside pawns aren't going anywhere."
+feedback = "Fine. You develop first and leave {a4|the a-pawn push} for next move. Black's queenside pawns aren't going anywhere."
 
 # ---------------------------------------------------------------------------
 [[lesson]]
@@ -552,7 +552,7 @@ move = "d6"
 feedback = "It keeps {e5|the pawn on e5} defended, but the bishop on c5 is still attacked. {dxc5|White's d-pawn} wins it."
 [[lesson.step.wrong]]
 move = "Nxe4"
-feedback = "Grabbing the pawn leaves your bishop hanging. {dxc5|White's d-pawn} takes it, and your knight on e4 is the next target."
+feedback = "Grabbing the pawn leaves your bishop to {dxc5|White's d-pawn}. Even when your knight takes back on c5, you gave a bishop for two pawns."
 
 [[lesson.step]]
 kind = "your_move"
@@ -623,11 +623,11 @@ san = "e3"
 note = "Opens a path for the other bishop."
 [[lesson.step.move]]
 san = "O-O"
-note = "Black's king is safe. The center is still closed; the game will be decided by who times the next pawn break better, like {Black's ...c5 or ...e5|Black pushing the c-pawn or the e-pawn two squares}."
+note = "Black's king is safe. The center is still closed; the game will be decided by who times the next pawn break better, like {Black's ...c5 or ...e5|Black pushing the c-pawn or the e-pawn up to attack d4}."
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "White's dark-squared bishop left c1 early, and Black's queen now hits b2 and d4. How do you cover both?"
+prompt = "White's dark-squared bishop left c1 early, and Black's queen now hits b2, while the pawn on c5 and the knight press on d4. How do you cover both?"
 fen = "r1bqkbnr/pp2pppp/2n5/2pp4/3P1B2/4PN2/PPP2PPP/RN1QKB1R b KQkq - 2 4"
 lead_in = ["Qb6"]
 hint = "Look for a developing move that guards b2 or makes taking it bad for Black."
@@ -640,7 +640,7 @@ feedback = "Normally a fine move in this setup, but here it leaves {b2|the pawn 
 
 [[lesson.step]]
 kind = "your_move"
-prompt = "White locked the center {with e5|by pushing the e-pawn past yours}. The pawns now point toward your kingside. Where do you strike?"
+prompt = "White locked the center {with e5|by pushing the e-pawn past your d-pawn}. The pawns now point toward your kingside. Where do you strike?"
 fen = "rnbqkbnr/ppp2ppp/4p3/3p4/3PP3/8/PPP2PPP/RNBQKBNR w KQkq - 0 3"
 lead_in = ["e5"]
 hint = "A pawn chain is weakest at its base, the pawn at the back that holds the others up."
@@ -744,7 +744,7 @@ lead_in = ["e5"]
 hint = "In this defense you want White's pawns to come forward, so they can be attacked later."
 [[lesson.step.answer]]
 move = "Nd5"
-feedback = "Right. The knight sits in the center and dares White to chase it with more pawns. Pawns that rush forward get far from home and become targets for your d6 and c5 breaks. This is the Alekhine Defense."
+feedback = "Right. The knight sits in the center and dares White to chase it with more pawns. Pawns that rush forward get far from home and become targets for {your d6 and c5 breaks|your own d-pawn and c-pawn}. This is the Alekhine Defense."
 [[lesson.step.answer]]
 move = "Ng8"
 feedback = "Safe, but you've moved the same knight twice to end up where you started. White's pawn on e5 now gains space for free."
@@ -761,13 +761,13 @@ kind = "your_move"
 prompt = "Your bishop is on g7 and your king is castled. White has a big center. Hit it."
 fen = "rnbq1rk1/ppp1ppbp/3p1np1/8/2PPP3/2N2N2/PP3PPP/R1BQKB1R w KQ - 2 6"
 lead_in = ["Be2"]
-hint = "Your bishop on g7 already aims at d4. Which pawn can join it?"
+hint = "Your bishop on g7 points toward d4, with your own knight in the way for now. Which pawn can hit d4?"
 [[lesson.step.answer]]
 move = "e5"
 feedback = "Right. You strike at d4 with a pawn. If White pushes {d5|past it}, the center locks and you'll attack on the kingside with {f5|your f-pawn}. This is the King's Indian plan."
 [[lesson.step.answer]]
 move = "c5"
-feedback = "Good. You hit d4 from the other side, and your bishop on g7 joins in."
+feedback = "Good. You hit d4 from the other side, and your bishop on g7 joins in once the knight moves."
 [[lesson.step.answer]]
 move = "Nbd7"
 feedback = "Fine. The knight supports {e5|a push of the e-pawn} next move."
