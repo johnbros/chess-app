@@ -7,7 +7,7 @@
 //! different plans, not as a right and a wrong answer.
 
 use serde::{Deserialize, Serialize};
-use shakmaty::{Board, Chess, Color, Move, Position, Rank, Role, Square};
+use shakmaty::{Bitboard, Board, Chess, Color, Move, Position, Rank, Role, Square};
 
 use crate::facts::{PieceKind, parse_uci, value};
 
@@ -50,6 +50,42 @@ pub enum MoveIdea {
     PushFreePawn,
     /// Endgame: the king steps toward the middle of the board.
     ActivateKing,
+    // Quiet moves: nothing is taken, checked or won at once. What the move
+    // does is still read off the board ([`quiet_idea`]).
+    /// Threatens checkmate next move with this piece.
+    ThreatenMate { with: PieceKind },
+    /// They could have attacked two pieces at once with `with`; now they can't.
+    StopFork { with: PieceKind, first: PieceKind, second: PieceKind },
+    /// Opens a line: another piece now threatens an enemy piece.
+    Uncover { target: PieceKind, with: PieceKind },
+    /// Lines up on an enemy piece that can't move without exposing `behind`.
+    Pin { piece: PieceKind, behind: PieceKind },
+    /// A piece that couldn't move without exposing the king now can.
+    Unpin { piece: PieceKind },
+    /// Covers a piece or pawn that is under attack.
+    Guard { piece: PieceKind, square: String, with: PieceKind },
+    /// Offers an even trade.
+    OfferTrade { give: PieceKind, get: PieceKind },
+    /// Steps away from an even trade they were offering.
+    AvoidTrade { piece: PieceKind },
+    /// Stands in front of an enemy pawn no pawn could stop.
+    BlockPawn { with: PieceKind },
+    /// Gets behind or beside a pawn of their own that is running.
+    HelpPawn { with: PieceKind },
+    /// The king leaves the squares where they could check it.
+    AvoidChecks,
+    /// A pawn move gives a king stuck on its first row somewhere to go.
+    KingWayOut,
+    /// The rook goes where no pawn (`half`: no pawn of its own) blocks it.
+    OpenFile { half: bool },
+    /// Newly attacks an enemy piece or pawn.
+    Pressure { target: PieceKind, square: String, with: PieceKind },
+    /// Opens the way out for a bishop that was shut in.
+    LetOut { piece: PieceKind },
+    /// A pawn covers a square an enemy piece could have used.
+    KeepOff { piece: PieceKind, square: String },
+    /// The piece reaches clearly more squares than before.
+    MoreSquares { piece: PieceKind },
     /// None of the above: a piece goes to a better square.
     Improve { piece: PieceKind },
 }
@@ -87,6 +123,23 @@ impl MoveIdea {
             MoveIdea::Center => "center",
             MoveIdea::PushFreePawn => "push_free_pawn",
             MoveIdea::ActivateKing => "activate_king",
+            MoveIdea::ThreatenMate { .. } => "threaten_mate",
+            MoveIdea::StopFork { .. } => "stop_fork",
+            MoveIdea::Uncover { .. } => "uncover",
+            MoveIdea::Pin { .. } => "pin",
+            MoveIdea::Unpin { .. } => "unpin",
+            MoveIdea::Guard { .. } => "guard",
+            MoveIdea::OfferTrade { .. } => "offer_trade",
+            MoveIdea::AvoidTrade { .. } => "avoid_trade",
+            MoveIdea::BlockPawn { .. } => "block_pawn",
+            MoveIdea::HelpPawn { .. } => "help_pawn",
+            MoveIdea::AvoidChecks => "avoid_checks",
+            MoveIdea::KingWayOut => "king_way_out",
+            MoveIdea::OpenFile { .. } => "open_file",
+            MoveIdea::Pressure { .. } => "pressure",
+            MoveIdea::LetOut { .. } => "let_out",
+            MoveIdea::KeepOff { .. } => "keep_off",
+            MoveIdea::MoreSquares { .. } => "more_squares",
             MoveIdea::Improve { .. } => "improve",
         }
     }
@@ -94,6 +147,36 @@ impl MoveIdea {
     /// True for the fallback idea that says little beyond "a better square".
     pub fn is_vague(&self) -> bool {
         matches!(self, MoveIdea::Improve { .. })
+    }
+
+    /// True for what a quiet move does ([`quiet_idea`]): the reason for that
+    /// move, but too small to call a plan of its own or to spell out for
+    /// every move of a line.
+    pub fn is_quiet(&self) -> bool {
+        matches!(
+            self,
+            MoveIdea::StopFork { .. }
+                | MoveIdea::Uncover { .. }
+                | MoveIdea::Pin { .. }
+                | MoveIdea::Unpin { .. }
+                | MoveIdea::Guard { .. }
+                | MoveIdea::OfferTrade { .. }
+                | MoveIdea::AvoidTrade { .. }
+                | MoveIdea::BlockPawn { .. }
+                | MoveIdea::HelpPawn { .. }
+                | MoveIdea::AvoidChecks
+                | MoveIdea::KingWayOut
+                | MoveIdea::OpenFile { .. }
+                | MoveIdea::Pressure { .. }
+                | MoveIdea::LetOut { .. }
+                | MoveIdea::KeepOff { .. }
+                | MoveIdea::MoreSquares { .. }
+        )
+    }
+
+    /// True when the words name a square, which hints leave out.
+    pub fn names_square(&self) -> bool {
+        matches!(self, MoveIdea::Guard { .. } | MoveIdea::Pressure { .. } | MoveIdea::KeepOff { .. })
     }
 
     /// The pieces the idea names, so a checker knows they are involved.
@@ -104,15 +187,33 @@ impl MoveIdea {
             | MoveIdea::Escape { piece: a }
             | MoveIdea::Check { with: a }
             | MoveIdea::Develop { piece: a }
-            | MoveIdea::Improve { piece: a } => vec![*a],
+            | MoveIdea::Improve { piece: a }
+            | MoveIdea::ThreatenMate { with: a }
+            | MoveIdea::Unpin { piece: a }
+            | MoveIdea::AvoidTrade { piece: a }
+            | MoveIdea::LetOut { piece: a }
+            | MoveIdea::KeepOff { piece: a, .. }
+            | MoveIdea::MoreSquares { piece: a } => vec![*a],
             MoveIdea::Trade { give: a, get: b }
             | MoveIdea::GiveUp { give: a, get: b }
             | MoveIdea::WinPiece { piece: a, with: b }
             | MoveIdea::Protect { piece: a, with: b }
-            | MoveIdea::Attack { target: a, with: b } => vec![*a, *b],
+            | MoveIdea::Attack { target: a, with: b }
+            | MoveIdea::Uncover { target: a, with: b }
+            | MoveIdea::Pin { piece: a, behind: b }
+            | MoveIdea::Guard { piece: a, with: b, .. }
+            | MoveIdea::OfferTrade { give: a, get: b }
+            | MoveIdea::Pressure { target: a, with: b, .. } => vec![*a, *b],
+            MoveIdea::StopFork { with, first, second } => vec![*with, *first, *second],
+            MoveIdea::BlockPawn { with } | MoveIdea::HelpPawn { with } => vec![PieceKind::Pawn, *with],
             MoveIdea::PushFreePawn | MoveIdea::Center => vec![PieceKind::Pawn],
-            MoveIdea::Castle => vec![PieceKind::Rook],
-            MoveIdea::Checkmate | MoveIdea::GetOutOfCheck | MoveIdea::StopMate | MoveIdea::ActivateKing => vec![],
+            MoveIdea::Castle | MoveIdea::OpenFile { .. } => vec![PieceKind::Rook],
+            MoveIdea::Checkmate
+            | MoveIdea::GetOutOfCheck
+            | MoveIdea::StopMate
+            | MoveIdea::ActivateKing
+            | MoveIdea::AvoidChecks
+            | MoveIdea::KingWayOut => vec![],
         }
     }
 
@@ -145,6 +246,49 @@ impl MoveIdea {
                 format!("{} {own} pawn closer to becoming a queen, with no pawn of {} to stop it", v("push"), if mine { "theirs" } else { "yours" })
             }
             MoveIdea::ActivateKing => format!("{} {own} king toward the middle, where it helps", v("bring")),
+            MoveIdea::ThreatenMate { with } => format!("{} checkmate next move with {own} {}", v("threaten"), p(with)),
+            MoveIdea::StopFork { with, first, second } if first == second => {
+                format!("{} {other} {} from attacking two of {own} {}s at once", v("stop"), p(with), p(first))
+            }
+            MoveIdea::StopFork { with, first, second } => {
+                format!("{} {other} {} from attacking {own} {} and {} at once", v("stop"), p(with), p(first), p(second))
+            }
+            MoveIdea::Uncover { target, with } => {
+                format!("{} the way for {own} {} to go after {other} {}", v("open"), p(with), p(target))
+            }
+            MoveIdea::Pin { piece, behind: PieceKind::King } => {
+                format!("{} {other} {}, which can't move because {other} king is behind it", v("pin"), p(piece))
+            }
+            MoveIdea::Pin { piece, behind } => {
+                format!("{} {other} {}, which can't move without exposing the {} behind it", v("pin"), p(piece), p(behind))
+            }
+            MoveIdea::Unpin { piece } => {
+                format!("{} {own} {}, which couldn't move without exposing {own} king", v("free"), p(piece))
+            }
+            MoveIdea::Guard { piece, square, with } => {
+                format!("{} {own} {} on {square} with {own} {}", v("guard"), p(piece), if piece == with { format!("other {}", p(with)) } else { p(with).to_owned() })
+            }
+            MoveIdea::OfferTrade { give, get } if give == get => format!("{} to trade {}s", v("offer"), p(give)),
+            MoveIdea::OfferTrade { give, get } => {
+                format!("{} to trade {own} {} for {other} {}", v("offer"), p(give), p(get))
+            }
+            MoveIdea::AvoidTrade { piece } => format!("{} {own} {} instead of letting it be traded", v("keep"), p(piece)),
+            MoveIdea::BlockPawn { with } => {
+                format!("{} {other} pawn from getting closer to the last row, with {own} {} in its way", v("stop"), p(with))
+            }
+            MoveIdea::HelpPawn { with } => {
+                format!("{} {own} pawn toward the last row with {own} {}", v("help"), p(with))
+            }
+            MoveIdea::AvoidChecks => format!("{} {own} king to a square where {} can't check it", v("bring"), if mine { "they" } else { "you" }),
+            MoveIdea::KingWayOut => format!("{} {own} king a way out, so it can't get trapped on the back row", v("give")),
+            MoveIdea::OpenFile { half: false } => format!("{} {own} rook on an open file, with no pawns in its way", v("put")),
+            MoveIdea::OpenFile { half: true } => format!("{} {own} rook on a file where none of {own} pawns block it", v("put")),
+            MoveIdea::Pressure { target, square, with } => {
+                format!("{} pressure on {other} {} on {square} with {own} {}", v("put"), p(target), p(with))
+            }
+            MoveIdea::LetOut { piece } => format!("{} the way for {own} {} to come out", v("open"), p(piece)),
+            MoveIdea::KeepOff { piece, square } => format!("{} {other} {} from coming to {square}", v("stop"), p(piece)),
+            MoveIdea::MoreSquares { piece } => format!("{} {own} {} to where it reaches more of the board", v("move"), p(piece)),
             MoveIdea::Improve { piece: PieceKind::Pawn } => format!("{} a pawn forward", v("push")),
             MoveIdea::Improve { piece } => format!("{} {own} {} to a better square", v("move"), p(piece)),
         }
@@ -168,6 +312,15 @@ fn conjugate(verb: &str, form: VerbForm) -> String {
         "bring" => ("brings", "bringing"),
         "push" => ("pushes", "pushing"),
         "stop" => ("stops", "stopping"),
+        "threaten" => ("threatens", "threatening"),
+        "open" => ("opens", "opening"),
+        "pin" => ("pins", "pinning"),
+        "free" => ("frees", "freeing"),
+        "guard" => ("guards", "guarding"),
+        "offer" => ("offers", "offering"),
+        "keep" => ("keeps", "keeping"),
+        "help" => ("helps", "helping"),
+        "put" => ("puts", "putting"),
         _ => ("moves", "moving"),
     };
     match form {
@@ -222,6 +375,9 @@ pub fn move_idea(pos: &Chess, mv: Move, line: &[String], previous: Option<Move>)
     }
     if pos.clone().swap_turn().is_ok_and(|p| mates_in_one(&p)) && !mates_in_one(&after) {
         return MoveIdea::StopMate;
+    }
+    if let Some(with) = new_mate_threat(pos, &after) {
+        return MoveIdea::ThreatenMate { with };
     }
 
     let (before_board, after_board) = (pos.board(), after.board());
@@ -288,7 +444,291 @@ pub fn move_idea(pos: &Chess, mv: Move, line: &[String], previous: Option<Move>)
     {
         return MoveIdea::ActivateKing;
     }
-    MoveIdea::Improve { piece: role.into() }
+    quiet_idea(pos, mv, &after).unwrap_or(MoveIdea::Improve { piece: role.into() })
+}
+
+/// What a quiet move does, for one that takes nothing, gives no check and
+/// has none of the bigger ideas: the first of these that the board shows,
+/// the more pressing ones first. Each is true of the position whatever the
+/// engine's line, so it can be said as it is.
+fn quiet_idea(pos: &Chess, mv: Move, after: &Chess) -> Option<MoveIdea> {
+    let me = pos.turn();
+    let (from, to, role) = (mv.from()?, mv.to(), mv.role());
+    let (old, new) = (pos.board(), after.board());
+    let kind = |sq: Square, b: &Board| b.role_at(sq).map(PieceKind::from);
+    let safe = !in_danger(new, to, me);
+    // The same position with the opponent to move: what they could do.
+    let theirs = pos.clone().swap_turn().ok();
+
+    // They had a square to attack two pieces from, and now they have none.
+    if let Some(f) = theirs.as_ref().and_then(|p| safe_fork(p, me))
+        && safe_fork(after, me).is_none()
+    {
+        return Some(f);
+    }
+    // Another piece's line opens onto something it can win.
+    let uncovered = new
+        .by_color(!me)
+        .into_iter()
+        .filter(|&sq| in_danger(new, sq, !me) && !in_danger(old, sq, !me))
+        .filter_map(|sq| {
+            let fresh = new.attacks_to(sq, me, new.occupied()) & !old.attacks_to(sq, me, old.occupied());
+            let with = fresh.into_iter().find(|&a| a != to)?;
+            Some((new.role_at(sq)?, new.role_at(with)?))
+        })
+        .filter(|(target, _)| !matches!(target, Role::King | Role::Pawn))
+        .max_by_key(|(target, _)| value(*target));
+    if let Some((target, with)) = uncovered {
+        return Some(MoveIdea::Uncover { target: target.into(), with: with.into() });
+    }
+    if safe
+        && let Some((piece, behind)) = pin_from(new, to, me)
+        && pin_from(old, from, me).is_none()
+    {
+        return Some(MoveIdea::Pin { piece: piece.into(), behind: behind.into() });
+    }
+    let freed = (old.by_color(me) & new.by_color(me))
+        .into_iter()
+        .filter(|&sq| pinned_to_king(old, sq, me) && !pinned_to_king(new, sq, me))
+        .filter_map(|sq| new.role_at(sq))
+        .filter(|&r| r != Role::Pawn)
+        .max_by_key(|&r| value(r));
+    if let Some(piece) = freed {
+        return Some(MoveIdea::Unpin { piece: piece.into() });
+    }
+
+    // Pawns under attack: moved out of it, or covered.
+    if role == Role::Pawn && in_danger(old, from, me) && safe {
+        return Some(MoveIdea::Escape { piece: PieceKind::Pawn });
+    }
+    // What the moved piece reaches now and didn't before.
+    let reach = new.attacks_from(to) & !old.attacks_from(from);
+    let covers = |needed: bool| {
+        (reach & new.by_color(me) & old.by_color(me))
+            .into_iter()
+            .filter(|&sq| new.role_at(sq).is_some_and(|r| r != Role::King))
+            .filter(|&sq| {
+                let attackers = old.attacks_to(sq, !me, old.occupied()).count();
+                let guards = old.attacks_to(sq, me, old.occupied()).count();
+                if needed { attackers > 0 && guards == 0 } else { attackers > 0 && guards <= attackers }
+            })
+            // Still attacked, so the cover matters.
+            .filter(|&sq| new.attacks_to(sq, !me, new.occupied()).any())
+            .max_by_key(|&sq| new.role_at(sq).map_or(0, value))
+    };
+    let guard = |sq: Square| {
+        Some(MoveIdea::Guard { piece: kind(sq, new)?, square: sq.to_string(), with: role.into() })
+    };
+    if let Some(sq) = covers(true).filter(|_| safe) {
+        return guard(sq);
+    }
+
+    let same_worth = |b: &Board, sq: Square| {
+        // An enemy piece worth the same that attacks `sq` and can be taken from it.
+        (b.attacks_to(sq, !me, b.occupied()) & b.attacks_from(sq))
+            .into_iter()
+            .filter_map(|a| b.role_at(a))
+            .find(|&r| r != Role::King && value(r) == value(role))
+    };
+    if !matches!(role, Role::Pawn | Role::King) {
+        if safe && let Some(get) = same_worth(new, to) {
+            return Some(MoveIdea::OfferTrade { give: role.into(), get: get.into() });
+        }
+        if same_worth(old, from).is_some() && !new.attacks_to(to, !me, new.occupied()).any() {
+            return Some(MoveIdea::AvoidTrade { piece: role.into() });
+        }
+    }
+
+    // Pawns on the run, theirs and ours.
+    let ahead = |sq: Square, color: Color| sq.offset(if color == Color::White { 8 } else { -8 });
+    if crate::facts::phase(pos) != crate::facts::Phase::Opening && role != Role::Pawn {
+        let runs = |b: &Board, c: Color| {
+            let pawns = (b.pawns() & b.by_color(c)).into_iter();
+            pawns.filter(|&p| is_free_pawn(b, p, c)).collect::<Vec<_>>()
+        };
+        if runs(new, !me).into_iter().any(|p| ahead(p, !me) == Some(to)) && safe {
+            return Some(MoveIdea::BlockPawn { with: role.into() });
+        }
+        let helps = |b: &Board, at: Square, p: Square| match role {
+            Role::King => at.distance(p) <= 1,
+            Role::Rook | Role::Queen => {
+                let behind = if me == Color::White { at.rank() < p.rank() } else { at.rank() > p.rank() };
+                at.file() == p.file() && behind && b.attacks_from(at).contains(p)
+            }
+            _ => false,
+        };
+        let endgame = crate::facts::phase(pos) == crate::facts::Phase::Endgame;
+        if endgame && runs(new, me).into_iter().any(|p| helps(new, to, p) && !helps(old, from, p)) {
+            return Some(MoveIdea::HelpPawn { with: role.into() });
+        }
+    }
+
+    if role == Role::King
+        && let Some(p) = &theirs
+        && has_check(p)
+        && !has_check(after)
+    {
+        return Some(MoveIdea::AvoidChecks);
+    }
+    if role == Role::Pawn
+        && crate::facts::phase(pos) != crate::facts::Phase::Opening
+        && (new.by_color(!me) & (new.rooks() | new.queens())).any()
+        && stuck_on_first_row(old, me)
+        && !stuck_on_first_row(new, me)
+    {
+        return Some(MoveIdea::KingWayOut);
+    }
+    if role == Role::Rook && from.file() != to.file() {
+        let on = |f: shakmaty::File, c: Color| (new.pawns() & new.by_color(c)).into_iter().any(|p| p.file() == f);
+        if !on(to.file(), me) && (on(from.file(), me) || (!on(to.file(), !me) && on(from.file(), !me))) {
+            return Some(MoveIdea::OpenFile { half: on(to.file(), !me) });
+        }
+    }
+    let pressed = (reach & new.by_color(!me))
+        .into_iter()
+        // A pawn does its work even where it can be taken, as in a gambit.
+        .filter(|_| safe || role == Role::Pawn)
+        .filter_map(|sq| Some((sq, new.role_at(sq)?)))
+        .filter(|&(sq, r)| {
+            let mine = new.attacks_to(sq, me, new.occupied()).count();
+            let guards = new.attacks_to(sq, !me, new.occupied()).count();
+            r != Role::King && (value(r) >= value(role) || mine >= guards)
+        })
+        .max_by_key(|&(sq, r)| (in_danger(new, sq, !me), value(r)));
+    if let Some((sq, target)) = pressed {
+        return Some(MoveIdea::Pressure { target: target.into(), square: sq.to_string(), with: role.into() });
+    }
+    if let Some(sq) = covers(false).filter(|_| safe) {
+        return guard(sq);
+    }
+
+    let squares = |b: &Board, sq: Square| (b.attacks_from(sq) & !b.by_color(me)).count();
+    let let_out = (new.bishops() & new.by_color(me) & old.bishops())
+        .into_iter()
+        .find(|&b| b.rank() == home_rank(me) && squares(old, b) <= 2 && squares(new, b) >= squares(old, b) + 2);
+    if let_out.is_some() {
+        return Some(MoveIdea::LetOut { piece: PieceKind::Bishop });
+    }
+    if role == Role::Pawn {
+        // A square one of their knights or bishops could have used to
+        // bother a piece, now covered by the pawn.
+        let covered = new.attacks_from(to) & !old.attacks_from(from);
+        let kept = theirs.as_ref().and_then(|p| {
+            p.legal_moves()
+                .iter()
+                .filter(|m| matches!(m.role(), Role::Knight | Role::Bishop) && !m.is_capture() && covered.contains(m.to()))
+                .find(|&&m| {
+                    let mut q = p.clone();
+                    q.play_unchecked(m);
+                    let b = q.board();
+                    !in_danger(b, m.to(), !me)
+                        && (b.attacks_from(m.to()) & b.by_color(me) & !b.pawns()).any()
+                })
+                .map(|m| MoveIdea::KeepOff { piece: m.role().into(), square: m.to().to_string() })
+        });
+        if kept.is_some() {
+            return kept;
+        }
+    } else if role != Role::King && safe && squares(new, to) >= squares(old, from) + 2 {
+        return Some(MoveIdea::MoreSquares { piece: role.into() });
+    }
+    None
+}
+
+/// The piece that gives checkmate next move after `after`, when the mover
+/// had no checkmate before and the opponent isn't in check.
+fn new_mate_threat(pos: &Chess, after: &Chess) -> Option<PieceKind> {
+    let again = after.clone().swap_turn().ok()?;
+    if mates_in_one(pos) {
+        return None;
+    }
+    again
+        .legal_moves()
+        .iter()
+        .find(|&&m| {
+            let mut p = again.clone();
+            p.play_unchecked(m);
+            p.is_checkmate()
+        })
+        .map(|m| m.role().into())
+}
+
+/// A move of the side to move in `pos` that attacks two of `victim`'s
+/// pieces (knight or bigger, or the king) at once from a square where it
+/// can't be taken for less, as the idea of stopping it.
+fn safe_fork(pos: &Chess, victim: Color) -> Option<MoveIdea> {
+    if pos.is_check() {
+        return None;
+    }
+    pos.legal_moves()
+        .iter()
+        .filter(|m| !m.is_capture() && !m.is_castle() && m.role() != Role::King)
+        .filter_map(|&m| {
+            let mut p = pos.clone();
+            p.play_unchecked(m);
+            let (by, targets) = crate::facts::fork(&p, m.to(), victim)?;
+            let mut hit: Vec<PieceKind> = targets.iter().map(|t| t.piece).filter(|&k| k != PieceKind::Pawn).collect();
+            if hit.len() < 2 || in_danger(p.board(), m.to(), !victim) {
+                return None;
+            }
+            hit.sort_by_key(|&k| std::cmp::Reverse(crate::facts::kind_value(k)));
+            Some((crate::facts::kind_value(hit[1]), MoveIdea::StopFork { with: by.piece, first: hit[0], second: hit[1] }))
+        })
+        .max_by_key(|(worth, _)| *worth)
+        .map(|(_, idea)| idea)
+}
+
+/// The enemy piece that the bishop, rook or queen on `sq` holds in place,
+/// and what stands behind it: the king, or a piece worth more than both.
+fn pin_from(board: &Board, sq: Square, color: Color) -> Option<(Role, Role)> {
+    let role = board.role_at(sq)?;
+    if !matches!(role, Role::Bishop | Role::Rook | Role::Queen) {
+        return None;
+    }
+    let direct = board.attacks_from(sq);
+    (direct & board.by_color(!color))
+        .into_iter()
+        .filter_map(|x| {
+            let held = board.role_at(x)?;
+            if matches!(held, Role::King | Role::Pawn) || board.attacks_from(x).contains(sq) {
+                return None;
+            }
+            let piece = board.piece_at(sq)?;
+            let through = shakmaty::attacks::attacks(sq, piece, board.occupied().without(x));
+            let behind = (through & !direct & board.by_color(!color))
+                .into_iter()
+                .filter_map(|y| board.role_at(y))
+                .find(|&y| y == Role::King || (value(y) > value(held) && value(y) > value(role)))?;
+            Some((held, behind))
+        })
+        .max_by_key(|&(held, behind)| (value(behind), value(held)))
+}
+
+/// Taking the piece off `sq` would leave its own king attacked.
+fn pinned_to_king(board: &Board, sq: Square, color: Color) -> bool {
+    let Some(king) = board.king_of(color).filter(|&k| k != sq) else { return false };
+    let occupied = board.occupied();
+    let now = board.attacks_to(king, !color, occupied);
+    (board.attacks_to(king, !color, occupied.without(sq)) & !now).any()
+}
+
+/// The side to move can give a check.
+fn has_check(pos: &Chess) -> bool {
+    pos.legal_moves().iter().any(|&m| {
+        let mut p = pos.clone();
+        p.play_unchecked(m);
+        p.is_check()
+    })
+}
+
+/// The king is on its first row, behind its own pieces, with no safe square
+/// in front of it.
+fn stuck_on_first_row(board: &Board, color: Color) -> bool {
+    let Some(king) = board.king_of(color).filter(|k| k.rank() == home_rank(color)) else { return false };
+    let front = shakmaty::attacks::king_attacks(king) & !Bitboard::from(king.rank());
+    !front.into_iter().any(|sq| {
+        !board.by_color(color).contains(sq) && board.attacks_to(sq, !color, board.occupied()).is_empty()
+    })
 }
 
 /// The idea of a move given as UCI or SAN, with the line after it (UCI or
@@ -410,7 +850,7 @@ mod tests {
         assert_eq!(idea(fen, "Bxc6", &["a6"]), MoveIdea::WinPiece { piece: PieceKind::Knight, with: PieceKind::Bishop });
         // Knight attacks an undefended rook.
         let fen = "4k3/8/8/8/8/8/r7/4K1N1 w - - 0 30";
-        assert_eq!(idea(fen, "Ne2", &[]), MoveIdea::Improve { piece: PieceKind::Knight });
+        assert_eq!(idea(fen, "Ne2", &[]), MoveIdea::MoreSquares { piece: PieceKind::Knight });
         let fen = "4k3/8/8/8/8/2r5/8/4K1N1 w - - 0 30";
         assert_eq!(idea(fen, "Ne2", &[]), MoveIdea::Attack { target: PieceKind::Rook, with: PieceKind::Knight });
     }
@@ -441,5 +881,109 @@ mod tests {
         let fen = "8/8/4k3/8/1P6/8/8/K7 w - - 0 40";
         assert_eq!(idea(fen, "Kb2", &[]), MoveIdea::ActivateKing);
         assert_eq!(idea(fen, "b5", &[]), MoveIdea::PushFreePawn);
+    }
+
+    #[test]
+    fn quiet_moves_say_what_they_do() {
+        use PieceKind::*;
+        let on = |s: &str| s.to_owned();
+        // Real positions from beginners' games, most of them.
+        for (fen, mv, want, words) in [
+            (
+                "r2qk2r/ppp2ppp/2np1n2/b3p3/2BPP3/2P2Q1P/P4PP1/RNB2RK1 w kq - 1 10",
+                "Bb5",
+                MoveIdea::Pin { piece: Knight, behind: King },
+                "pin their knight, which can't move because their king is behind it",
+            ),
+            (
+                "r1b1q3/ppp2pkp/2n3p1/3p4/3P4/2N2N2/PPP2PPP/R2Q2K1 b - - 1 14",
+                "Bg4",
+                MoveIdea::Pin { piece: Knight, behind: Queen },
+                "pin their knight, which can't move without exposing the queen behind it",
+            ),
+            (
+                "2k4r/2p1q1p1/p1nrpn1p/1pp5/4PP2/2NPQ2B/PPP4P/2KR3R b - - 2 18",
+                "Rdd8",
+                MoveIdea::StopFork { with: Pawn, first: Rook, second: Knight },
+                "stop their pawn from attacking your rook and knight at once",
+            ),
+            (
+                "3r3r/2p2kpp/p4n2/1pb5/8/5P2/PPP3PP/RNB1R2K b - - 4 17",
+                "Rhe8",
+                MoveIdea::ThreatenMate { with: Rook },
+                "threaten checkmate next move with your rook",
+            ),
+            (
+                "1q1k1b1r/r2P1pp1/p1n1p2p/2N1P2P/1p3P2/4B3/PP2N2P/R2Q1RK1 w - - 1 25",
+                "Nb3",
+                MoveIdea::Uncover { target: Rook, with: Bishop },
+                "open the way for your bishop to go after their rook",
+            ),
+            (
+                "8/R7/2pk2r1/4p3/2P5/1P1P2N1/P5K1/8 w - - 0 43",
+                "Kf2",
+                MoveIdea::Unpin { piece: Knight },
+                "free your knight, which couldn't move without exposing your king",
+            ),
+            (
+                "r1b1k2r/pppp1ppp/2n2q2/8/7P/8/PPPPPPPN/R1BQKB2 w Qkq - 0 9",
+                "g3",
+                MoveIdea::Guard { piece: Pawn, square: on("h4"), with: Pawn },
+                "guard your pawn on h4 with your other pawn",
+            ),
+            (
+                "6k1/5p1p/2Bb4/p1p5/P1Pp1P2/6P1/r6P/3R2K1 w - - 0 27",
+                "Rb1",
+                MoveIdea::OpenFile { half: false },
+                "put your rook on an open file, with no pawns in its way",
+            ),
+            (
+                "rn1q1rk1/ppp2ppp/3p1n2/2b2Q2/8/2NB4/PPP3PP/R1B2R1K b - - 3 12",
+                "Qd7",
+                MoveIdea::OfferTrade { give: Queen, get: Queen },
+                "offer to trade queens",
+            ),
+            (
+                "rnbq1rk1/pp2ppbp/3p1np1/2p5/3P1B2/4P1P1/PPP1NPBP/RN1QK2R w KQ - 0 7",
+                "h3",
+                MoveIdea::KeepOff { piece: Bishop, square: on("g4") },
+                "stop their bishop from coming to g4",
+            ),
+            (
+                "r1bqk1nr/pppp1ppp/2n5/2b1p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",
+                "d3",
+                MoveIdea::LetOut { piece: Bishop },
+                "open the way for your bishop to come out",
+            ),
+            (
+                "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+                "f4",
+                MoveIdea::Pressure { target: Pawn, square: on("e5"), with: Pawn },
+                "put pressure on their pawn on e5 with your pawn",
+            ),
+            (
+                "8/3kP3/3B3p/5N1P/8/8/PP5P/6K1 b - - 2 51",
+                "Ke8",
+                MoveIdea::BlockPawn { with: King },
+                "stop their pawn from getting closer to the last row, with your king in its way",
+            ),
+            (
+                "3r2k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 30",
+                "h3",
+                MoveIdea::KingWayOut,
+                "give your king a way out, so it can't get trapped on the back row",
+            ),
+        ] {
+            let got = idea(fen, mv, &[]);
+            assert_eq!(got, want, "{mv} in {fen}");
+            assert_eq!(got.phrase(true, VerbForm::Base), words);
+            assert!(!got.is_vague());
+            // Every verb is known in the other forms ("moves" is what an
+            // unknown one falls back to).
+            assert!(!got.phrase(false, VerbForm::Third).starts_with("moves"), "{got:?}");
+            assert!(!got.phrase(false, VerbForm::Gerund).starts_with("moving"), "{got:?}");
+        }
+        // In the opening a pawn move isn't about the back row.
+        assert_ne!(idea(START, "e3", &[]), MoveIdea::KingWayOut);
     }
 }

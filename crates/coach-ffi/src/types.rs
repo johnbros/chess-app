@@ -379,6 +379,40 @@ pub enum MoveIdea {
     PushFreePawn,
     /// Endgame: the king steps toward the middle.
     ActivateKing,
+    /// Threatens checkmate next move.
+    ThreatenMate { with: PieceKind },
+    /// They could have attacked two pieces at once, and now can't.
+    StopFork { with: PieceKind, first: PieceKind, second: PieceKind },
+    /// Opens a line for another piece to go after an enemy piece.
+    Uncover { target: PieceKind, with: PieceKind },
+    /// Holds an enemy piece in place in front of a bigger one.
+    Pin { piece: PieceKind, behind: PieceKind },
+    /// Frees a piece that was held in place in front of the king.
+    Unpin { piece: PieceKind },
+    /// Covers a piece or pawn that is under attack.
+    Guard { piece: PieceKind, square: String, with: PieceKind },
+    /// Offers an even trade.
+    OfferTrade { give: PieceKind, get: PieceKind },
+    /// Steps away from an even trade.
+    AvoidTrade { piece: PieceKind },
+    /// Stands in front of an enemy pawn no pawn could stop.
+    BlockPawn { with: PieceKind },
+    /// Supports a pawn no enemy pawn can stop.
+    HelpPawn { with: PieceKind },
+    /// The king goes where they can't check it.
+    AvoidChecks,
+    /// Gives a king stuck on its first row somewhere to go.
+    KingWayOut,
+    /// A rook goes where no pawn (`half`: none of its own) is in its way.
+    OpenFile { half: bool },
+    /// Newly attacks an enemy piece or pawn.
+    Pressure { target: PieceKind, square: String, with: PieceKind },
+    /// Opens the way out for a bishop.
+    LetOut { piece: PieceKind },
+    /// A pawn covers a square an enemy piece could have used.
+    KeepOff { piece: PieceKind, square: String },
+    /// The piece reaches clearly more squares than before.
+    MoreSquares { piece: PieceKind },
     /// None of the above: a piece goes to a better square.
     Improve { piece: PieceKind },
 }
@@ -403,6 +437,23 @@ impl From<ci::MoveIdea> for MoveIdea {
             ci::MoveIdea::Center => MoveIdea::Center,
             ci::MoveIdea::PushFreePawn => MoveIdea::PushFreePawn,
             ci::MoveIdea::ActivateKing => MoveIdea::ActivateKing,
+            ci::MoveIdea::ThreatenMate { with } => MoveIdea::ThreatenMate { with: with.into() },
+            ci::MoveIdea::StopFork { with, first, second } => MoveIdea::StopFork { with: with.into(), first: first.into(), second: second.into() },
+            ci::MoveIdea::Uncover { target, with } => MoveIdea::Uncover { target: target.into(), with: with.into() },
+            ci::MoveIdea::Pin { piece, behind } => MoveIdea::Pin { piece: piece.into(), behind: behind.into() },
+            ci::MoveIdea::Unpin { piece } => MoveIdea::Unpin { piece: piece.into() },
+            ci::MoveIdea::Guard { piece, square, with } => MoveIdea::Guard { piece: piece.into(), square, with: with.into() },
+            ci::MoveIdea::OfferTrade { give, get } => MoveIdea::OfferTrade { give: give.into(), get: get.into() },
+            ci::MoveIdea::AvoidTrade { piece } => MoveIdea::AvoidTrade { piece: piece.into() },
+            ci::MoveIdea::BlockPawn { with } => MoveIdea::BlockPawn { with: with.into() },
+            ci::MoveIdea::HelpPawn { with } => MoveIdea::HelpPawn { with: with.into() },
+            ci::MoveIdea::AvoidChecks => MoveIdea::AvoidChecks,
+            ci::MoveIdea::KingWayOut => MoveIdea::KingWayOut,
+            ci::MoveIdea::OpenFile { half } => MoveIdea::OpenFile { half },
+            ci::MoveIdea::Pressure { target, square, with } => MoveIdea::Pressure { target: target.into(), square, with: with.into() },
+            ci::MoveIdea::LetOut { piece } => MoveIdea::LetOut { piece: piece.into() },
+            ci::MoveIdea::KeepOff { piece, square } => MoveIdea::KeepOff { piece: piece.into(), square },
+            ci::MoveIdea::MoreSquares { piece } => MoveIdea::MoreSquares { piece: piece.into() },
             ci::MoveIdea::Improve { piece } => MoveIdea::Improve { piece: piece.into() },
         }
     }
@@ -428,6 +479,23 @@ impl From<MoveIdea> for ci::MoveIdea {
             MoveIdea::Center => ci::MoveIdea::Center,
             MoveIdea::PushFreePawn => ci::MoveIdea::PushFreePawn,
             MoveIdea::ActivateKing => ci::MoveIdea::ActivateKing,
+            MoveIdea::ThreatenMate { with } => ci::MoveIdea::ThreatenMate { with: with.into() },
+            MoveIdea::StopFork { with, first, second } => ci::MoveIdea::StopFork { with: with.into(), first: first.into(), second: second.into() },
+            MoveIdea::Uncover { target, with } => ci::MoveIdea::Uncover { target: target.into(), with: with.into() },
+            MoveIdea::Pin { piece, behind } => ci::MoveIdea::Pin { piece: piece.into(), behind: behind.into() },
+            MoveIdea::Unpin { piece } => ci::MoveIdea::Unpin { piece: piece.into() },
+            MoveIdea::Guard { piece, square, with } => ci::MoveIdea::Guard { piece: piece.into(), square, with: with.into() },
+            MoveIdea::OfferTrade { give, get } => ci::MoveIdea::OfferTrade { give: give.into(), get: get.into() },
+            MoveIdea::AvoidTrade { piece } => ci::MoveIdea::AvoidTrade { piece: piece.into() },
+            MoveIdea::BlockPawn { with } => ci::MoveIdea::BlockPawn { with: with.into() },
+            MoveIdea::HelpPawn { with } => ci::MoveIdea::HelpPawn { with: with.into() },
+            MoveIdea::AvoidChecks => ci::MoveIdea::AvoidChecks,
+            MoveIdea::KingWayOut => ci::MoveIdea::KingWayOut,
+            MoveIdea::OpenFile { half } => ci::MoveIdea::OpenFile { half },
+            MoveIdea::Pressure { target, square, with } => ci::MoveIdea::Pressure { target: target.into(), square, with: with.into() },
+            MoveIdea::LetOut { piece } => ci::MoveIdea::LetOut { piece: piece.into() },
+            MoveIdea::KeepOff { piece, square } => ci::MoveIdea::KeepOff { piece: piece.into(), square },
+            MoveIdea::MoreSquares { piece } => ci::MoveIdea::MoreSquares { piece: piece.into() },
             MoveIdea::Improve { piece } => ci::MoveIdea::Improve { piece: piece.into() },
         }
     }

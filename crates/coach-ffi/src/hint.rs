@@ -50,6 +50,33 @@ impl From<ThreatKind> for chi::ThreatKind {
     }
 }
 
+/// How the player's own last move let a threat in.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum Opened {
+    /// The piece that moved was the only one protecting the piece in danger.
+    LeftGuard { piece: PieceKind },
+    /// The piece that moved stood between the attacker and its target.
+    OpenedLine { piece: PieceKind },
+}
+
+impl From<chi::Opened> for Opened {
+    fn from(o: chi::Opened) -> Self {
+        match o {
+            chi::Opened::LeftGuard { piece } => Opened::LeftGuard { piece: piece.into() },
+            chi::Opened::OpenedLine { piece } => Opened::OpenedLine { piece: piece.into() },
+        }
+    }
+}
+
+impl From<Opened> for chi::Opened {
+    fn from(o: Opened) -> Self {
+        match o {
+            Opened::LeftGuard { piece } => chi::Opened::LeftGuard { piece: piece.into() },
+            Opened::OpenedLine { piece } => chi::Opened::OpenedLine { piece: piece.into() },
+        }
+    }
+}
+
 /// Everything a hint may say, from the engine and Maia. Field for field as
 /// in `coach_core::hint::HintRequest`.
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
@@ -78,6 +105,9 @@ pub struct HintRequest {
     pub attackers: Vec<PieceOn>,
     /// The player's pieces in danger, where they stand now.
     pub targets: Vec<PieceOn>,
+    /// Set when the player's own last move let the threat in.
+    #[uniffi(default = None)]
+    pub opened: Option<Opened>,
     /// The player's best move (UCI): never shown, only checked against.
     pub avoid: Option<String>,
 }
@@ -101,6 +131,7 @@ impl From<chi::HintRequest> for HintRequest {
             won: r.won.into_iter().map(Into::into).collect(),
             attackers: r.attackers.into_iter().map(Into::into).collect(),
             targets: r.targets.into_iter().map(Into::into).collect(),
+            opened: r.opened.map(Into::into),
             avoid: r.avoid,
         }
     }
@@ -125,6 +156,7 @@ impl From<HintRequest> for chi::HintRequest {
             won: r.won.into_iter().map(Into::into).collect(),
             attackers: r.attackers.into_iter().map(Into::into).collect(),
             targets: r.targets.into_iter().map(Into::into).collect(),
+            opened: r.opened.map(Into::into),
             avoid: r.avoid,
         }
     }
@@ -232,6 +264,7 @@ mod tests {
                 piece: PieceKind::Bishop,
                 square: "b5".into(),
             }],
+            opened: Some(Opened::LeftGuard { piece: PieceKind::Knight }),
             avoid: Some("b5c6".into()),
         }
     }

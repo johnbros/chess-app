@@ -26,6 +26,8 @@ use crate::explain;
 use crate::facts::{self, PieceKind, PieceOn, parse_uci};
 use crate::game::{self, Side};
 use crate::human::{HumanModel, chance_words};
+use crate::review::centipawns;
+use crate::story;
 use crate::ideas::{self, MoveIdea, VerbForm};
 use crate::words::{self, Form};
 
@@ -49,6 +51,25 @@ pub enum ThreatKind {
     Strong,
     /// Nothing real is threatened.
     Nothing,
+}
+
+/// How the player's own last move let a threat in.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Opened {
+    /// The piece that moved was the only one protecting the piece in danger.
+    LeftGuard { piece: PieceKind },
+    /// The piece that moved stood between the attacker and its target.
+    OpenedLine { piece: PieceKind },
+}
+
+impl Opened {
+    /// The player's piece that moved.
+    pub fn piece(self) -> PieceKind {
+        match self {
+            Opened::LeftGuard { piece } | Opened::OpenedLine { piece } => piece,
+        }
+    }
 }
 
 /// Everything a hint may say, worked out by the engine and Maia.
@@ -86,6 +107,9 @@ pub struct HintRequest {
     /// The player's pieces in danger, where they stand now (the king for a
     /// checkmate or a check).
     pub targets: Vec<PieceOn>,
+    /// Set when the threat is there because of the player's own last move.
+    #[serde(default)]
+    pub opened: Option<Opened>,
     /// The player's best move (UCI). Never shown, never put in a prompt:
     /// only the checker and the deeper hint's squares read it.
     pub avoid: Option<String>,
@@ -119,7 +143,20 @@ pub struct HintOptions {
     /// A rise in their winning chances (0 to 1) that counts as a strong
     /// move even when it wins nothing.
     pub swing: f64,
+    /// Centipawns a threat to win material must gain them over the player
+    /// moving first, when the engine's line wins it back later on. A pawn
+    /// that is simply left to take is a threat even if a long line regains
+    /// it.
+    pub gain_cp: i32,
 }
+
+/// A threat that only the engine points out, or that a long line wins back,
+/// counts when it lands within this many plies: something the player can be
+/// shown, not a long manoeuvre.
+const SOON: usize = 5;
+/// How many of the engine's own choices for the opponent are looked at
+/// besides Maia's.
+const ENGINE_CHOICES: u32 = 3;
 
 impl Default for HintOptions {
     fn default() -> Self {
@@ -129,6 +166,7 @@ impl Default for HintOptions {
             min_chance: 0.02,
             max_searches: 8,
             swing: 0.25,
+            gain_cp: 60,
         }
     }
 }
@@ -146,6 +184,14 @@ struct Found {
 impl Found {
     fn is_real(&self, opts: &HintOptions) -> bool {
         self.mate_in.is_some() || self.swing.net >= 1 || self.rise >= opts.swing
+    }
+
+    /// It lands within [`SOON`] plies.
+    fn is_soon(&self) -> bool {
+        match self.mate_in {
+            Some(n) => 2 * n as usize <= SOON + 1,
+            None => self.swing.net >= 1 && self.swing.plies <= SOON,
+        }
     }
 
     /// Bigger threats count more than likelier small ones.
@@ -199,6 +245,7 @@ pub fn hint_request(
         won: Vec::new(),
         attackers: Vec::new(),
         targets: Vec::new(),
+        opened: None,
         avoid,
     };
     if pos.legal_moves().is_empty() {
@@ -222,23 +269,28 @@ pub fn hint_request(
         return Ok(r);
     }
     // Their chances as things stand, the player moving first.
-    let base = now.best().map_or(0.5, |l| l.score.flip().win_chance());
+    let base = now.best().map_or(Score::Cp(0), |l| l.score.flip());
 
     let mut best: Option<Found> = None;
-    for (mv, chance) in candidates(history, &swapped, bot_level, engine, model, opts)? {
+    for (mv, chance, engine_only) in candidates(history, &swapped, bot_level, engine, model, opts)? {
         let found = weigh(&swapped, mv, chance, base, engine, opts)?;
+        if engine_only && !found.is_soon() {
+            continue;
+        }
         if found.is_real(opts) && best.as_ref().is_none_or(|b| found.weight() > b.weight()) {
             best = Some(found);
         }
     }
     let Some(f) = best else { return Ok(r) };
     describe(&mut r, pos, &swapped, f);
+    r.opened = opened_by_last_move(history, &r);
     Ok(r)
 }
 
 /// The opponent's moves worth checking: Maia's likeliest at the bot's
 /// level, then any capture of a piece in danger and any checkmate in one,
-/// so a threat a model misses is still found.
+/// then the engine's own first choices, so a threat a model misses is still
+/// found. The last value marks those engine moves.
 fn candidates(
     history: &[Chess],
     swapped: &Chess,
@@ -246,9 +298,9 @@ fn candidates(
     engine: &mut dyn Engine,
     model: &HumanModel,
     opts: &HintOptions,
-) -> Result<Vec<(Move, f32)>, EngineError> {
+) -> Result<Vec<(Move, f32, bool)>, EngineError> {
     let me = !swapped.turn();
-    let mut out: Vec<(Move, f32)> = Vec::new();
+    let mut out: Vec<(Move, f32, bool)> = Vec::new();
     let probs: Vec<(Move, f32)> = if model.is_empty() {
         // No Maia: the engine's top moves stand in, as equally likely.
         let a = engine.analyse(&game::fen(swapped), &opts.limits, 3)?;
@@ -269,7 +321,7 @@ fn candidates(
         .filter(|(_, p)| *p >= opts.min_chance)
         .take(opts.candidates)
     {
-        out.push((m, p));
+        out.push((m, p, false));
     }
     let chance_of = |m: Move| probs.iter().find(|(x, _)| *x == m).map_or(0.0, |(_, p)| *p);
     let board = swapped.board();
@@ -277,7 +329,7 @@ fn candidates(
         if out.len() >= opts.max_searches {
             break;
         }
-        if out.iter().any(|(x, _)| *x == m) {
+        if out.iter().any(|(x, ..)| *x == m) {
             continue;
         }
         let takes_loose =
@@ -285,7 +337,17 @@ fn candidates(
         let mut after = swapped.clone();
         after.play_unchecked(m);
         if takes_loose || after.is_checkmate() {
-            out.push((m, chance_of(m)));
+            out.push((m, chance_of(m), false));
+        }
+    }
+    // A quiet move Maia wouldn't expect can still be what the player's last
+    // move let in: ask the engine once what it would play for them.
+    if !model.is_empty() {
+        let a = engine.analyse(&game::fen(swapped), &opts.limits, ENGINE_CHOICES)?;
+        for m in a.lines.iter().filter_map(|l| parse_uci(swapped, l.pv.first()?)) {
+            if !out.iter().any(|(x, ..)| *x == m) {
+                out.push((m, chance_of(m), true));
+            }
         }
     }
     Ok(out)
@@ -296,7 +358,7 @@ fn weigh(
     swapped: &Chess,
     mv: Move,
     chance: f32,
-    base: f64,
+    base: Score,
     engine: &mut dyn Engine,
     opts: &HintOptions,
 ) -> Result<Found, EngineError> {
@@ -332,8 +394,23 @@ fn weigh(
         Score::Mate(n) if n < 0 => Some((-n) as u32 + 1),
         _ => None,
     };
-    let swing = facts::material_swing(swapped, &line, them);
-    let rise = reply.score.flip().win_chance() - base;
+    let mut swing = facts::material_swing(swapped, &line, them);
+    let theirs = reply.score.flip();
+    let rise = theirs.win_chance() - base.win_chance();
+    // The engine agrees it gains them something, but the line wins it back
+    // later on: a piece simply left to take is still a threat, and so is
+    // material gone by the first point where the line settles.
+    if swing.net < 1 && centipawns(theirs) - centipawns(base) >= opts.gain_cp {
+        let board = swapped.board();
+        let free = mv.capture().filter(|_| board.attacks_to(mv.to(), !them, board.occupied()).is_empty());
+        let s = story::settle_line(swapped, &line, them);
+        if let Some(victim) = free {
+            swing =
+                facts::Swing { net: facts::value(victim), lost: Vec::new(), won: vec![victim.into()], plies: 1 };
+        } else if s.settled() && s.value() >= 1 && s.mated.is_none() && s.uci.len() <= SOON {
+            swing = facts::Swing { net: s.value(), lost: s.lost, won: s.won, plies: s.uci.len() };
+        }
+    }
     Ok(Found {
         mv,
         chance,
@@ -360,7 +437,17 @@ fn describe(r: &mut HintRequest, pos: &Chess, swapped: &Chess, f: Found) {
     r.idea = Some(idea.clone());
     r.mate_in = f.mate_in;
     r.pawns = f.swing.net.max(0);
+    // Pieces swapped off on the way aren't won: "a pawn", not "your knight",
+    // when knights are traded and a pawn falls.
     r.won = f.swing.won.clone();
+    for lost in &f.swing.lost {
+        if let Some(i) = r.won.iter().position(|w| facts::kind_value(*w) == facts::kind_value(*lost)) {
+            r.won.remove(i);
+        }
+    }
+    if r.won.is_empty() {
+        r.won = f.swing.won.clone();
+    }
     r.attackers =
         f.mv.from()
             .and_then(|sq| piece_on(board, sq))
@@ -412,6 +499,10 @@ fn describe(r: &mut HintRequest, pos: &Chess, swapped: &Chess, f: Found) {
             }
             p.play_unchecked(m);
         }
+        // Point at what falls, not at what is only traded.
+        if r.targets.iter().any(|t| r.won.contains(&t.piece)) {
+            r.targets.retain(|t| r.won.contains(&t.piece));
+        }
         if r.targets.is_empty() {
             r.targets = in_reach();
         }
@@ -419,6 +510,43 @@ fn describe(r: &mut HintRequest, pos: &Chess, swapped: &Chess, f: Found) {
         r.kind = ThreatKind::Strong;
         r.targets = in_reach();
     }
+}
+
+/// How the player's last move let the threat in: their piece in danger was
+/// protected by nothing but the piece that moved, or that piece was in the
+/// attacker's way. Read off the board before that move. None when the
+/// threat was there already or the opponent's own move made it.
+fn opened_by_last_move(history: &[Chess], r: &HintRequest) -> Option<Opened> {
+    let [.., before, _, now] = history else { return None };
+    let me = now.turn();
+    if before.turn() != me {
+        return None;
+    }
+    let (old, new) = (before.board(), now.board());
+    let swapped = now.clone().swap_turn().ok()?;
+    let threat = parse_uci(&swapped, r.threat_move.as_deref()?)?;
+    let (from, to) = (threat.from()?, threat.to());
+    // Only a direct capture of a piece that stood there all along, by a
+    // piece that did too.
+    if !threat.is_capture() || old.piece_at(to) != new.piece_at(to) || old.piece_at(from) != new.piece_at(from) {
+        return None;
+    }
+    // The player's piece that moved: gone from its square, and on another.
+    let moved = (old.by_color(me) & !new.by_color(me)).into_iter().find(|&sq| {
+        old.role_at(sq).is_some_and(|role| {
+            (new.by_color(me) & new.by_role(role) & !old.by_color(me)).any()
+        })
+    })?;
+    let piece = PieceKind::from(old.role_at(moved)?);
+    let guards = old.attacks_to(to, me, old.occupied());
+    if guards == moved.into() && new.attacks_to(to, me, new.occupied()).is_empty() {
+        return Some(Opened::LeftGuard { piece });
+    }
+    let reached = old.attacks_from(from).contains(to);
+    if !reached && new.attacks_from(from).contains(to) && shakmaty::attacks::between(from, to).contains(moved) {
+        return Some(Opened::OpenedLine { piece });
+    }
+    None
 }
 
 fn piece_on(board: &Board, sq: Square) -> Option<PieceOn> {
@@ -513,17 +641,34 @@ pub fn template_hint(r: &HintRequest) -> Hint {
                             .any()
                     });
                     let name = t.piece.name();
+                    // The player's own last move let it in: say so.
+                    let since = match r.opened {
+                        Some(Opened::LeftGuard { piece }) if piece == t.piece => {
+                            format!("nothing protects it since your other {} moved", piece.name())
+                        }
+                        Some(Opened::LeftGuard { piece }) => {
+                            format!("nothing protects it since your {} moved", piece.name())
+                        }
+                        _ => "nothing protects it".to_owned(),
+                    };
+                    let way = match r.opened {
+                        Some(Opened::OpenedLine { piece }) => {
+                            let other = if piece == t.piece { "other " } else { "" };
+                            format!(" now that your {other}{} is out of the way", piece.name())
+                        }
+                        _ => String::new(),
+                    };
                     if facts::value(m.role()) < facts::value(victim) {
                         format!(
-                            "Your {name} is in danger: their {attacker} can take it, and your {name} is worth more."
+                            "Your {name} is in danger: their {attacker} can take it{way}, and your {name} is worth more."
                         )
                     } else if !defended {
                         format!(
-                            "Your {name} is in danger: their {attacker} can take it, and nothing protects it."
+                            "Your {name} is in danger: their {attacker} can take it{way}, and {since}."
                         )
                     } else {
                         format!(
-                            "Your {name} is in danger: their {attacker} is lined up to take it."
+                            "Your {name} is in danger: their {attacker} is lined up to take it{way}."
                         )
                     }
                 }
@@ -562,7 +707,7 @@ pub fn template_hint(r: &HintRequest) -> Hint {
             (text, Some(look))
         }
         ThreatKind::Strong => {
-            let text = match r.idea.as_ref().filter(|i| !i.is_vague()) {
+            let text = match r.idea.as_ref().filter(|i| !i.is_vague() && !i.names_square()) {
                 Some(i) => format!(
                     "Watch out: they want to {}.",
                     i.phrase(false, VerbForm::Base)
@@ -694,13 +839,23 @@ pub fn hint_prompt(r: &HintRequest) -> HintPrompt {
             p.push_str(&format!("- In all they would come out {} ahead.\n", explain::material(r.pawns)));
         }
         ThreatKind::Strong => {
-            if let Some(i) = r.idea.as_ref().filter(|i| !i.is_vague()) {
+            if let Some(i) = r.idea.as_ref().filter(|i| !i.is_vague() && !i.names_square()) {
                 p.push_str(&format!("- The idea: it {}.\n", i.phrase(false, VerbForm::Third)));
             }
             p.push_str("- It would make their position much better.\n");
         }
         ThreatKind::InCheck => p.push_str("- The player is in check.\n"),
         ThreatKind::Nothing => p.push_str("- Nothing is threatened right now.\n"),
+    }
+    match r.opened {
+        Some(Opened::LeftGuard { piece }) => p.push_str(&format!(
+            "- Your {} was the only piece protecting it, and it has just moved away.\n",
+            piece.name()
+        )),
+        Some(Opened::OpenedLine { piece }) => {
+            p.push_str(&format!("- Your {} was in the way until it moved.\n", piece.name()))
+        }
+        None => {}
     }
     if let Some(c) = r.chance.filter(|_| r.threat_move.is_some()) {
         p.push_str(&format!(
@@ -877,6 +1032,7 @@ fn involved_pieces(r: &HintRequest) -> Vec<PieceKind> {
         .chain(&r.targets)
         .for_each(|p| add(p.piece));
     r.won.iter().for_each(|k| add(*k));
+    r.opened.iter().for_each(|o| add(o.piece()));
     if let Some(i) = &r.idea {
         i.pieces().into_iter().for_each(&mut add);
         if matches!(i, MoveIdea::PushFreePawn | MoveIdea::Promote { .. }) {
@@ -896,13 +1052,8 @@ fn involved_pieces(r: &HintRequest) -> Vec<PieceKind> {
             add(c.into());
         }
     }
-    // "a rook's worth" / "a queen's worth" of material.
-    if r.pawns == 5 {
-        add(PieceKind::Rook);
-    }
-    if r.pawns >= 8 {
-        add(PieceKind::Queen);
-    }
+    // "two pawns ahead", "a rook's worth".
+    explain::material_names(r.pawns).into_iter().for_each(&mut add);
     out
 }
 
@@ -1117,6 +1268,73 @@ mod tests {
     }
 
     #[test]
+    fn a_threat_the_players_own_last_move_let_in() {
+        // Black's bishop left c8, where it guarded b7, and White castled:
+        // the queen can take the pawn. The engine's long line wins pawns
+        // back, which used to hide the threat.
+        let h = [
+            "r1bq2kr/ppp3pp/8/3pN3/1Q1Pn3/8/PP3PPP/RN2K2R b KQ - 0 12",
+            "r2q2kr/ppp3pp/8/3pNb2/1Q1Pn3/8/PP3PPP/RN2K2R w KQ - 1 13",
+            "r2q2kr/ppp3pp/8/3pNb2/1Q1Pn3/8/PP3PPP/RN3RK1 b - - 2 13",
+        ]
+        .map(|f| game::parse_fen(f).unwrap());
+        let b7 = PieceOn { piece: PieceKind::Pawn, square: "b7".into() };
+        for model in [HumanModel::new(), model()] {
+            let (r, hint) = ask(&h, &model);
+            assert_eq!(r.kind, ThreatKind::Material, "{r:?}");
+            assert_eq!(r.targets, vec![b7.clone()]);
+            assert_eq!(r.opened, Some(Opened::LeftGuard { piece: PieceKind::Bishop }));
+            assert_eq!(
+                hint.text,
+                "Your pawn is in danger: their queen can take it, and nothing protects it since your bishop moved."
+            );
+            assert!(hint_prompt(&r).prompt.contains("Your bishop was the only piece protecting it"));
+        }
+        // Without the move before, the threat is the same and nothing is
+        // said of a last move.
+        let (r, hint) = ask(&h[2..], &HumanModel::new());
+        assert_eq!(r.opened, None);
+        assert!(hint.text.ends_with("and nothing protects it."), "{}", hint.text);
+    }
+
+    #[test]
+    fn a_line_the_players_own_last_move_opened() {
+        // White's knight left c3, between the bishop on b4 and the rook on
+        // e1, and Black pushed a pawn.
+        let h = [
+            "5k2/7p/8/8/1b6/2N5/8/4R1K1 w - - 0 30",
+            "5k2/7p/8/8/Nb6/8/8/4R1K1 b - - 1 30",
+            "5k2/8/8/7p/Nb6/8/8/4R1K1 w - - 0 31",
+        ]
+        .map(|f| game::parse_fen(f).unwrap());
+        let (r, hint) = ask(&h, &HumanModel::new());
+        assert_eq!(r.opened, Some(Opened::OpenedLine { piece: PieceKind::Knight }));
+        assert_eq!(
+            hint.text,
+            "Your rook is in danger: their bishop can take it now that your knight is out of the way, and your rook is worth more."
+        );
+    }
+
+    #[test]
+    fn pieces_traded_on_the_way_are_not_the_threat() {
+        // Knights come off and a pawn falls: a pawn is what they win.
+        let swing = facts::Swing {
+            net: 1,
+            lost: vec![PieceKind::Knight],
+            won: vec![PieceKind::Knight, PieceKind::Pawn],
+            plies: 3,
+        };
+        let pos = game::parse_fen("r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2").unwrap();
+        let swapped = pos.clone().swap_turn().unwrap();
+        let mv = parse_uci(&swapped, "f3e5").unwrap();
+        let (mut r, _) = ask(std::slice::from_ref(&pos), &HumanModel::new());
+        let line = vec!["f3e5".to_owned(), "c6e5".to_owned()];
+        describe(&mut r, &pos, &swapped, Found { mv, chance: 0.5, line, mate_in: None, swing, rise: 0.1 });
+        assert_eq!(r.won, vec![PieceKind::Pawn]);
+        assert_eq!(r.targets, vec![PieceOn { piece: PieceKind::Pawn, square: "e5".into() }]);
+    }
+
+    #[test]
     fn a_checkmate_threat() {
         // 1.e4 e5 2.Bc4 Nc6 3.Qh5, Black to move: Qxf7 is checkmate.
         let h = history(&["e4", "e5", "Bc4", "Nc6", "Qh5"]);
@@ -1286,6 +1504,7 @@ mod tests {
                 piece: PieceKind::Bishop,
                 square: "b5".into(),
             }],
+            opened: None,
             avoid: Some("b5c6".into()),
         };
         assert_eq!(hint_squares(&r), vec!["b5".to_owned(), "a6".to_owned()]);
