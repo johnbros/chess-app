@@ -5,8 +5,10 @@
 //! move), asks Maia what a player at the bot's level would likely play
 //! there, and has the engine check which of those moves really win
 //! something: checkmate, material, or a big swing. The most likely real
-//! threat, with bigger threats counting more, goes into one plain sentence;
-//! a deeper hint points at the pieces to look at.
+//! threat, with bigger threats counting more, is looked at again more deeply,
+//! and the next one when it falls away: a coach that cries wolf teaches bad
+//! habits. What is left goes into one plain sentence; a deeper hint points at
+//! the pieces to look at.
 //!
 //! The player's own best move is worked out too, only so that nothing
 //! shown can give it away: [`check_hint`] rejects wording that names it,
@@ -137,6 +139,11 @@ pub struct HintOptions {
     pub candidates: usize,
     /// Maia moves less likely than this are left out.
     pub min_chance: f32,
+    /// How hard to look again at a threat before warning of it.
+    pub confirm: SearchLimits,
+    /// Threats looked at again, the weightiest first, before the hint says
+    /// that nothing is threatened.
+    pub max_confirms: usize,
     /// Most searches in all (Maia's moves, then captures of pieces in
     /// danger and checkmates in one).
     pub max_searches: usize,
@@ -160,11 +167,29 @@ const ENGINE_CHOICES: u32 = 3;
 /// With this many centipawns between the sides, a pawn that a long line wins
 /// back isn't worth a warning.
 const DECIDED_CP: i32 = 500;
+/// Centipawns a trade must gain them to be a strong move: the pieces come
+/// out level, but they are better off by a pawn's worth.
+const TRADE_CP: i32 = 100;
+
+/// Scores past this, checkmates included, all count as this much, so that
+/// putting off a checkmate doesn't look like winning a queen.
+const MOST_CP: i32 = 1500;
+
+fn capped(score: Score) -> i32 {
+    centipawns(score).clamp(-MOST_CP, MOST_CP)
+}
+
+/// The game is as good as won for one side, from its score.
+fn is_decided(score: Score) -> bool {
+    capped(score).abs() >= DECIDED_CP
+}
 
 impl Default for HintOptions {
     fn default() -> Self {
         HintOptions {
             limits: SearchLimits::depth(10),
+            confirm: SearchLimits::depth(12),
+            max_confirms: 4,
             candidates: 5,
             min_chance: 0.02,
             max_searches: 8,
@@ -184,11 +209,24 @@ struct Found {
     rise: f64,
     /// Centipawns it gains them over the player moving first.
     gain: i32,
+    /// The player's best move takes the piece that would make it. Then much
+    /// of the gain is only that piece getting away.
+    hunted: bool,
 }
 
 impl Found {
     fn is_real(&self, opts: &HintOptions) -> bool {
-        self.mate_in.is_some() || self.swing.net >= 1 || self.rise >= opts.swing
+        self.mate_in.is_some() || self.swing.net >= 1 || self.is_strong(opts)
+    }
+
+    /// Much better for them without coming out ahead in pieces: a big swing,
+    /// or a trade that is worth a pawn or more to them, as when two pieces
+    /// are attacked at once. Not when the player's best move is to take the
+    /// piece that would do it: then it is only getting away, and naming it
+    /// would point at that move. Queens coming off is only a trade.
+    fn is_strong(&self, opts: &HintOptions) -> bool {
+        let queens = self.mv.role() == Role::Queen && self.mv.capture() == Some(Role::Queen);
+        !self.hunted && (self.rise >= opts.swing || (self.mv.is_capture() && !queens && self.gain >= TRADE_CP))
     }
 
     /// It lands within [`SOON`] plies.
@@ -205,6 +243,23 @@ impl Found {
         self.mate_in.is_some() || self.gain >= opts.gain_cp * self.swing.net.clamp(1, 3)
     }
 
+    /// Enough to warn of: a checkmate, a big swing, or material that the
+    /// engine agrees is worth having. In a decided game (`base` is their
+    /// score before it) even a whole piece moves the score by little, so
+    /// there it is enough that they take something, or queen a pawn, and
+    /// keep it.
+    fn holds(&self, base: Score, opts: &HintOptions) -> bool {
+        let material = self.swing.net >= 1
+            && if !is_decided(base) {
+                self.pays(opts)
+            } else if self.mv.is_capture() || self.mv.is_promotion() {
+                self.gain >= -opts.gain_cp
+            } else {
+                self.gain >= opts.gain_cp
+            };
+        self.mate_in.is_some() || material || self.is_strong(opts)
+    }
+
     /// Bigger threats count more than likelier small ones.
     fn weight(&self) -> f32 {
         let size = if self.mate_in.is_some() {
@@ -219,8 +274,9 @@ impl Found {
 }
 
 /// What the opponent is trying to do in the last position of `history`
-/// (the player to move). Searches once for the player's best move, then
-/// once for each of the opponent's likely moves after a null move.
+/// (the player to move). Searches once for the player's best move, once for
+/// each of the opponent's likely moves after a null move, and again, more
+/// deeply, for the threat it is about to name.
 pub fn hint_request(
     history: &[Chess],
     bot_level: u16,
@@ -257,7 +313,7 @@ pub fn hint_request(
         attackers: Vec::new(),
         targets: Vec::new(),
         opened: None,
-        avoid,
+        avoid: avoid.clone(),
     };
     if pos.legal_moves().is_empty() {
         return Ok(r);
@@ -282,17 +338,20 @@ pub fn hint_request(
     // Their chances as things stand, the player moving first.
     let base = now.best().map_or(Score::Cp(0), |l| l.score.flip());
 
-    let mut best: Option<Found> = None;
+    // Where the player's best move lands: on one of their pieces, it takes it.
+    let hunted = avoid.as_deref().and_then(|u| parse_uci(pos, u)).map(|m| m.to());
+    let mut threats: Vec<Found> = Vec::new();
     for (mv, chance, engine_only) in candidates(history, &swapped, bot_level, engine, model, opts)? {
-        let found = weigh(&swapped, mv, chance, base, engine, opts)?;
-        if engine_only && !(found.is_soon() && found.pays(opts)) {
+        let mut found = weigh(&swapped, mv, chance, base, engine, &opts.limits, opts)?;
+        found.hunted = hunted.is_some() && hunted == mv.from();
+        if engine_only && !(found.is_soon() && found.holds(base, opts)) {
             continue;
         }
-        if found.is_real(opts) && best.as_ref().is_none_or(|b| found.weight() > b.weight()) {
-            best = Some(found);
+        if found.is_real(opts) {
+            threats.push(found);
         }
     }
-    let Some(f) = best else { return Ok(r) };
+    let Some(f) = confirm(pos, &swapped, threats, engine, opts)? else { return Ok(r) };
     describe(&mut r, pos, &swapped, f);
     r.opened = opened_by_last_move(history, &r);
     Ok(r)
@@ -364,6 +423,48 @@ fn candidates(
     Ok(out)
 }
 
+/// The weightiest threat that is still there on a deeper look. A shallow
+/// line often stops halfway through a trade, or wins something only because
+/// the player answers badly: warning of that teaches them to see ghosts. The
+/// next one is tried when a threat falls away, so that dropping a false one
+/// never hides a real one behind "nothing's threatened".
+fn confirm(
+    pos: &Chess,
+    swapped: &Chess,
+    mut threats: Vec<Found>,
+    engine: &mut dyn Engine,
+    opts: &HintOptions,
+) -> Result<Option<Found>, EngineError> {
+    // Checkmate on the board comes before anything and needs no second look.
+    if let Some(i) = threats.iter().position(|t| t.mate_in == Some(1)) {
+        return Ok(Some(threats.swap_remove(i)));
+    }
+    // Stable, so the first found stays first among equals. The last look goes
+    // to the threat that gains them the most of those left over: one that
+    // players at the bot's level rarely see would never get its turn.
+    threats.sort_by(|a, b| b.weight().total_cmp(&a.weight()));
+    if threats.len() > opts.max_confirms {
+        let rest = threats.split_off(opts.max_confirms.saturating_sub(1));
+        threats.extend(rest.into_iter().max_by_key(|t| t.gain));
+    }
+    let mut base: Option<Score> = None;
+    for t in threats {
+        let base = match base {
+            Some(b) => b,
+            None => {
+                let a = engine.analyse(&game::fen(pos), &opts.confirm, 1)?;
+                *base.insert(a.best().map_or(Score::Cp(0), |l| l.score.flip()))
+            }
+        };
+        let mut again = weigh(swapped, t.mv, t.chance, base, engine, &opts.confirm, opts)?;
+        again.hunted = t.hunted;
+        if again.holds(base, opts) {
+            return Ok(Some(again));
+        }
+    }
+    Ok(None)
+}
+
 /// What `mv` would do for them, checked by the engine.
 fn weigh(
     swapped: &Chess,
@@ -371,6 +472,7 @@ fn weigh(
     chance: f32,
     base: Score,
     engine: &mut dyn Engine,
+    limits: &SearchLimits,
     opts: &HintOptions,
 ) -> Result<Found, EngineError> {
     let them = swapped.turn();
@@ -386,9 +488,10 @@ fn weigh(
             swing: facts::Swing::default(),
             rise: 1.0,
             gain: 0,
+            hunted: false,
         });
     }
-    let a = engine.analyse(&game::fen(&after), &opts.limits, 1)?;
+    let a = engine.analyse(&game::fen(&after), limits, 1)?;
     let Some(reply) = a.best() else {
         // Stalemate: nothing for them.
         return Ok(Found {
@@ -399,9 +502,23 @@ fn weigh(
             swing: facts::Swing::default(),
             rise: 0.0,
             gain: 0,
+            hunted: false,
         });
     };
     line.extend(reply.pv.iter().cloned());
+    // They take something and are checkmated for it: that wins nothing.
+    if matches!(reply.score, Score::Mate(n) if n > 0) {
+        return Ok(Found {
+            mv,
+            chance,
+            line,
+            mate_in: None,
+            swing: facts::Swing::default(),
+            rise: 0.0,
+            gain: 0,
+            hunted: false,
+        });
+    }
     // The score is the player's: a mate against them is negative.
     let mate_in = match reply.score {
         Score::Mate(n) if n < 0 => Some((-n) as u32 + 1),
@@ -410,7 +527,7 @@ fn weigh(
     let mut swing = facts::material_swing(swapped, &line, them);
     let theirs = reply.score.flip();
     let rise = theirs.win_chance() - base.win_chance();
-    let gain = centipawns(theirs) - centipawns(base);
+    let gain = capped(theirs) - capped(base);
     // The engine agrees it gains them something, but the line wins it back
     // later on: material gone by the first point where the line settles is
     // still a threat, and so is a piece simply left to take. Not when the
@@ -434,8 +551,7 @@ fn weigh(
                 plies: 1,
             })
         };
-        let decided = centipawns(base).abs() >= DECIDED_CP;
-        if let Some(f) = found.filter(|f| f.net >= if decided { 2 } else { 1 }) {
+        if let Some(f) = found.filter(|f| f.net >= if is_decided(base) { 2 } else { 1 }) {
             swing = f;
         }
     }
@@ -447,6 +563,7 @@ fn weigh(
         swing,
         rise,
         gain,
+        hunted: false,
     })
 }
 
@@ -772,8 +889,11 @@ pub fn template_hint(r: &HintRequest) -> Hint {
 /// square, and something they do to the player. A move that stops the player's
 /// own chance stays "a strong move", since saying what it stops would hand the
 /// player their best move.
+///
+/// Nor is "win your pawn" said of a move that comes out level.
 fn spoken_idea(r: &HintRequest) -> Option<&MoveIdea> {
-    r.idea.as_ref().filter(|i| !i.is_vague() && !i.names_square() && !i.is_defensive())
+    let wins = |i: &MoveIdea| matches!(i, MoveIdea::WinPiece { .. });
+    r.idea.as_ref().filter(|i| !i.is_vague() && !i.names_square() && !i.is_defensive() && !wins(i))
 }
 
 /// The squares the deeper hint marks: the player's pieces in danger and the
@@ -879,7 +999,7 @@ pub fn hint_prompt(r: &HintRequest) -> HintPrompt {
             if let Some(i) = spoken_idea(r) {
                 p.push_str(&format!("- The idea: it {}.\n", i.phrase(false, VerbForm::Third)));
             }
-            p.push_str("- It would make their position much better.\n");
+            p.push_str("- It would leave them clearly better off.\n");
         }
         ThreatKind::InCheck => p.push_str("- The player is in check.\n"),
         ThreatKind::Nothing => p.push_str("- Nothing is threatened right now.\n"),
@@ -1305,6 +1425,146 @@ mod tests {
         }
     }
 
+    /// [`Material`], but the shallow look sees a ghost: `line` stops halfway
+    /// through a trade, so it seems to win something. The deeper look
+    /// doesn't see it.
+    struct Ghost {
+        line: Vec<&'static str>,
+        deep_looks: u32,
+    }
+
+    impl Engine for Ghost {
+        fn name(&self) -> String {
+            "ghost".into()
+        }
+        fn analyse(&mut self, fen: &str, limits: &SearchLimits, multipv: u32) -> Result<Analysis, EngineError> {
+            let mut real = Material.analyse(fen, limits, multipv)?;
+            if *limits == HintOptions::default().confirm {
+                self.deep_looks += 1;
+                return Ok(real);
+            }
+            let line = |from: usize, cp: i32| EngineLine {
+                rank: 1,
+                depth: 10,
+                score: Score::Cp(cp),
+                pv: self.line[from..].iter().map(|u| (*u).to_owned()).collect(),
+                wdl: None,
+            };
+            let pos = game::parse_fen(fen).unwrap();
+            // The bot's choices, the ghost first, or the answer to it.
+            if multipv > 1 {
+                real.lines.insert(0, line(0, 100));
+            } else if parse_uci(&pos, self.line[1]).is_some() && pos.board().piece_at(Square::F6).is_some() {
+                real.lines = vec![line(1, -100)];
+            }
+            Ok(real)
+        }
+    }
+
+    #[test]
+    fn a_threat_that_a_deeper_look_does_not_see_is_dropped() {
+        // ...Nf6 and ...Nxe4 looks like a pawn won, but the knight on c3
+        // takes back. Nothing else is threatened.
+        let h = history(&["e4", "e5", "Nf3", "Nc6", "Nc3", "d6"]);
+        let ghost = || Ghost { line: vec!["g8f6", "a2a3", "f6e4"], deep_looks: 0 };
+        let hint = |h: &[Chess], e: &mut Ghost, o: &HintOptions| hint_request(h, 800, None, e, &HumanModel::new(), o).unwrap();
+        // Looking again no harder than the first time, the ghost is a warning.
+        let same = HintOptions { confirm: HintOptions::default().limits, ..Default::default() };
+        let r = hint(&h, &mut ghost(), &same);
+        assert_eq!((r.kind, r.threat_move.as_deref()), (ThreatKind::Material, Some("g8f6")));
+        let mut e = ghost();
+        let r = hint(&h, &mut e, &HintOptions::default());
+        assert_eq!(r.kind, ThreatKind::Nothing, "{r:?}");
+        assert_eq!(e.deep_looks, 2, "the position and the ghost, no more");
+        assert!(template_hint(&r).text.starts_with("Nothing's threatened"));
+
+        // With a real threat behind the ghost, that is what the hint says.
+        let h = history(&["e4", "e5", "Nc3", "Nc6", "Bb5", "a6"]);
+        let r = hint(&h, &mut ghost(), &HintOptions::default());
+        assert_eq!((r.kind, r.threat_move.as_deref()), (ThreatKind::Material, Some("a6b5")), "{r:?}");
+    }
+
+    #[test]
+    fn taking_something_and_being_checkmated_for_it_is_no_threat() {
+        // Black's queen can take the rook on h2, and Qe6 is checkmate.
+        let h = from_fen("5b1r/5Q2/8/3Bk1pp/5N2/1PP1B1qP/7R/3R1K2 w - - 2 30");
+        let (r, _) = ask(&h, &HumanModel::new());
+        assert_ne!(r.threat_move.as_deref(), Some("g3h2"), "{r:?}");
+    }
+
+    fn found(fen: &str, uci: &str, net: i32, gain: i32) -> Found {
+        let pos = game::parse_fen(fen).unwrap();
+        let swing = facts::Swing { net, ..Default::default() };
+        let mv = parse_uci(&pos, uci).unwrap();
+        Found { mv, chance: 0.5, line: Vec::new(), mate_in: None, swing, rise: 0.05, gain, hunted: false }
+    }
+
+    #[test]
+    fn what_holds_up_on_the_deeper_look() {
+        let opts = HintOptions::default();
+        let (even, won) = (Score::Cp(30), Score::Cp(700));
+        // The king takes a loose pawn. In an even game the engine has to
+        // agree that it's worth having; in a decided one the score hardly
+        // moves, and the pawn is gone all the same.
+        let pawn = |gain| found("8/p3b3/8/1K6/8/1PPk4/8/r7 b - - 0 1", "d3c3", 1, gain);
+        assert!(pawn(80).holds(even, &opts) && !pawn(10).holds(even, &opts));
+        assert!(pawn(10).holds(won, &opts) && !pawn(-200).holds(won, &opts));
+        // So is a new queen.
+        assert!(found("8/7P/8/8/8/3P4/PP4k1/2K5 w - - 0 1", "h7h8q", 8, 0).holds(won, &opts));
+        // A win further on always needs the engine's word, and more of it
+        // the more it claims to win.
+        let later = |net, gain| found("4k3/8/2n5/8/8/8/3P4/4K3 b - - 0 1", "c6b4", net, gain);
+        assert!(!later(1, 10).holds(even, &opts) && !later(1, 10).holds(won, &opts));
+        assert!(later(1, 70).holds(even, &opts) && !later(9, 70).holds(even, &opts));
+        // Level in pieces but a pawn better off: a strong move, when it
+        // takes something. Queens coming off isn't one, nor is a piece
+        // getting away from the player's best move.
+        let trade = |gain| found("4k3/8/2n5/4N3/8/8/8/4K3 b - - 0 1", "c6e5", 0, gain);
+        assert!(trade(150).holds(even, &opts) && !trade(60).holds(even, &opts));
+        assert!(!Found { hunted: true, ..trade(150) }.holds(even, &opts));
+        assert!(!found("4k3/8/2q5/8/4Q3/8/8/4K3 b - - 0 1", "c6e4", 0, 150).holds(even, &opts));
+        // Putting off a checkmate isn't winning a queen's worth.
+        assert_eq!(capped(Score::Mate(-4)), capped(Score::Cp(-1600)));
+    }
+
+    #[test]
+    fn a_pawn_about_to_queen_is_a_threat_even_when_the_game_is_decided() {
+        let (r, _) = ask(&from_fen("8/7P/8/8/8/3P4/PP4k1/2K5 b - - 0 1"), &HumanModel::new());
+        assert!(r.threat_move.as_deref().is_some_and(|m| m.starts_with("h7h8")), "{r:?}");
+    }
+
+    #[test]
+    fn a_checkmate_is_never_crowded_out() {
+        // Five likelier threats, none of them real, and then a checkmate in
+        // one that hardly anyone at the bot's level would see.
+        let pos = game::parse_fen("6k1/5ppp/8/8/8/8/5PPP/R5K1 b - - 0 1").unwrap();
+        let swapped = pos.clone().swap_turn().unwrap();
+        let of = |uci: &str, chance, mate_in| {
+            let mv = parse_uci(&swapped, uci).unwrap();
+            let swing = facts::Swing { net: 1, ..Default::default() };
+            Found { mv, chance, line: vec![uci.into()], mate_in, swing, rise: 0.0, gain: 60, hunted: false }
+        };
+        let mut threats: Vec<Found> = ["a1a2", "a1a3", "a1a4", "a1a5", "a1a6"].iter().map(|u| of(u, 0.2, None)).collect();
+        threats.push(of("a1a8", 0.0, Some(1)));
+        let opts = HintOptions::default();
+        let f = confirm(&pos, &swapped, threats, &mut Material, &opts).unwrap().unwrap();
+        assert_eq!(f.mate_in, Some(1));
+    }
+
+    #[test]
+    fn a_strong_move_that_wins_nothing_does_not_claim_to() {
+        // 1.e4 e5 2.Nf3 d5: Black's pawn can take on e4, and White takes one
+        // back on e5.
+        let h = history(&["e4", "e5", "Nf3", "d5"]);
+        let (mut r, _) = ask(&h, &HumanModel::new());
+        r.kind = ThreatKind::Strong;
+        r.threat_move = Some("d5e4".into());
+        r.attackers = vec![PieceOn { piece: PieceKind::Pawn, square: "d5".into() }];
+        r.idea = Some(MoveIdea::WinPiece { piece: PieceKind::Pawn, with: PieceKind::Pawn });
+        assert_eq!(template_hint(&r).text, "Their pawn has a strong move coming. See where it could go.");
+        assert!(!hint_prompt(&r).prompt.contains("The idea"));
+    }
+
     #[test]
     fn a_threat_the_players_own_last_move_let_in() {
         // Black's bishop left c8, where it guarded b7, and White castled:
@@ -1409,7 +1669,7 @@ mod tests {
         let mv = parse_uci(&swapped, "f3e5").unwrap();
         let (mut r, _) = ask(std::slice::from_ref(&pos), &HumanModel::new());
         let line = vec!["f3e5".to_owned(), "c6e5".to_owned()];
-        describe(&mut r, &pos, &swapped, Found { mv, chance: 0.5, line, mate_in: None, swing, rise: 0.1, gain: 100 });
+        describe(&mut r, &pos, &swapped, Found { mv, chance: 0.5, line, mate_in: None, swing, rise: 0.1, gain: 100, hunted: false });
         assert_eq!(r.won, vec![PieceKind::Pawn]);
         assert_eq!(r.targets, vec![PieceOn { piece: PieceKind::Pawn, square: "e5".into() }]);
     }

@@ -46,20 +46,52 @@ move now (a null move). Its likely moves come from Maia at the bot's level
 player's pieces in danger and any checkmate in one, eight at most, and then
 the engine's own top three, so a threat Maia wouldn't expect is still found.
 Those extra ones only count when they land within five plies and the engine
-agrees they pay: at least 0.6 of a pawn for each pawn they win, up to three. Without Maia,
+agrees they pay (as under the second look). Without Maia,
 it is the engine's top three alone. Each is checked with a shallow search
-(depth 10) of the position after it: a threat is real when it mates, wins a
-pawn or more along the search's line, or raises the bot's chances to win by a
-quarter. It is also real when it takes a piece nothing protects, or wins
+(depth 10) of the position after it: a threat is worth a second look when it
+mates, wins a pawn or more along the search's line, raises the bot's chances to
+win by a quarter, or is a trade that leaves the bot a pawn's worth better off.
+So is one that takes a piece nothing protects, or wins
 material by the line's first calm point, and the engine agrees it gains the
 bot at least 0.6 of a pawn: a long engine line often wins such a pawn back
 many moves later, which is no help to the player who left it there. (Not when
 the player takes as much back at once, and not for a pawn in a game that is
-already decided.) The likeliest threat counts most, with checkmate weighed above
-winning a piece, and winning a piece above a pawn. It's then put in one of
-four kinds: checkmate, a fork (one piece attacking two), winning material,
-or a strong move. The search runs on the engine's queue, off the main thread,
-between the review's searches.
+already decided.) A move that gets the bot checkmated is never a threat. The
+likeliest threat counts most, with checkmate weighed above
+winning a piece, and winning a piece above a pawn.
+
+**The second look.** A shallow line can stop halfway through a trade, or win
+something only because the player answers badly, and a warning about nothing
+teaches bad habits. So the threat the hint is about to name is searched again
+(depth 12, along with the position itself), and it has to hold up. It still
+
+- mates, or
+- raises the bot's chances by a quarter, or is a trade that leaves the bot a
+  pawn's worth better off, or
+- wins material, *and* the engine agrees the bot is better off for it: by 0.6 of
+  a pawn for each pawn it wins, up to three. In a game already decided (five
+  pawns either way) the score hardly moves, so there a capture or a new queen
+  only has to keep what it wins, and anything slower has to gain 0.6 of a pawn.
+
+If it falls away, the next threat gets the second look, up to four (the last of
+them the one the engine rates highest among the rest), so dropping a false one
+doesn't hide a real one behind "Nothing's threatened". Checkmate next move
+always comes first. The hint's words come from the deeper line.
+
+A piece the player's best move would take isn't a strong move when it gets away
+or trades itself off: that is the player's chance, not a threat, and naming the
+piece would point at it. Queens coming off is only a trade. And a strong move is
+never said to "win" a piece, since what it takes comes back.
+
+What is left is one of four kinds: checkmate, a fork (one piece attacking two),
+winning material, or a strong move (including those trades). The search runs on
+the engine's queue, off the main thread, between the review's searches.
+
+**Measuring it.** `cargo run --release -p coach-cli --example hint_check`
+asks for hints through a file of games and checks each against a fresh engine
+at depth 16; `scripts/lichess/hint_tally.py` counts the warnings that don't
+hold up, the real threats that go unmentioned, and what a hint costs. Run it
+before and after changing how threats are found.
 
 **Let in by the player's own move.** `HintRequest.opened` is set when the
 player's last move is why the threat is there: the piece that moved was the
