@@ -179,6 +179,27 @@ impl MoveIdea {
         matches!(self, MoveIdea::Guard { .. } | MoveIdea::Pressure { .. } | MoveIdea::KeepOff { .. })
     }
 
+    /// True for a move that answers or prevents something. Said of the
+    /// opponent in a hint, it would tell the player what they have there: "they
+    /// want to stop your knight from attacking two pieces".
+    pub fn is_defensive(&self) -> bool {
+        matches!(
+            self,
+            MoveIdea::GetOutOfCheck
+                | MoveIdea::StopMate
+                | MoveIdea::Escape { .. }
+                | MoveIdea::Protect { .. }
+                | MoveIdea::StopFork { .. }
+                | MoveIdea::Unpin { .. }
+                | MoveIdea::Guard { .. }
+                | MoveIdea::AvoidTrade { .. }
+                | MoveIdea::BlockPawn { .. }
+                | MoveIdea::AvoidChecks
+                | MoveIdea::KingWayOut
+                | MoveIdea::KeepOff { .. }
+        )
+    }
+
     /// The pieces the idea names, so a checker knows they are involved.
     pub fn pieces(&self) -> Vec<PieceKind> {
         match self {
@@ -206,8 +227,10 @@ impl MoveIdea {
             | MoveIdea::Pressure { target: a, with: b, .. } => vec![*a, *b],
             MoveIdea::StopFork { with, first, second } => vec![*with, *first, *second],
             MoveIdea::BlockPawn { with } | MoveIdea::HelpPawn { with } => vec![PieceKind::Pawn, *with],
-            MoveIdea::PushFreePawn | MoveIdea::Center => vec![PieceKind::Pawn],
-            MoveIdea::Castle | MoveIdea::OpenFile { .. } => vec![PieceKind::Rook],
+            MoveIdea::Center => vec![PieceKind::Pawn],
+            MoveIdea::PushFreePawn => vec![PieceKind::Pawn, PieceKind::Queen],
+            MoveIdea::Castle => vec![PieceKind::Rook],
+            MoveIdea::OpenFile { .. } => vec![PieceKind::Rook, PieceKind::Pawn],
             MoveIdea::Checkmate
             | MoveIdea::GetOutOfCheck
             | MoveIdea::StopMate
@@ -444,14 +467,15 @@ pub fn move_idea(pos: &Chess, mv: Move, line: &[String], previous: Option<Move>)
     {
         return MoveIdea::ActivateKing;
     }
-    quiet_idea(pos, mv, &after).unwrap_or(MoveIdea::Improve { piece: role.into() })
+    quiet_idea(pos, mv, &after, line).unwrap_or(MoveIdea::Improve { piece: role.into() })
 }
 
 /// What a quiet move does, for one that takes nothing, gives no check and
 /// has none of the bigger ideas: the first of these that the board shows,
-/// the more pressing ones first. Each is true of the position whatever the
-/// engine's line, so it can be said as it is.
-fn quiet_idea(pos: &Chess, mv: Move, after: &Chess) -> Option<MoveIdea> {
+/// the more pressing ones first. Each is true on the board after the move, so
+/// it can be said as it is; `line` only rules out keeping a piece from a trade
+/// that comes anyway.
+fn quiet_idea(pos: &Chess, mv: Move, after: &Chess, line: &[String]) -> Option<MoveIdea> {
     let me = pos.turn();
     let (from, to, role) = (mv.from()?, mv.to(), mv.role());
     let (old, new) = (pos.board(), after.board());
@@ -463,6 +487,7 @@ fn quiet_idea(pos: &Chess, mv: Move, after: &Chess) -> Option<MoveIdea> {
     // They had a square to attack two pieces from, and now they have none.
     if let Some(f) = theirs.as_ref().and_then(|p| safe_fork(p, me))
         && safe_fork(after, me).is_none()
+        && !still_attacks_both(after, me, &f)
     {
         return Some(f);
     }
@@ -512,8 +537,12 @@ fn quiet_idea(pos: &Chess, mv: Move, after: &Chess) -> Option<MoveIdea> {
                 let guards = old.attacks_to(sq, me, old.occupied()).count();
                 if needed { attackers > 0 && guards == 0 } else { attackers > 0 && guards <= attackers }
             })
-            // Still attacked, so the cover matters.
-            .filter(|&sq| new.attacks_to(sq, !me, new.occupied()).any())
+            // Still attacked, so the cover matters, and it holds: nothing
+            // cheaper takes, and a king can only take back from one attacker.
+            .filter(|&sq| {
+                let attackers = new.attacks_to(sq, !me, new.occupied()).count();
+                attackers > 0 && !in_danger(new, sq, me) && (role != Role::King || attackers == 1)
+            })
             .max_by_key(|&sq| new.role_at(sq).map_or(0, value))
     };
     let guard = |sq: Square| {
@@ -531,10 +560,16 @@ fn quiet_idea(pos: &Chess, mv: Move, after: &Chess) -> Option<MoveIdea> {
             .find(|&r| r != Role::King && value(r) == value(role))
     };
     if !matches!(role, Role::Pawn | Role::King) {
-        if safe && let Some(get) = same_worth(new, to) {
+        if safe
+            && let Some(get) = same_worth(new, to)
+            && same_worth(old, from).is_none()
+        {
             return Some(MoveIdea::OfferTrade { give: role.into(), get: get.into() });
         }
-        if same_worth(old, from).is_some() && !new.attacks_to(to, !me, new.occupied()).any() {
+        if same_worth(old, from).is_some()
+            && !new.attacks_to(to, !me, new.occupied()).any()
+            && !traded_soon(after, to, line)
+        {
             return Some(MoveIdea::AvoidTrade { piece: role.into() });
         }
     }
@@ -592,7 +627,9 @@ fn quiet_idea(pos: &Chess, mv: Move, after: &Chess) -> Option<MoveIdea> {
         .filter(|&(sq, r)| {
             let mine = new.attacks_to(sq, me, new.occupied()).count();
             let guards = new.attacks_to(sq, !me, new.occupied()).count();
-            r != Role::King && (value(r) >= value(role) || mine >= guards)
+            // A king can only take what nothing protects.
+            let works = if role == Role::King { guards == 0 } else { value(r) >= value(role) || mine >= guards };
+            r != Role::King && works
         })
         .max_by_key(|&(sq, r)| (in_danger(new, sq, !me), value(r)));
     if let Some((sq, target)) = pressed {
@@ -678,6 +715,25 @@ fn safe_fork(pos: &Chess, victim: Color) -> Option<MoveIdea> {
         .map(|(_, idea)| idea)
 }
 
+/// The side to move in `pos` can still attack both pieces of the fork at
+/// once, from a square where the attacker is safe: covering one of the two
+/// makes the fork harmless, but doesn't stop the attack.
+fn still_attacks_both(pos: &Chess, victim: Color, fork: &MoveIdea) -> bool {
+    let MoveIdea::StopFork { with, first, second } = fork else { return false };
+    pos.legal_moves().iter().filter(|m| PieceKind::from(m.role()) == *with).any(|&m| {
+        let mut p = pos.clone();
+        p.play_unchecked(m);
+        let board = p.board();
+        let hit: Vec<PieceKind> = (board.attacks_from(m.to()) & board.by_color(victim))
+            .into_iter()
+            .filter_map(|sq| board.role_at(sq).map(PieceKind::from))
+            .collect();
+        let count = |k: &PieceKind| hit.iter().filter(|h| *h == k).count();
+        let both = if first == second { count(first) >= 2 } else { count(first) >= 1 && count(second) >= 1 };
+        both && !in_danger(board, m.to(), !victim)
+    })
+}
+
 /// The enemy piece that the bishop, rook or queen on `sq` holds in place,
 /// and what stands behind it: the king, or a piece worth more than both.
 fn pin_from(board: &Board, sq: Square, color: Color) -> Option<(Role, Role)> {
@@ -704,12 +760,33 @@ fn pin_from(board: &Board, sq: Square, color: Color) -> Option<(Role, Role)> {
         .max_by_key(|&(held, behind)| (value(behind), value(held)))
 }
 
-/// Taking the piece off `sq` would leave its own king attacked.
+/// Taking the piece off `sq` would leave its own king attacked, and the piece
+/// can't move along the line either (a rook held by a rook still can).
 fn pinned_to_king(board: &Board, sq: Square, color: Color) -> bool {
     let Some(king) = board.king_of(color).filter(|&k| k != sq) else { return false };
     let occupied = board.occupied();
     let now = board.attacks_to(king, !color, occupied);
-    (board.attacks_to(king, !color, occupied.without(sq)) & !now).any()
+    let held_by = board.attacks_to(king, !color, occupied.without(sq)) & !now;
+    held_by.any() && (held_by & board.attacks_from(sq)).is_empty()
+}
+
+/// The piece now on `at` is traded for one of the same worth in the first
+/// moves of `line` anyway.
+fn traded_soon(after: &Chess, at: Square, line: &[String]) -> bool {
+    let (mut p, mut at) = (after.clone(), at);
+    let Some(role) = p.board().role_at(at) else { return false };
+    for u in line.iter().take(4) {
+        let Some(m) = parse_uci(&p, u) else { break };
+        let ours = m.from() == Some(at);
+        if (ours || m.to() == at) && m.capture().is_some() {
+            return m.capture().is_some_and(|c| value(c) >= value(role)) && value(m.role()) == value(role);
+        }
+        if ours {
+            at = m.to();
+        }
+        p.play_unchecked(m);
+    }
+    false
 }
 
 /// The side to move can give a check.
@@ -822,6 +899,76 @@ mod tests {
     }
 
     const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+
+    #[test]
+    fn phrases_name_only_the_pieces_of_the_idea() {
+        // The word checker reads `pieces()`: a phrase that names any other
+        // would have the app's own words turned down.
+        use PieceKind::*;
+        let sq = "e4".to_owned();
+        let ideas = [
+            MoveIdea::Checkmate,
+            MoveIdea::Promote { to: Queen },
+            MoveIdea::Castle,
+            MoveIdea::TakeBack { piece: Bishop },
+            MoveIdea::Trade { give: Knight, get: Bishop },
+            MoveIdea::GiveUp { give: Rook, get: Bishop },
+            MoveIdea::WinPiece { piece: Knight, with: Bishop },
+            MoveIdea::GetOutOfCheck,
+            MoveIdea::StopMate,
+            MoveIdea::Escape { piece: Knight },
+            MoveIdea::Protect { piece: Knight, with: Bishop },
+            MoveIdea::Attack { target: Knight, with: Bishop },
+            MoveIdea::Check { with: Knight },
+            MoveIdea::Develop { piece: Knight },
+            MoveIdea::Center,
+            MoveIdea::PushFreePawn,
+            MoveIdea::ActivateKing,
+            MoveIdea::ThreatenMate { with: Knight },
+            MoveIdea::StopFork { with: Knight, first: Queen, second: Rook },
+            MoveIdea::Uncover { target: Knight, with: Bishop },
+            MoveIdea::Pin { piece: Knight, behind: King },
+            MoveIdea::Pin { piece: Knight, behind: Queen },
+            MoveIdea::Unpin { piece: Knight },
+            MoveIdea::Guard { piece: Knight, square: sq.clone(), with: Bishop },
+            MoveIdea::OfferTrade { give: Knight, get: Bishop },
+            MoveIdea::AvoidTrade { piece: Knight },
+            MoveIdea::BlockPawn { with: Knight },
+            MoveIdea::HelpPawn { with: Rook },
+            MoveIdea::AvoidChecks,
+            MoveIdea::KingWayOut,
+            MoveIdea::OpenFile { half: false },
+            MoveIdea::OpenFile { half: true },
+            MoveIdea::Pressure { target: Knight, square: sq.clone(), with: Bishop },
+            MoveIdea::LetOut { piece: Bishop },
+            MoveIdea::KeepOff { piece: Knight, square: sq },
+            MoveIdea::MoreSquares { piece: Knight },
+            MoveIdea::Improve { piece: Pawn },
+        ];
+        for i in &ideas {
+            let words = i.phrase(true, VerbForm::Base);
+            for k in [Pawn, Knight, Bishop, Rook, Queen] {
+                let named = words.split(|c: char| !c.is_alphabetic()).any(|w| w.trim_end_matches('s') == k.name());
+                assert!(!named || i.pieces().contains(&k), "{words:?} names a {}", k.name());
+            }
+        }
+    }
+
+    #[test]
+    fn a_quiet_idea_that_does_not_hold_is_not_said() {
+        // The king covers the knight, but the queen still hits both from f7.
+        let i = idea("q3k3/p1p3pp/1p2n3/1P2p3/N1P5/4B1P1/P4Q1P/5RKb b - - 2 21", "Kd7", &[]);
+        assert!(!matches!(i, MoveIdea::StopFork { .. }), "{i:?}");
+        // The rook on e2 could always slide along the file.
+        let i = idea("4r1k1/5ppp/8/8/8/8/3PRPPP/4K3 w - - 0 1", "Kf1", &[]);
+        assert!(!matches!(i, MoveIdea::Unpin { .. }), "{i:?}");
+        // Two pieces attack c7: the king can't take back.
+        let i = idea("8/2P5/1k6/3RK3/2r1Pp1p/5P1P/8/8 w - - 3 49", "Kd6", &[]);
+        assert!(!matches!(i, MoveIdea::Guard { .. }), "{i:?}");
+        // The rook on f6 is protected, so a king puts no pressure on it.
+        let i = idea("8/3k4/5R2/4P3/7K/5P1P/8/5r2 b - - 0 1", "Ke7", &[]);
+        assert!(!matches!(i, MoveIdea::Pressure { .. }), "{i:?}");
+    }
 
     #[test]
     fn opening_ideas() {

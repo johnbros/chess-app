@@ -45,14 +45,17 @@ move now (a null move). Its likely moves come from Maia at the bot's level
 (the top five with at least a 2% chance), plus any move that takes one of the
 player's pieces in danger and any checkmate in one, eight at most, and then
 the engine's own top three, so a threat Maia wouldn't expect is still found.
-Those extra ones only count when they land within five plies. Without Maia,
+Those extra ones only count when they land within five plies and the engine
+agrees they pay: at least 0.6 of a pawn for each pawn they win, up to three. Without Maia,
 it is the engine's top three alone. Each is checked with a shallow search
 (depth 10) of the position after it: a threat is real when it mates, wins a
 pawn or more along the search's line, or raises the bot's chances to win by a
 quarter. It is also real when it takes a piece nothing protects, or wins
 material by the line's first calm point, and the engine agrees it gains the
 bot at least 0.6 of a pawn: a long engine line often wins such a pawn back
-twenty moves later, which is no help to the player who left it there. The likeliest threat counts most, with checkmate weighed above
+many moves later, which is no help to the player who left it there. (Not when
+the player takes as much back at once, and not for a pawn in a game that is
+already decided.) The likeliest threat counts most, with checkmate weighed above
 winning a piece, and winning a piece above a pawn. It's then put in one of
 four kinds: checkmate, a fork (one piece attacking two), winning material,
 or a strong move. The search runs on the engine's queue, off the main thread,
@@ -63,7 +66,13 @@ player's last move is why the threat is there: the piece that moved was the
 only one protecting the piece in danger, or it stood between that piece and
 its attacker. The second tap then says so: "their queen can take it, and
 nothing protects it since your bishop moved", or "now that your knight is
-out of the way". It is read off the board before the move, never guessed.
+out of the way". It is read off the board before and after that move, so a
+guard that the bot captured isn't said to have moved.
+
+**Never the player's own chance.** A strong move of the bot's is described only
+by what it does to the player. When its point is to stop something of the
+player's (a fork, a checkmate, a pawn about to queen), the hint just says that
+a strong move is coming: naming what it stops would give the move away.
 
 **Never the move.** The player's best move (from the engine, in the real
 position) goes along with the request only so the hint can be checked

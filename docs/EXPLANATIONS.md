@@ -59,7 +59,7 @@ off a square, or gives the piece more squares. Each is checked on the board
 before and after the move, and one that doesn't hold isn't said. Only when
 none holds is the idea `Improve`, and then the words just name the move. In
 100 beginner games from Lichess, better moves left with only `Improve` fell
-from 446 to 126 of 1,422.
+from 446 to 123 of about 1,420.
 
 Quiet ideas explain the move being asked about. In the steps of a line they are left
 out, so a line of moves doesn't fill up with small reasons. The one exception
@@ -71,7 +71,8 @@ point is that nothing falls, it says so: "and then nothing is lost".
 A sound pawn sacrifice ([JUDGING.md](JUDGING.md#pawns-given-up-for-something))
 is told as one: "They can win a pawn after this, but it's worth it: your pawns
 hold the middle of the board", or "but your position stays about equal" when
-the pawns aren't the reason.
+nothing on the board shows what they got and the balance really didn't move.
+It isn't said when the pawn only gives back one they had won.
 
 The request is not shaped as training data. It is shaped so a pretrained model
 already on the device can word it: with the full sequence and the facts in

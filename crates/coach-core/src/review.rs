@@ -33,12 +33,9 @@ const SEEN_CP: i32 = 40;
 /// A pawn given up is sound when the engine sees less than this lost for
 /// each pawn (a whole pawn: it gets something back for it) ...
 const PAWN_CP: i32 = 100;
-/// ... and the mover stands no worse than this after it: level, a pawn
-/// down. A pawn that was simply dropped leaves them a pawn worse.
-const LEVEL_CP: i32 = 35;
-/// The same for a pawn offered on purpose, by the move itself: it was pushed
-/// to where they take it at once. Gambits like the King's Gambit are here,
-/// a little short of level against an engine and fine against people.
+/// ... and the mover stands no worse than this after it. Gambits like the
+/// King's Gambit are here, a little short of level against an engine and fine
+/// against people. A pawn simply dropped leaves them a pawn worse.
 const GAMBIT_CP: i32 = 70;
 /// ... in a game still to be decided. Further ahead than this the engine's
 /// score hardly moves for a pawn, so the pawn counts as what it is.
@@ -557,10 +554,11 @@ fn material_stake(best: i32, played: i32, cp_loss: i32) -> i32 {
     if played > 0 && cp_loss < SEEN_CP * gap { 0 } else { gap }
 }
 
-/// A pawn sacrifice that works: the line gives up a pawn or two (never the
-/// exchange or a piece) where the better line only holds what it has, the
-/// engine sees less than those pawns lost, and the mover still stands about
-/// level or better in a game that isn't decided. The pawns are then not at
+/// A pawn sacrifice that works: the move pushes a pawn to where they take it
+/// at once, the line gives up a pawn or two (never the exchange or a piece)
+/// where the better line only holds what it has, the engine sees less than
+/// those pawns lost, and the mover still stands about level or better in a
+/// game that isn't decided. The pawns are then not at
 /// stake: they bought something. A pawn dropped for nothing costs the
 /// engine's full pawn or leaves the mover worse, and still counts, and so
 /// does one thrown away in a won or lost game.
@@ -571,11 +569,10 @@ fn gives_pawns_soundly(
     cp_loss: i32,
     eval_after: Score,
 ) -> bool {
-    let Some(given) = played.pawns_given() else { return false };
-    let level = if offered { GAMBIT_CP } else { LEVEL_CP };
+    let Some(given) = played.pawns_given().filter(|_| offered) else { return false };
     best_value <= 0
         && cp_loss < PAWN_CP * given
-        && matches!(eval_after, Score::Cp(cp) if (-level..=DECIDED_CP).contains(&cp))
+        && matches!(eval_after, Score::Cp(cp) if (-GAMBIT_CP..=DECIDED_CP).contains(&cp))
 }
 
 /// The verdict in beginner terms: what the move gives away on the board,
@@ -1371,10 +1368,11 @@ mod tests {
         let j = judged("1. e4 e5 2. f4 *", 2, (25, best), (62, "e5f4 g1f3 g7g5 d2d4 d7d6 b1c3"));
         assert_eq!(j.played_story.as_ref().unwrap().pawns_given(), Some(1));
         assert_eq!((j.stake, j.verdict, j.miss), (0, Verdict::Good, None));
-        // A pawn the move doesn't offer itself has to leave the game level.
+        // A pawn left to be taken by a move elsewhere isn't a gambit: from
+        // clearly better to level, the pawn is what was lost.
         let queen = "[FEN \"rn1qkbnr/pp2pppp/2p1b3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4\"]\n\n4. f3 *";
         let j = judged(queen, 0, (91, "d1b3 d8b6 c4c5 b6b3 a2b3 b8d7"), (0, "d5c4 e2e4 b7b5 g1e2 g8f6 e2f4"));
-        assert_eq!((j.stake, j.verdict), (0, Verdict::Good));
+        assert_eq!((j.stake, j.verdict), (1, Verdict::Inaccuracy));
     }
 
     #[test]
