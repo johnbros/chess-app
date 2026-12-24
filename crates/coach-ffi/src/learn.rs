@@ -52,6 +52,27 @@ pub struct LessonInfo {
     pub steps: Vec<LessonStep>,
 }
 
+/// A lesson's words, in plain words and with moves in chess notation. The
+/// app shows the one its "Show chess notation" switch asks for. The same
+/// text twice when no move is named.
+#[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
+pub struct LessonText {
+    pub plain: String,
+    pub notation: String,
+}
+
+impl From<ls::Words> for LessonText {
+    fn from(w: ls::Words) -> Self {
+        LessonText { plain: w.plain, notation: w.notation }
+    }
+}
+
+impl From<LessonText> for ls::Words {
+    fn from(t: LessonText) -> Self {
+        ls::Words { plain: t.plain, notation: t.notation }
+    }
+}
+
 /// One screen of a lesson.
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum LessonStep {
@@ -69,7 +90,7 @@ pub enum LessonStep {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ExplainStep {
-    pub text: String,
+    pub text: LessonText,
     pub fen: Option<String>,
     /// Squares to mark, such as "e5".
     pub highlight: Vec<String>,
@@ -79,7 +100,7 @@ pub struct ExplainStep {
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ExampleStep {
-    pub text: String,
+    pub text: LessonText,
     pub fen: String,
     pub moves: Vec<ExampleMove>,
 }
@@ -87,19 +108,19 @@ pub struct ExampleStep {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct ExampleMove {
     pub san: String,
-    pub note: Option<String>,
+    pub note: Option<LessonText>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct YourMoveStep {
-    pub prompt: String,
+    pub prompt: LessonText,
     /// The position before `lead_in`.
     pub fen: String,
     /// Moves animated before it's the player's turn (SAN), usually the
     /// opponent's last move.
     pub lead_in: Vec<String>,
     /// Shown on request before the player moves.
-    pub hint: Option<String>,
+    pub hint: Option<LessonText>,
     /// How much winning chance an accepted move may lose; nil for the
     /// default (0.10).
     pub accept_loss: Option<f32>,
@@ -118,20 +139,20 @@ pub struct YourMoveStep {
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LessonAnswer {
     pub san: String,
-    pub feedback: String,
+    pub feedback: LessonText,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct LessonWrong {
     pub san: String,
-    pub feedback: String,
+    pub feedback: LessonText,
     /// The kind of miss the feedback describes.
     pub miss: Option<MissKind>,
 }
 
 #[derive(Clone, Debug, PartialEq, uniffi::Record)]
 pub struct PlayOutStep {
-    pub prompt: String,
+    pub prompt: LessonText,
     /// The position before `lead_in`.
     pub fen: String,
     pub lead_in: Vec<String>,
@@ -305,7 +326,7 @@ fn after_lead_in(fen: &str, lead_in: &[String]) -> String {
 impl From<ls::Explain> for ExplainStep {
     fn from(e: ls::Explain) -> Self {
         ExplainStep {
-            text: e.text,
+            text: e.text.into(),
             fen: e.fen,
             highlight: e.highlight,
             arrows: e.arrows,
@@ -316,7 +337,7 @@ impl From<ls::Explain> for ExplainStep {
 impl From<ExplainStep> for ls::Explain {
     fn from(e: ExplainStep) -> Self {
         ls::Explain {
-            text: e.text,
+            text: e.text.into(),
             fen: e.fen,
             highlight: e.highlight,
             arrows: e.arrows,
@@ -327,14 +348,14 @@ impl From<ExplainStep> for ls::Explain {
 impl From<ls::Example> for ExampleStep {
     fn from(e: ls::Example) -> Self {
         ExampleStep {
-            text: e.text,
+            text: e.text.into(),
             fen: e.fen,
             moves: e
                 .moves
                 .into_iter()
                 .map(|m| ExampleMove {
                     san: m.san,
-                    note: m.note,
+                    note: m.note.map(Into::into),
                 })
                 .collect(),
         }
@@ -344,14 +365,14 @@ impl From<ls::Example> for ExampleStep {
 impl From<ExampleStep> for ls::Example {
     fn from(e: ExampleStep) -> Self {
         ls::Example {
-            text: e.text,
+            text: e.text.into(),
             fen: e.fen,
             moves: e
                 .moves
                 .into_iter()
                 .map(|m| ls::LineMove {
                     san: m.san,
-                    note: m.note,
+                    note: m.note.map(Into::into),
                 })
                 .collect(),
         }
@@ -362,10 +383,10 @@ impl From<ls::YourMove> for YourMoveStep {
     fn from(y: ls::YourMove) -> Self {
         let play_fen = after_lead_in(&y.fen, &y.lead_in);
         YourMoveStep {
-            prompt: y.prompt,
+            prompt: y.prompt.into(),
             fen: y.fen,
             lead_in: y.lead_in,
-            hint: y.hint,
+            hint: y.hint.map(Into::into),
             accept_loss: y.accept_loss,
             mate_slack: y.mate_slack,
             answers: y
@@ -373,7 +394,7 @@ impl From<ls::YourMove> for YourMoveStep {
                 .into_iter()
                 .map(|a| LessonAnswer {
                     san: a.mv,
-                    feedback: a.feedback,
+                    feedback: a.feedback.into(),
                 })
                 .collect(),
             wrong: y
@@ -381,7 +402,7 @@ impl From<ls::YourMove> for YourMoveStep {
                 .into_iter()
                 .map(|w| LessonWrong {
                     san: w.mv,
-                    feedback: w.feedback,
+                    feedback: w.feedback.into(),
                     miss: w.miss.map(Into::into),
                 })
                 .collect(),
@@ -404,24 +425,24 @@ impl From<YourMoveStep> for ls::YourMove {
             play_fen: _,
         } = y;
         ls::YourMove {
-            prompt,
+            prompt: prompt.into(),
             fen,
             lead_in,
-            hint,
+            hint: hint.map(Into::into),
             accept_loss,
             mate_slack,
             answers: answers
                 .into_iter()
                 .map(|a| ls::Answer {
                     mv: a.san,
-                    feedback: a.feedback,
+                    feedback: a.feedback.into(),
                 })
                 .collect(),
             wrong: wrong
                 .into_iter()
                 .map(|w| ls::Wrong {
                     mv: w.san,
-                    feedback: w.feedback,
+                    feedback: w.feedback.into(),
                     miss: w.miss.map(Into::into),
                 })
                 .collect(),
@@ -433,7 +454,7 @@ impl From<ls::PlayOut> for PlayOutStep {
     fn from(p: ls::PlayOut) -> Self {
         let play_fen = after_lead_in(&p.fen, &p.lead_in);
         PlayOutStep {
-            prompt: p.prompt,
+            prompt: p.prompt.into(),
             fen: p.fen,
             lead_in: p.lead_in,
             moves: p.moves,
@@ -456,7 +477,7 @@ impl From<PlayOutStep> for ls::PlayOut {
             play_fen: _,
         } = p;
         ls::PlayOut {
-            prompt,
+            prompt: prompt.into(),
             fen,
             lead_in,
             moves,
@@ -626,7 +647,7 @@ pub fn read_lesson_move(step: ReadMoveStep, played: String) -> Result<ReadMoveRe
 #[derive(Clone, Debug, PartialEq, uniffi::Enum)]
 pub enum LessonFeedback {
     /// Written for this position in the lesson.
-    Authored { text: String },
+    Authored { text: LessonText },
     /// A move the lesson didn't list: explain it from the judgement, as a
     /// review would (`explain_request` and an explainer).
     Generated,
@@ -646,7 +667,7 @@ impl From<ls::Grade> for LessonGrade {
         LessonGrade {
             accepted: g.accepted,
             feedback: match g.feedback {
-                ls::Feedback::Authored(text) => LessonFeedback::Authored { text },
+                ls::Feedback::Authored(text) => LessonFeedback::Authored { text: text.into() },
                 ls::Feedback::Generated => LessonFeedback::Generated,
             },
             judgement: g.judgement.into(),
@@ -659,7 +680,7 @@ impl From<LessonGrade> for ls::Grade {
         ls::Grade {
             accepted: g.accepted,
             feedback: match g.feedback {
-                LessonFeedback::Authored { text } => ls::Feedback::Authored(text),
+                LessonFeedback::Authored { text } => ls::Feedback::Authored(text.into()),
                 LessonFeedback::Generated => ls::Feedback::Generated,
             },
             judgement: g.judgement.into(),
@@ -984,6 +1005,50 @@ mod tests {
         assert!(learn_lesson("nope/nope".into()).is_none());
     }
 
+    /// What the app shows with "Show chess notation" off: no lesson text
+    /// names a move in notation. With it on, the lessons still do.
+    #[test]
+    fn with_notation_off_no_lesson_shows_notation() {
+        use coach_core::words::moves_in_notation;
+        let mut plain: Vec<(String, String)> = Vec::new();
+        let mut written = 0;
+        for unit in learn_units() {
+            plain.push((unit.id.clone(), unit.title));
+            plain.push((unit.id, unit.summary));
+            for l in unit.lessons {
+                plain.push((l.id.clone(), l.title));
+                plain.push((l.id.clone(), l.key_idea));
+                let texts: Vec<LessonText> = l
+                    .steps
+                    .into_iter()
+                    .flat_map(|s| match s {
+                        LessonStep::Explain { step } => vec![step.text],
+                        LessonStep::Example { step } => {
+                            std::iter::once(step.text).chain(step.moves.into_iter().filter_map(|m| m.note)).collect()
+                        }
+                        LessonStep::YourMove { step } => std::iter::once(step.prompt)
+                            .chain(step.hint)
+                            .chain(step.answers.into_iter().map(|a| a.feedback))
+                            .chain(step.wrong.into_iter().map(|w| w.feedback))
+                            .collect(),
+                        LessonStep::PlayOut { step } => vec![step.prompt],
+                        LessonStep::ReadMove { .. } => panic!("{}: reading moves is an extra", l.id),
+                    })
+                    .collect();
+                for t in texts {
+                    written += usize::from(!moves_in_notation(&t.notation).is_empty());
+                    plain.push((l.id.clone(), t.plain));
+                }
+            }
+        }
+        assert!(plain.len() > 700, "{}", plain.len());
+        for (lesson, text) in &plain {
+            assert_eq!(moves_in_notation(text), Vec::<String>::new(), "{lesson}: {text}");
+            assert!(!text.contains(['{', '|', '}']), "{lesson}: {text}");
+        }
+        assert!(written > 250, "{written}");
+    }
+
     #[test]
     fn the_notation_lesson_is_beside_the_path() {
         let extras = learn_extras();
@@ -1111,7 +1176,7 @@ mod tests {
         .unwrap();
         assert!(g.accepted);
         assert!(
-            matches!(g.feedback, LessonFeedback::Authored { ref text } if text.starts_with("Right."))
+            matches!(g.feedback, LessonFeedback::Authored { ref text } if text.plain.starts_with("Right."))
         );
         let g = grade_lesson_move(
             step.clone(),

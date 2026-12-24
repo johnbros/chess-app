@@ -166,7 +166,7 @@ public final class LessonModel {
     // MARK: Examples
 
     /// The note for the example move just played, if the lesson has one.
-    public var exampleNote: String? {
+    public var exampleNote: LessonText? {
         guard case .example(let s)? = step, let playback = example, playback.index > 0,
               playback.index <= s.moves.count
         else { return nil }
@@ -175,6 +175,11 @@ public final class LessonModel {
 
     public func exampleForward() { example?.stepForward() }
     public func exampleBack() { example?.stepBack() }
+}
+
+extension LessonText {
+    /// The words to show for the app's "Show chess notation" switch.
+    public func shown(notation: Bool) -> String { notation ? self.notation : plain }
 }
 
 extension LessonStep {

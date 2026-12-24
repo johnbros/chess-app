@@ -54,6 +54,7 @@ struct LearnScreenshots {
         #expect(move.grade?.accepted == false)
 
         try await notationLesson(in: dir)
+        try await notationSwitch(lessonsLearn, in: dir)
 
         let theme = ChessTheme.lagoon
         #if os(macOS)
@@ -95,6 +96,52 @@ struct LearnScreenshots {
                 as: "\(prefix)-4-your-move-sideways\(suffix)", in: dir, safeArea: sidewaysSafeArea
             )
             #endif
+        }
+    }
+
+    /// The same words with "Show chess notation" off and on: the feedback on
+    /// a wrong move, and on the first of the checks that save a lost game.
+    private func notationSwitch(_ learn: LearnModel, in dir: URL) async throws {
+        func judged(_ id: String, step: Int, from: String, to: String) async throws -> LessonModel {
+            let lesson = try #require(learn.lessonModel(for: id, step: step))
+            let move = try #require(lesson.move)
+            move.tap(Square(from)!)
+            move.tap(Square(to)!)
+            for _ in 0..<400 where move.grade == nil {
+                try await Task.sleep(for: .milliseconds(50))
+            }
+            #expect(move.grade != nil)
+            return lesson
+        }
+        let wrong = try await judged("tactics/forks", step: 4, from: "f8", to: "e7")
+        let checks = try await judged("endgames-behind/perpetual-check", step: 2, from: "a5", to: "g5")
+        #expect(checks.move?.grade?.accepted == true)
+
+        #if os(macOS)
+        let size = CGSize(width: 820, height: 980)
+        let prefix = "lagoon-words-mac"
+        #else
+        let size = CGSize(width: 393, height: 852)
+        let prefix = "lagoon-words"
+        #endif
+        let suite = "words-shots-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for on in [false, true] {
+            defaults.set(on, forKey: ChessSettings.notationKey)
+            for (name, lesson) in [("1-fork", wrong), ("2-perpetual", checks)] {
+                try await save(
+                    NavigationStack {
+                        LessonScreen(model: lesson)
+                            #if os(iOS)
+                            .toolbar(.hidden, for: .navigationBar)
+                            #endif
+                    }
+                    .defaultAppStorage(defaults)
+                    .environment(\.chessTheme, .lagoon).environment(\.animatesMoves, false),
+                    size: size, dark: false, as: "\(prefix)-\(name)-notation-\(on ? "on" : "off")", in: dir
+                )
+            }
         }
     }
 

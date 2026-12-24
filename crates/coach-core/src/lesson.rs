@@ -24,6 +24,7 @@ use crate::engine::{Engine, EngineError, Score, SearchLimits};
 use crate::facts::{parse_uci, san_line};
 use crate::practice::{self, Payoff};
 use crate::review::{self, MissKind, MoveJudgement, ReviewOptions, Verdict};
+use crate::words;
 
 /// The format version this code reads.
 pub const FORMAT: u32 = 1;
@@ -80,6 +81,63 @@ pub struct Lesson {
     pub steps: Vec<Step>,
 }
 
+/// A lesson's words, both ways the app can show them: in plain words, and
+/// with moves in chess notation for players who turned that on.
+///
+/// The lesson files write the two as one text, with the parts that differ as
+/// `{notation|plain words}`: "Too slow. {Nxf7|The knight takes on f7 and}
+/// forks your queen and rook." Either side may be empty.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
+pub struct Words {
+    pub plain: String,
+    pub notation: String,
+}
+
+impl Words {
+    /// The text for the app's "Show chess notation" switch.
+    pub fn shown(&self, notation: bool) -> &str {
+        if notation { &self.notation } else { &self.plain }
+    }
+}
+
+impl TryFrom<String> for Words {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Words, String> {
+        let (mut plain, mut notation) = (String::new(), String::new());
+        let mut rest = text.as_str();
+        while let Some(open) = rest.find(['{', '|', '}']) {
+            let (before, marked) = rest.split_at(open);
+            let choice = marked.strip_prefix('{').and_then(|m| m.split_once('}'));
+            let parts = choice.and_then(|(c, after)| Some((c.split_once('|')?, after)));
+            let Some(((moves, words), after)) = parts else {
+                return Err(format!("a choice of words should be {{notation|plain words}}: {text:?}"));
+            };
+            if moves == words || moves.contains('{') || words.contains(['{', '|']) {
+                return Err(format!("{{{moves}|{words}}} isn't a choice between two texts: {text:?}"));
+            }
+            for t in [&mut plain, &mut notation] {
+                t.push_str(before);
+            }
+            notation.push_str(moves);
+            plain.push_str(words);
+            rest = after;
+        }
+        plain.push_str(rest);
+        notation.push_str(rest);
+        Ok(Words { plain, notation })
+    }
+}
+
+impl From<Words> for String {
+    /// Back to one text. The parts the two share aren't found again, so
+    /// words that differ come out as one choice.
+    fn from(w: Words) -> String {
+        if w.plain == w.notation { w.plain } else { format!("{{{}|{}}}", w.notation, w.plain) }
+    }
+}
+
 /// One screen of a lesson.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -111,7 +169,7 @@ impl Step {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Explain {
-    pub text: String,
+    pub text: Words,
     pub fen: Option<String>,
     /// Squares to highlight, e.g. `["e5", "f7"]`.
     #[serde(default)]
@@ -124,7 +182,7 @@ pub struct Explain {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Example {
-    pub text: String,
+    pub text: Words,
     pub fen: String,
     #[serde(rename = "move")]
     pub moves: Vec<LineMove>,
@@ -134,20 +192,20 @@ pub struct Example {
 #[serde(deny_unknown_fields)]
 pub struct LineMove {
     pub san: String,
-    pub note: Option<String>,
+    pub note: Option<Words>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct YourMove {
-    pub prompt: String,
+    pub prompt: Words,
     pub fen: String,
     /// Moves played on the board (animated) before it's the player's turn,
     /// usually the opponent's last move. SAN.
     #[serde(default)]
     pub lead_in: Vec<String>,
     /// Shown on request before the player moves.
-    pub hint: Option<String>,
+    pub hint: Option<Words>,
     /// Override [`ACCEPT_LOSS`] for this position.
     pub accept_loss: Option<f32>,
     /// For positions with a forced mate: an accepted move must keep a mate
@@ -174,7 +232,7 @@ impl YourMove {
 pub struct Answer {
     #[serde(rename = "move")]
     pub mv: String,
-    pub feedback: String,
+    pub feedback: Words,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -182,7 +240,7 @@ pub struct Answer {
 pub struct Wrong {
     #[serde(rename = "move")]
     pub mv: String,
-    pub feedback: String,
+    pub feedback: Words,
     /// The kind of miss the feedback describes. When set, the engine's facts
     /// must find the same kind.
     pub miss: Option<MissKind>,
@@ -191,7 +249,7 @@ pub struct Wrong {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PlayOut {
-    pub prompt: String,
+    pub prompt: Words,
     pub fen: String,
     #[serde(default)]
     pub lead_in: Vec<String>,
@@ -203,7 +261,9 @@ pub struct PlayOut {
 }
 
 /// A move written in notation for the player to find and play. There is one
-/// right move, the one written, whatever the engine would think of it.
+/// right move, the one written, whatever the engine would think of it. Its
+/// words are about the notation, so they are the same whether or not the app
+/// shows it elsewhere.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReadMove {
@@ -536,6 +596,51 @@ fn blank(s: &str) -> bool {
     s.trim().is_empty()
 }
 
+fn no_words(w: &Words) -> bool {
+    blank(&w.plain) || blank(&w.notation)
+}
+
+impl Step {
+    /// Every text of the step that comes in plain words and in notation,
+    /// each with a name for it. A read-move step has none: it is about the
+    /// notation itself.
+    fn words(&self) -> Vec<(String, &Words)> {
+        match self {
+            Step::Explain(e) => vec![("the text".into(), &e.text)],
+            Step::Example(e) => {
+                let notes = e.moves.iter().enumerate();
+                let notes = notes.filter_map(|(n, m)| Some((format!("the note on move {}", n + 1), m.note.as_ref()?)));
+                std::iter::once(("the text".into(), &e.text)).chain(notes).collect()
+            }
+            Step::YourMove(y) => {
+                let feedback = y.answers.iter().map(|a| (&a.mv, &a.feedback));
+                let feedback = feedback.chain(y.wrong.iter().map(|w| (&w.mv, &w.feedback)));
+                std::iter::once(("the prompt".into(), &y.prompt))
+                    .chain(y.hint.iter().map(|h| ("the hint".into(), h)))
+                    .chain(feedback.map(|(mv, f)| (format!("the feedback on {mv}"), f)))
+                    .collect()
+            }
+            Step::PlayOut(p) => vec![("the prompt".into(), &p.prompt)],
+            Step::ReadMove(_) => Vec::new(),
+        }
+    }
+}
+
+/// The app shows a lesson in plain words unless the player turned chess
+/// notation on, so the plain words can't name a move in it. Titles, key
+/// ideas and summaries are the same either way, so they never can. Lessons
+/// about notation are the exception.
+fn check_plain_words(issues: &mut Issues, what: &str, text: &str) {
+    let moves = words::moves_in_notation(text);
+    if !moves.is_empty() {
+        issues.error(format!(
+            "{what} shows chess notation with notation off ({}); write {{notation|plain words}}, or name a square \
+             as a place (\"the pawn on e5\"): {text:?}",
+            moves.join(", ")
+        ));
+    }
+}
+
 fn check_square(issues: &mut Issues, s: &str, what: &str) {
     if s.parse::<Square>().is_err() {
         issues.error(format!("{what} {s:?} isn't a square"));
@@ -552,6 +657,11 @@ pub fn check_structure(unit: &Unit) -> Vec<Issue> {
     };
     if blank(&unit.id) || blank(&unit.title) || blank(&unit.summary) {
         issues.error("the unit needs an id, a title and a summary");
+    }
+    let about_notation = |l: &Lesson| l.topics.contains(&Topic::Notation);
+    if !unit.lessons.iter().any(about_notation) {
+        check_plain_words(&mut issues, "the title", &unit.title);
+        check_plain_words(&mut issues, "the summary", &unit.summary);
     }
     if unit.level[0] >= unit.level[1] {
         issues.error("level should be [low, high]");
@@ -571,6 +681,17 @@ pub fn check_structure(unit: &Unit) -> Vec<Issue> {
         }
         if lesson.topics.is_empty() {
             issues.error("a lesson needs at least one topic");
+        }
+        if !about_notation(lesson) {
+            check_plain_words(&mut issues, "the title", &lesson.title);
+            check_plain_words(&mut issues, "the key idea", &lesson.key_idea);
+            for (i, step) in lesson.steps.iter().enumerate() {
+                issues.step = Some(i + 1);
+                for (what, w) in step.words() {
+                    check_plain_words(&mut issues, &what, &w.plain);
+                }
+            }
+            issues.step = None;
         }
         if !lesson.steps.iter().any(|s| matches!(s, Step::Explain(_))) {
             issues.error("a lesson starts by explaining the idea: add an explain step");
@@ -598,7 +719,7 @@ pub fn check_structure(unit: &Unit) -> Vec<Issue> {
 fn check_step_structure(issues: &mut Issues, step: &Step) {
     match step {
         Step::Explain(e) => {
-            if blank(&e.text) {
+            if no_words(&e.text) {
                 issues.error("empty text");
             }
             if let Some(fen) = &e.fen
@@ -622,7 +743,7 @@ fn check_step_structure(issues: &mut Issues, step: &Step) {
             }
         }
         Step::Example(e) => {
-            if blank(&e.text) {
+            if no_words(&e.text) {
                 issues.error("empty text");
             }
             if e.moves.is_empty() {
@@ -643,7 +764,7 @@ fn check_step_structure(issues: &mut Issues, step: &Step) {
                                 break;
                             }
                         }
-                        if lm.note.as_deref().is_some_and(blank) {
+                        if lm.note.as_ref().is_some_and(no_words) {
                             issues.error(format!("example move {} has an empty note", n + 1));
                         }
                     }
@@ -651,7 +772,7 @@ fn check_step_structure(issues: &mut Issues, step: &Step) {
             }
         }
         Step::YourMove(y) => {
-            if blank(&y.prompt) {
+            if no_words(&y.prompt) {
                 issues.error("empty prompt");
             }
             if y.answers.is_empty() {
@@ -688,13 +809,13 @@ fn check_step_structure(issues: &mut Issues, step: &Step) {
                         }
                     }
                 }
-                if blank(feedback) {
+                if no_words(feedback) {
                     issues.error(format!("{mv} has no feedback"));
                 }
             }
         }
         Step::PlayOut(p) => {
-            if blank(&p.prompt) {
+            if no_words(&p.prompt) {
                 issues.error("empty prompt");
             }
             if !(1..=10).contains(&p.moves) {
@@ -1082,7 +1203,7 @@ fn check_play_out(
 #[serde(tag = "source", content = "text", rename_all = "snake_case")]
 pub enum Feedback {
     /// Written for this position in the lesson.
-    Authored(String),
+    Authored(Words),
     /// Not anticipated: explain from the engine's judgement (facts, line).
     Generated,
 }
@@ -1315,6 +1436,66 @@ miss = "missed_tactic"
     }
 
     #[test]
+    fn words_come_plain_and_in_notation() {
+        let words = |t: &str| Words::try_from(t.to_owned());
+        let w = words("Too slow. {Nxf7|The knight takes on f7 and} forks them{ with check|}.").unwrap();
+        assert_eq!(w.plain, "Too slow. The knight takes on f7 and forks them.");
+        assert_eq!(w.notation, "Too slow. Nxf7 forks them with check.");
+        assert_eq!((w.shown(false), w.shown(true)), (w.plain.as_str(), w.notation.as_str()));
+        // And back to one text without losing either.
+        assert_eq!(words(&String::from(w.clone())).unwrap(), w);
+        let same = words("Take the pawn on e5.").unwrap();
+        assert_eq!(same.plain, same.notation);
+        assert_eq!(String::from(same), "Take the pawn on e5.");
+        for bad in ["{Nxf7}", "{Nxf7|takes", "Nxf7|takes", "takes}", "{a|b|c}", "{a|a}", "{a{b|c}", "}{a|b}"] {
+            assert!(words(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn plain_words_with_a_move_in_notation_are_an_error() {
+        let errors = |unit: &str| -> Vec<String> {
+            check_structure(&Unit::from_toml(unit).unwrap())
+                .iter()
+                .filter(|i| i.severity == Severity::Error)
+                .map(|i| i.to_string())
+                .collect()
+        };
+        assert!(errors(UNIT).is_empty());
+        // Every text a learner reads is looked at.
+        for (field, step) in [
+            ("title = \"Test unit\"", None),
+            ("summary = \"For tests.\"", None),
+            ("title = \"Hanging pieces\"", None),
+            ("key_idea = \"Take what's free.\"", None),
+            ("text = \"A piece nothing defends can be taken.\"", Some(1)),
+            ("text = \"White takes the knight.\"", Some(2)),
+            ("note = \"Free.\"", Some(2)),
+            ("prompt = \"Your move.\"", Some(3)),
+            ("feedback = \"Free knight.\"", Some(3)),
+            ("feedback = \"The knight was free.\"", Some(3)),
+        ] {
+            let key = field.split(" = ").next().unwrap();
+            assert_eq!(UNIT.matches(field).count(), 1, "{field}");
+            let found = errors(&UNIT.replace(field, &format!("{key} = \"Then Qxd5 wins it.\"")));
+            assert_eq!(found.len(), 1, "{field}: {found:?}");
+            assert!(found[0].contains("(Qxd5)"), "{found:?}");
+            if let Some(step) = step {
+                assert!(found[0].contains(&format!("step {step}")), "{found:?}");
+            }
+        }
+        // Said both ways it's fine, and so is notation about notation.
+        let both = UNIT.replace("\"Free knight.\"", "\"{Qxd5|Taking it} wins a knight.\"");
+        assert!(errors(&both).is_empty(), "{:?}", errors(&both));
+        let hint = UNIT.replace("prompt = \"Your move.\"", "prompt = \"Your move.\"\nhint = \"White played e4.\"");
+        assert_eq!(errors(&hint).len(), 1);
+        let about = UNIT
+            .replace("\"hanging_pieces\"", "\"notation\"")
+            .replace("\"Free knight.\"", "\"Qxd5 means the queen takes.\"");
+        assert!(errors(&about).is_empty(), "{:?}", errors(&about));
+    }
+
+    #[test]
     fn unknown_fields_and_topics_are_rejected() {
         let bad = UNIT.replace("topics = [\"hanging_pieces\"]", "topics = [\"made_up\"]");
         assert!(Unit::from_toml(&bad).is_err());
@@ -1467,7 +1648,7 @@ miss = "missed_tactic"
             review::judge_move(&mut engine, &pos, take, &opts).unwrap(),
         );
         assert!(g.accepted);
-        assert_eq!(g.feedback, Feedback::Authored("Free knight.".into()));
+        assert_eq!(g.feedback, Feedback::Authored(Words::try_from("Free knight.".to_owned()).unwrap()));
         let qd4 = parse_san(&pos, "Qd4").unwrap();
         let g = grade(
             y,

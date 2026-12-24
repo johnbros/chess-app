@@ -115,7 +115,7 @@ Saving half a point from a lost position.
 | 6.6 | Known drawn endings | Wrong-colored bishop with a rook pawn, opposite-colored bishops, queen against a rook or bishop pawn on the seventh. |
 | 6.7 | Basic rook endgame defense | Keep your rook active, cut their king off, check from behind. The third rank defense (Philidor) for the 1200+ end of the path. |
 
-As written: opposite-colored bishops are explained but have no position yet, and the queen against a seventh-rank pawn is practiced with a c-pawn. The draws in this unit are checked by Stockfish's evaluation, not by endgame tablebases, which the build doesn't ship yet.
+As written: opposite-colored bishops are explained but have no position yet, and the queen against a seventh-rank pawn is practiced with a c-pawn. The build checks this unit's draws by Stockfish's evaluation, since it doesn't ship endgame tablebases yet. Every position in the lessons with seven pieces or fewer was also checked by hand against the Lichess tablebase on December 24, 2026; do that again when one changes.
 
 ## Extra: Read chess notation
 
@@ -127,8 +127,8 @@ player plays a move that is written out, the last one a checkmate that ends a
 whole written game. It ends by offering to show notation in reviews and
 practice; left alone, those keep to plain words.
 
-The path's own lessons name moves this way in their text (Ng5, axb5), so it
-sits near the top of the Learn screen until it's done.
+The path's own lessons name moves in plain words too, and in notation once
+the player turns it on ([LESSONS.md](LESSONS.md#naming-moves)).
 
 ## How each lesson is built
 

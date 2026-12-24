@@ -31,6 +31,34 @@ Every lesson needs at least one `explain` step and at least one position for
 the player to move in: `your_move`, or `read_move` in a lesson about notation.
 Two or more is better; the checker warns on one.
 
+## Naming moves
+
+The app shows a lesson in plain words unless the player turned "Show chess
+notation" on, so everything a player reads must work both ways. Write it in
+plain words, and where a text names a move, give both:
+
+```toml
+feedback = "{Nxf7|Taking on f7 with the knight} forks the queen and rook."
+```
+
+Inside the braces the notation comes first, then the plain words. Either side
+may be empty (`{ with check|}`). With the switch off the player reads "Taking
+on f7 with the knight forks the queen and rook." Naming a square is plain
+words ("your queen was guarding g2"); naming a move by its square is not
+("after d5"), since that only reads as a move to someone who knows notation.
+
+This works in every step's text: `text`, `note`, `prompt`, `hint` and
+`feedback`. Titles, the unit's summary and `key_idea` are shown the same
+either way, so they never name a move in notation. A lesson with the
+`notation` topic is about the notation itself and is left alone. Moves the
+app plays (`san`, `lead_in`, `move`) are always written in notation, and
+nobody sees them.
+
+The structure check, and so the build's tests, fail on a move in notation in
+any plain text (`words::moves_in_notation`). It can't catch every pawn move
+named by its square ("your d5 opens the center"), so read a new lesson once
+with `coach lessons show`, which prints the plain words.
+
 ## Steps
 
 ### explain
@@ -157,10 +185,12 @@ coach lessons check lessons/ --no-engine     # structure only, instant
 coach lessons check lessons/extras/          # the optional lessons
 coach lessons check lessons/ -v              # every move with its loss and line
 coach lessons show lessons/01-blunder-check.toml --lesson their-move
+coach lessons show lessons/01-blunder-check.toml --notation   # with notation on
 ```
 
 Structure checks: legal FENs, lead-ins and example moves; valid squares;
-no duplicate or illegal listed moves; no empty feedback.
+no duplicate or illegal listed moves; no empty feedback; no moves in notation
+in the plain words.
 
 Engine checks, for every `your_move`:
 
@@ -208,6 +238,11 @@ lesson, and moves it below the path once it's finished. The first is "Read
 chess notation", which ends by offering the app's "Show chess notation"
 switch (`NotationOffer`); left alone, reviews and practice keep to plain
 words.
+
+**Plain words or notation.** A step's text crosses to the apps as
+`LessonText`, with both the `plain` words and the `notation`; the lesson
+screens show `shown(notation:)` with the player's "Show chess notation"
+switch, the same one reviews and practice use.
 
 **Reading a move.** `readLessonMove(step:played:)` compares the player's move
 with a `read_move` step's. `ReadMoveModel` and `ReadMoveView` show it.
