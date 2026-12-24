@@ -153,6 +153,7 @@ fn main() -> Result<()> {
 
             // The truth, as deep as DEPTH sees it.
             let base = deep.look(pos, 1)?;
+            let best = base.best().and_then(|l| l.pv.first().cloned());
             let base = base.best().map_or(Score::Cp(0), |l| l.score.flip());
             // Their best moves with a free move, looked at again when they
             // seem to win something.
@@ -170,7 +171,7 @@ fn main() -> Result<()> {
                 "game": g, "ply": i, "fen": r.fen, "kind": r.kind, "mv": r.threat_move, "pawns": r.pawns,
                 "won": r.won, "chance": r.chance, "quick_line": r.threat_line, "mate_in": r.mate_in,
                 "text": template_hint(&r).text, "opened": r.opened, "ms": ms, "searches": quick.searches,
-                "base": cp(base), "base_win": base.win_chance(), "hinted": hinted, "theirs": theirs,
+                "best": best, "base": cp(base), "base_win": base.win_chance(), "hinted": hinted, "theirs": theirs,
             });
             writeln!(out, "{row}")?;
         }
