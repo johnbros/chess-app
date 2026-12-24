@@ -8,7 +8,7 @@ use shakmaty::san::SanPlus;
 use shakmaty::{Bitboard, Chess, Color, Move, Position, Role, Square};
 
 use coach_core::engine::Score;
-use coach_core::facts::parse_uci;
+use coach_core::facts::{PieceKind, parse_uci};
 use coach_core::ideas::{MoveIdea, move_idea};
 
 /// One of the engine's lines in a position.
@@ -379,6 +379,8 @@ pub fn forcing(pos: &Chess, line: &Line) -> Option<String> {
 pub fn answers_threat(pos: &Chess, line: &Line) -> Option<String> {
     let s = san(pos, line.mv);
     match move_idea(pos, line.mv, &line.pv[1.min(line.pv.len())..], None) {
+        // A quiet pawn step out of danger isn't much of an answer to teach.
+        MoveIdea::Escape { piece: PieceKind::Pawn } => None,
         MoveIdea::Escape { piece } => Some(format!("Their last move attacks your {}, and {s} gets it to safety", piece.name())),
         MoveIdea::Protect { piece, .. } => Some(format!("Their last move attacks your {}, and {s} guards it", piece.name())),
         MoveIdea::StopMate => Some(format!("They threaten mate, and {s} stops it")),

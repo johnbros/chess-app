@@ -571,12 +571,14 @@ fn plain_miss_core(r: &ExplainRequest) -> String {
     };
     let positional = || {
         let (b, a) = (band(r.win_chance_before), band(r.win_chance_after));
+        // The reason, when their answer shows one: what the move lets them do.
+        let lets = lets_them(r, &v).map(|l| format!(" {l}")).unwrap_or_default();
         if b == a {
             v.fill(&format!(
-                "Nothing is lost, and {{your}} position is still {a}, but this wasn't the strongest move."
+                "Nothing is lost, and {{your}} position is still {a}, but this wasn't the strongest move.{lets}"
             ))
         } else {
-            v.fill(&format!("Nothing is lost right away, but {{your}} position goes from {b} to {a}."))
+            v.fill(&format!("Nothing is lost right away, but {{your}} position goes from {b} to {a}.{lets}"))
         }
     };
 
@@ -662,6 +664,11 @@ fn plain_miss_core(r: &ExplainRequest) -> String {
         (None, Some(words)) if matches!(r.miss, Some(MissKind::MissedMate)) => {
             out.push(format!("It starts with this: {words}."));
         }
+        // Nothing to say of the move itself: say what it avoids, when the
+        // move played loses something and this one doesn't.
+        (None, Some(words)) if keeps_material(r) => {
+            out.push(v.fill(&format!("A better move{{for_them}} was to {words}, and then nothing is lost.")))
+        }
         (None, Some(words)) => out.push(v.fill(&format!("A better move{{for_them}} was to {words}."))),
         (None, None) if r.best.is_some() => out.push("There was a better move here.".to_owned()),
         _ => {}
@@ -676,6 +683,140 @@ fn plain_miss_core(r: &ExplainRequest) -> String {
         *last = format!("{stem}, which keeps {kept}.");
     }
     out.join(" ")
+}
+
+/// For a good move that lets them win a pawn right away: that it is worth
+/// it, and what the reader gets for the pawn when the board shows it. None
+/// when no pawn is given up, or the game is decided anyway.
+fn pawn_for_something(r: &ExplainRequest, v: &Voice) -> Option<String> {
+    if r.verdict.is_error() || !(0.40..0.80).contains(&r.win_chance_after) {
+        return None;
+    }
+    let story = r.played_story.as_ref()?;
+    let given = story.pawns_given()?;
+    if r.best_story.as_ref().is_some_and(|b| r.best.is_some() && b.value() < 0) {
+        return None;
+    }
+    let (start, _) = plain_context(r)?;
+    let me = start.turn();
+    // Getting out of check isn't a choice to give a pawn.
+    if start.is_check() {
+        return None;
+    }
+    let mut pos = start;
+    let mut landed = None;
+    for (k, u) in story.uci.iter().enumerate() {
+        let m = words::parse_any(&pos, u)?;
+        // Their first answer takes it: otherwise the pawn goes in some later
+        // fight that this move isn't about.
+        if k == 1 && !m.capture().is_some_and(|c| c == Role::Pawn) {
+            return None;
+        }
+        // The best move that leaves some other pawn to be taken may just be
+        // the least bad one.
+        if k == 0 {
+            landed = Some(m.to());
+        } else if k == 1 && r.verdict == Verdict::Best && landed != Some(m.to()) {
+            return None;
+        }
+        pos.play_unchecked(m);
+    }
+    // They only win back a pawn the reader was ahead by: nothing is given up.
+    let count = |c: Color| {
+        let side = pos.board().by_color(c);
+        side.into_iter().filter_map(|sq| pos.board().role_at(sq)).map(crate::facts::value).sum::<i32>()
+    };
+    if count(me) >= count(!me) {
+        return None;
+    }
+    let pawns = material(given);
+    let (was, is) = (band(r.win_chance_before), band(r.win_chance_after));
+    match pawn_return(&pos, me) {
+        Some(gets) => Some(v.fill(&format!("{{They}} can win {pawns} after this, but it's worth it: {gets}."))),
+        None if was == is && r.win_chance_after > 0.45 => {
+            Some(v.fill(&format!("{{They}} can win {pawns} after this, but {{your}} position stays {is}.")))
+        }
+        None => None,
+    }
+}
+
+/// What the side `me` has to show for a pawn it is down, read off the
+/// board: more pieces out, an open line to their king, the middle, or a
+/// pawn on the run.
+fn pawn_return(pos: &Chess, me: Color) -> Option<&'static str> {
+    use shakmaty::{File, Rank, Square};
+    let board = pos.board();
+    let opening = pos.fullmoves().get() <= 15;
+    let home = |c: Color| if c == Color::White { Rank::First } else { Rank::Eighth };
+    let out = |c: Color| {
+        ((board.knights() | board.bishops()) & board.by_color(c)).into_iter().filter(|sq| sq.rank() != home(c)).count()
+    };
+    if opening && out(me) >= out(!me) + 2 {
+        return Some("{you} have more pieces out and ready to play");
+    }
+    if let Some(king) = board.king_of(!me)
+        && king.rank() == home(!me)
+        && matches!(king.file(), File::D | File::E)
+        && !board.pawns().into_iter().any(|p| p.file() == king.file())
+        && (board.by_color(me) & (board.queens() | board.rooks())).any()
+    {
+        return Some("{their} king is still in the middle, on a line with no pawns to hide behind");
+    }
+    let middle = |c: Color| {
+        [Square::D4, Square::E4, Square::D5, Square::E5]
+            .into_iter()
+            .filter(|&sq| board.piece_at(sq) == Some(c.pawn()))
+            .count()
+    };
+    if opening && middle(me) > middle(!me) {
+        return Some("{your} pawns hold the middle of the board");
+    }
+    None
+}
+
+/// The move played ends up losing material and the better one, followed the
+/// same way, doesn't.
+fn keeps_material(r: &ExplainRequest) -> bool {
+    r.played_story.as_ref().is_some_and(|s| s.settled() && s.value() < 0)
+        && r.best_story.as_ref().is_some_and(|s| s.settled() && s.value() >= 0 && s.lost.is_empty())
+}
+
+/// For a mistake that loses nothing at once: what their best answer does
+/// ("It lets them go after your queen with their knight."), when the better
+/// move wouldn't have allowed the same. None when their answer has no clear
+/// point.
+fn lets_them(r: &ExplainRequest, v: &Voice) -> Option<String> {
+    let (pos, _) = plain_context(r)?;
+    let [played, _] = shown_lines(r)?;
+    let reply = played.get(1)?;
+    let idea = reply.idea.as_ref().filter(|i| makes_trouble(i))?;
+    let best = r.best.as_ref().and_then(|b| words::parse_any(&pos, &b.uci))?;
+    let mut after_best = pos.clone();
+    after_best.play_unchecked(best);
+    let same = |m: &&shakmaty::Move| m.from() == reply.mv.from() && m.to() == reply.mv.to() && m.promotion() == reply.mv.promotion();
+    let still = after_best
+        .legal_moves()
+        .iter()
+        .find(same)
+        .is_some_and(|&m| crate::ideas::move_idea(&after_best, m, &[], Some(best)).kind() == idea.kind());
+    if still {
+        return None;
+    }
+    Some(v.fill(&format!("It lets {{them}} {}.", idea.phrase(!v.mine, VerbForm::Base))))
+}
+
+/// An answer that explains why a move that loses nothing fell short: it
+/// goes after something, or gets them something they were after.
+fn makes_trouble(i: &MoveIdea) -> bool {
+    matches!(
+        i,
+        MoveIdea::Attack { .. }
+            | MoveIdea::Uncover { .. }
+            | MoveIdea::Pin { .. }
+            | MoveIdea::ThreatenMate { .. }
+            | MoveIdea::PushFreePawn
+            | MoveIdea::Castle
+    )
 }
 
 fn plain_good(r: &ExplainRequest) -> String {
@@ -703,7 +844,15 @@ fn plain_good(r: &ExplainRequest) -> String {
         };
         let standing = band(r.win_chance_after);
         let idea = r.played_idea.as_ref().filter(|i| !i.is_vague());
+        let gambit = pawn_for_something(r, &v);
         match (r.kind, close_choice(r), idea) {
+            _ if gambit.is_some() => {
+                out.push(match idea {
+                    Some(i) => format!("{quality} It {}.", i.phrase(v.mine, VerbForm::Third)),
+                    None => quality.to_owned(),
+                });
+                out.extend(gambit);
+            }
             (MomentKind::CloseChoice, Some(alt), _) => {
                 let alt_idea = alt.idea.as_ref().expect("close choices have an idea");
                 let mine = match idea {
@@ -806,11 +955,12 @@ pub fn close_choice(r: &ExplainRequest) -> Option<&Candidate> {
     {
         return None;
     }
-    let played_kind = r.played_idea.as_ref().map(|i| i.kind());
+    // Offering a trade and making it are the same plan.
+    let played_kind = r.played_idea.as_ref().map(|i| if matches!(i, MoveIdea::OfferTrade { .. }) { "trade" } else { i.kind() });
     r.candidates.iter().find(|c| {
         c.uci != r.played.uci
             && c.win_chance >= r.win_chance_after - CLOSE_CHOICE_MARGIN
-            && c.idea.as_ref().is_some_and(|i| !i.is_vague() && Some(i.kind()) != played_kind)
+            && c.idea.as_ref().is_some_and(|i| !i.is_vague() && !i.is_quiet() && Some(i.kind()) != played_kind)
     })
 }
 
@@ -938,7 +1088,9 @@ or what the player has to deal with next."
     let top = "the better move";
     let played_san: Vec<String> = std::iter::once(r.played.san.clone()).chain(r.refutation.iter().cloned()).collect();
     let (played_story, best_story) = match (plain_context(r), shown_lines(r)) {
-        (Some((_, reader)), Some([played, best])) => (line_story(&played, reader), line_story(&best, reader)),
+        (Some((_, reader)), Some([played, best])) => {
+            (line_story(&played, reader, r.verdict.is_error()), line_story(&best, reader, false))
+        },
         _ => (r.played_line_words.clone(), if better(r) { r.best_line_words.clone() } else { Vec::new() }),
     };
     // Against an opponent at their level, when we know how one would answer.
@@ -1009,7 +1161,8 @@ or what the player has to deal with next."
 
     let played_ends = r.played_story.as_ref().and_then(|s| end_words(s, &v)).is_some();
     let best_ends = !best_story.is_empty() && best_end.and_then(|s| end_words(s, &v)).is_some();
-    let facts = fact_words(r, &v, played_ends, best_ends);
+    let mut facts = fact_words(r, &v, played_ends, best_ends);
+    facts.extend(pawn_for_something(r, &v));
     if !facts.is_empty() {
         p.push_str("\nFacts about the position:\n");
         for f in facts {
@@ -1230,15 +1383,20 @@ fn shown_lines(r: &ExplainRequest) -> Option<[Vec<Step>; 2]> {
 /// its idea when that says more than the move itself. No running count of
 /// material: the "How it ends up" line says it once, so the words can't
 /// contradict themselves.
-fn line_story(steps: &[Step], reader: Color) -> Vec<String> {
+fn line_story(steps: &[Step], reader: Color, quiet_answer: bool) -> Vec<String> {
     steps
         .iter()
-        .map(|s| {
+        .enumerate()
+        .map(|(k, s)| {
             let said = words::describe_move(&s.pos, s.mv, reader, s.previous, Form::Narrate);
             let mine = s.pos.turn() == reader;
             let said = match s.idea.as_ref() {
                 Some(i)
                     if !i.is_vague()
+                        // The first move's quiet idea is given with what the
+                        // moves are for; later ones would only crowd the
+                        // line, but their answer to a mistake is the reason.
+                        && (!i.is_quiet() || (quiet_answer && k == 1 && makes_trouble(i)))
                         && !(matches!(i, MoveIdea::TakeBack { .. }) && said.contains(" back"))
                         && !(matches!(i, MoveIdea::Check { .. }) && said.contains("Check!"))
                         && !(matches!(i, MoveIdea::Checkmate) && said.contains("Checkmate!")) =>
@@ -1341,6 +1499,7 @@ fn fact_words(r: &ExplainRequest, v: &Voice, played_ends: bool, best_ends: bool)
     let in_words = |mv: &str| ctx.as_ref().and_then(|(pos, reader)| move_words(pos, *reader, mv, Form::Infinitive));
     let names = |ps: &[PieceOn]| list(ps.iter().map(|t| t.piece.name().to_owned()).collect());
     let mates_now = r.facts.iter().any(|f| matches!(f, Fact::ForcesMate { mate_in: 0 | 1, .. }));
+    let gambit = pawn_for_something(r, v).is_some();
     let worst_alt = r
         .facts
         .iter()
@@ -1358,6 +1517,8 @@ fn fact_words(r: &ExplainRequest, v: &Voice, played_ends: bool, best_ends: bool)
                 Fact::MissedMate { mate_in, .. } => format!("{{You}} had a way to force checkmate in {mate_in} moves."),
                 Fact::ForcesMate { mate_in: 0 | 1, .. } => "This move is checkmate.".to_owned(),
                 Fact::ForcesMate { mate_in, .. } => format!("This move forces checkmate in {mate_in} moves."),
+                // A pawn given up for something is told as that instead.
+                Fact::HangingPiece { .. } if gambit => return None,
                 Fact::HangingPiece { piece, just_moved, already_attacked, defended, captured_by, .. } => {
                     let p = piece.piece.name();
                     let c = captured_by.name();
@@ -1620,7 +1781,7 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
                 | Fact::ForcesMate { .. }
                 | Fact::AlternativeFails { allows_mate_in: Some(_), .. }
         )
-    }) || all_ideas(r).chain(&shown).any(|i| matches!(i, MoveIdea::Checkmate | MoveIdea::StopMate))
+    }) || all_ideas(r).chain(&shown).any(|i| matches!(i, MoveIdea::Checkmate | MoveIdea::StopMate | MoveIdea::ThreatenMate { .. }))
         || [r.played_story.as_ref(), r.best_story.as_ref(), human_best_line(r)]
             .into_iter()
             .flatten()
@@ -1645,12 +1806,12 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
     problems
 }
 
-/// Every piece kind the request's moves and facts involve.
 /// The ideas of the move played, the better move and the candidates.
 fn all_ideas(r: &ExplainRequest) -> impl Iterator<Item = &MoveIdea> {
     r.played_idea.iter().chain(&r.best_idea).chain(r.candidates.iter().filter_map(|c| c.idea.as_ref()))
 }
 
+/// Every piece kind the request's moves and facts involve.
 fn involved_pieces(r: &ExplainRequest, shown: &[MoveIdea]) -> Vec<PieceKind> {
     let mut out: Vec<PieceKind> = vec![PieceKind::King];
     let mut add = |k: PieceKind| {
@@ -1708,21 +1869,10 @@ fn involved_pieces(r: &ExplainRequest, shown: &[MoveIdea]) -> Vec<PieceKind> {
             | Fact::MissedMaterial { won: ps, pawns, .. }
             | Fact::WinsMaterial { won: ps, pawns, .. } => {
                 ps.iter().for_each(|p| add(*p));
-                // "a rook's worth" / "a queen's worth" of material.
-                if *pawns == 5 {
-                    add(PieceKind::Rook);
-                }
-                if *pawns >= 8 {
-                    add(PieceKind::Queen);
-                }
+                material_names(*pawns).into_iter().for_each(&mut add);
             }
             Fact::AlternativeFails { loses_pawns, .. } => {
-                if *loses_pawns == 5 {
-                    add(PieceKind::Rook);
-                }
-                if *loses_pawns >= 8 {
-                    add(PieceKind::Queen);
-                }
+                material_names(*loses_pawns).into_iter().for_each(&mut add);
             }
             _ => {}
         }
@@ -1742,6 +1892,7 @@ fn involved_pieces(r: &ExplainRequest, shown: &[MoveIdea]) -> Vec<PieceKind> {
 
 fn explain_miss(r: &ExplainRequest) -> String {
     let played = &r.played.san;
+    let v = Voice::of(r);
     let mut out: Vec<String> = Vec::new();
     let mut best_mentioned = false;
 
@@ -1853,10 +2004,11 @@ fn explain_miss(r: &ExplainRequest) -> String {
         }),
         Some(MissKind::Positional) | None => {
             let (b, a) = (band(r.win_chance_before), band(r.win_chance_after));
+            let lets = lets_them(r, &v).map(|l| format!(" {l}")).unwrap_or_default();
             Some(if b == a {
-                format!("{played} doesn't lose anything, and {{your}} position is still {a}, but it wasn't the strongest move.")
+                format!("{played} doesn't lose anything, and {{your}} position is still {a}, but it wasn't the strongest move.{lets}")
             } else {
-                format!("{played} doesn't lose anything right away, but {{your}} position goes from {b} to {a}.")
+                format!("{played} doesn't lose anything right away, but {{your}} position goes from {b} to {a}.{lets}")
             })
         }
     };
@@ -1864,11 +2016,22 @@ fn explain_miss(r: &ExplainRequest) -> String {
 
     if let Some(best) = &r.best
         && !best_mentioned {
-            let idea = r.best_line.iter().skip(1).take(3).cloned().collect::<Vec<_>>();
-            if idea.is_empty() {
-                out.push(format!("{} was better.", best.san));
-            } else {
-                out.push(format!("{} was better, for example {}.", best.san, r.best_line[..=idea.len()].join(" ")));
+            // What the better move does, then how it might go.
+            let does = r
+                .best_idea
+                .as_ref()
+                .filter(|i| !i.is_vague())
+                .map(|i| format!(": it {}", i.phrase(v.mine, VerbForm::Third)))
+                .unwrap_or_default();
+            let next = r.best_line.iter().skip(1).take(3).count();
+            match (next, does.is_empty()) {
+                (0, _) => out.push(format!("{} was better{does}.", best.san)),
+                (n, true) => {
+                    out.push(format!("{} was better, for example {}.", best.san, r.best_line[..=n].join(" ")))
+                }
+                (n, false) => {
+                    out.push(format!("{} was better{does}. For example {}.", best.san, r.best_line[..=n].join(" ")))
+                }
             }
         }
     Voice::of(r).fill(&out.join(" "))
@@ -1876,6 +2039,7 @@ fn explain_miss(r: &ExplainRequest) -> String {
 
 fn explain_good(r: &ExplainRequest) -> String {
     let played = &r.played.san;
+    let v = Voice::of(r);
     let mut out: Vec<String> = Vec::new();
 
     for f in &r.facts {
@@ -1899,7 +2063,22 @@ fn explain_good(r: &ExplainRequest) -> String {
             Verdict::Excellent => "an excellent move",
             _ => "a good move",
         };
-        out.push(format!("{played} is {quality}, and {{your}} position stays {}.", band(r.win_chance_after)));
+        let does = r
+            .played_idea
+            .as_ref()
+            .filter(|i| !i.is_vague())
+            .map(|i| format!(": it {}", i.phrase(v.mine, VerbForm::Third)))
+            .unwrap_or_default();
+        match pawn_for_something(r, &v) {
+            Some(gambit) => out.push(format!("{played} is {quality}{does}. {gambit}")),
+            None if does.is_empty() => {
+                out.push(format!("{played} is {quality}, and {{your}} position stays {}.", band(r.win_chance_after)))
+            }
+            None => out.push(format!(
+                "{played} is {quality}{does}. {{Your}} position stays {}.",
+                band(r.win_chance_after)
+            )),
+        }
     }
 
     // Why the other candidates fall short: the most instructive one.
@@ -1937,6 +2116,13 @@ fn mate_phrase(n: u32) -> String {
         0 | 1 => String::new(),
         n => format!(" in {n}"),
     }
+}
+
+/// The pieces [`material`] names for an amount ("two pawns", "more than a
+/// rook's worth"), which are words for it and not pieces on the board.
+pub(crate) fn material_names(pawns: i32) -> Vec<PieceKind> {
+    let words = material(pawns);
+    [PieceKind::Pawn, PieceKind::Rook, PieceKind::Queen].into_iter().filter(|k| words.contains(k.name())).collect()
 }
 
 /// "a pawn", "a piece", "a rook", ... for a material amount in pawns.
@@ -2068,11 +2254,107 @@ mod tests {
         assert!(TemplateExplainer.explain(&req).unwrap().tip.is_none());
         req.notation = true;
         let text = TemplateExplainer.explain(&req).unwrap().text;
-        assert_eq!(text, "Nf6 lets them force checkmate, starting with Qxf7#. g6 was better, for example g6 Qf3.");
+        assert_eq!(text, "Nf6 lets them force checkmate, starting with Qxf7#. g6 was better: it stops their checkmate threat. For example g6 Qf3.");
         // Told to White, whose opponent made the move.
         req.player = Some(Side::White);
         let text = TemplateExplainer.explain(&req).unwrap().text;
-        assert_eq!(text, "Nf6 lets you force checkmate, starting with Qxf7#. g6 was better, for example g6 Qf3.");
+        assert_eq!(text, "Nf6 lets you force checkmate, starting with Qxf7#. g6 was better: it stops your checkmate threat. For example g6 Qf3.");
+    }
+
+    #[test]
+    fn a_quiet_better_move_is_explained_by_what_it_does() {
+        // From a real game, move 26: the bishop move loses nothing, and the
+        // better one was a rook to the open line. It used to read "A better
+        // move was to move your rook."
+        let j = judged(
+            "[FEN \"6k1/p4p1p/3b4/2pB4/P1Pp1P2/6P1/r6P/3R2K1 w - - 1 26\"]\n\n26. Bc6 *",
+            0,
+            analysis(vec![(Score::Cp(10), vec!["d1b1", "d4d3", "b1b7", "a2a1", "g1f2", "d3d2"])]),
+            analysis(vec![(Score::Cp(130), vec!["d6c7", "h2h4", "c7a5", "h4h5", "h7h6"])]),
+        );
+        assert_eq!(j.verdict, Verdict::Inaccuracy, "{} {}", j.cp_loss, j.stake);
+        let mut req = ExplainRequest::from_judgement(&j, Some(750));
+        assert_eq!(req.best_idea, Some(MoveIdea::OpenFile { half: false }));
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(
+            text.contains("A better move was to put your rook on an open file, with no pawns in its way."),
+            "{text}"
+        );
+        assert!(check_plain(&req, &text).is_empty(), "{:?}", check_plain(&req, &text));
+        let mp = model_prompt(&req).prompt;
+        assert!(mp.contains("The better move: it puts your rook on an open file"), "{mp}");
+        // Said once, not again in the line.
+        assert_eq!(mp.matches("open file").count(), 1, "{mp}");
+        req.notation = true;
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(text.contains("Rb1 was better: it puts your rook on an open file"), "{text}");
+    }
+
+    #[test]
+    fn a_slip_says_what_their_answer_does() {
+        let j = judged(
+            "[FEN \"r4rk1/pp3ppp/3p4/8/8/5N2/PP3PPP/R4RK1 w - - 0 18\"]\n\n18. Nd4 *",
+            0,
+            analysis(vec![(Score::Cp(90), vec!["f1d1", "a8d8", "d1d3", "d6d5", "a1d1", "f8e8"])]),
+            analysis(vec![(Score::Cp(40), vec!["f8e8", "a1d1", "e8e4", "d4b5", "a7a6", "b5d6"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, Some(750));
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        // Their answer goes after nothing, so nothing is made up.
+        assert!(!text.contains("It lets them"), "{text}");
+        // This time a pawn chases the knight at once.
+        let j = judged(
+            "[FEN \"r4rk1/pp3ppp/3p4/8/8/5N2/PP3PPP/R4RK1 w - - 0 18\"]\n\n18. Ng5 *",
+            0,
+            analysis(vec![(Score::Cp(90), vec!["f1d1", "a8d8", "d1d3", "d6d5", "a1d1", "f8e8"])]),
+            analysis(vec![(Score::Cp(40), vec!["h7h6", "g5e4", "d6d5", "e4c5", "b7b6", "c5b3"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, Some(750));
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(text.contains("It lets them go after your knight with their pawn."), "{text}");
+        assert!(check_plain(&req, &text).is_empty(), "{:?}", check_plain(&req, &text));
+    }
+
+    #[test]
+    fn a_sound_pawn_sacrifice_is_told_as_one() {
+        let j = judged(
+            "1. e4 e5 2. f4 *",
+            2,
+            analysis(vec![(Score::Cp(25), vec!["g1f3", "b8c6", "d2d4", "e5d4", "f3d4", "g8f6"])]),
+            analysis(vec![(Score::Cp(62), vec!["e5f4", "g1f3", "g7g5", "d2d4", "d7d6", "b1c3"])]),
+        );
+        let mut req = ExplainRequest::from_judgement(&j, Some(750));
+        assert_eq!(req.focus, ExplainFocus::GoodMove);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert_eq!(
+            text,
+            "Good move. It puts pressure on their pawn on e5 with your pawn. \
+             They can win a pawn after this, but it's worth it: your pawns hold the middle of the board."
+        );
+        assert!(check_plain(&req, &text).is_empty(), "{:?}", check_plain(&req, &text));
+        let mp = model_prompt(&req).prompt;
+        assert!(mp.contains("it's worth it: your pawns hold the middle"), "{mp}");
+        assert!(!mp.contains("Nothing protects it"), "{mp}");
+        // Told to Black, whose opponent played it.
+        req.player = Some(Side::Black);
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(text.contains("You can win a pawn after this, but it's worth it: their pawns hold"), "{text}");
+    }
+
+    #[test]
+    fn a_pawn_that_only_goes_back_is_no_sacrifice() {
+        // White took on d5 first: when Black takes back, they are level.
+        let j = judged(
+            "1. e4 d5 2. exd5 Nf6 3. d4 *",
+            4,
+            analysis(vec![(Score::Cp(60), vec!["d2d4", "f6d5", "g1f3", "g7g6", "c2c4", "d5b6"])]),
+            analysis(vec![(Score::Cp(-60), vec!["f6d5", "g1f3", "g7g6", "c2c4", "d5b6", "b1c3"])]),
+        );
+        let req = ExplainRequest::from_judgement(&j, Some(750));
+        assert_eq!(req.played_story.as_ref().unwrap().pawns_given(), Some(1));
+        let text = TemplateExplainer.explain(&req).unwrap().text;
+        assert!(!text.contains("win a pawn"), "{text}");
+        assert!(!model_prompt(&req).prompt.contains("worth it"));
     }
 
     #[test]

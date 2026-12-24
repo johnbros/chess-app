@@ -30,6 +30,16 @@ const CONCRETE_CP: i32 = 60;
 /// Centipawns the engine must see per pawn between two lines that both win
 /// material, for the gap to count.
 const SEEN_CP: i32 = 40;
+/// A pawn given up is sound when the engine sees less than this lost for
+/// each pawn (a whole pawn: it gets something back for it) ...
+const PAWN_CP: i32 = 100;
+/// ... and the mover stands no worse than this after it. Gambits like the
+/// King's Gambit are here, a little short of level against an engine and fine
+/// against people. A pawn simply dropped leaves them a pawn worse.
+const GAMBIT_CP: i32 = 70;
+/// ... in a game still to be decided. Further ahead than this the engine's
+/// score hardly moves for a pawn, so the pawn counts as what it is.
+const DECIDED_CP: i32 = 200;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ReviewOptions {
@@ -366,10 +376,19 @@ pub fn judge_with(
     };
     let mate_at_stake = (best_story.value() == 100 && played_story.value() < 100)
         || (played_story.value() == -100 && best_story.value() > -100);
+    // The move pushed a pawn to where their answer takes it.
+    let offers_pawn = ply.mv.role() == shakmaty::Role::Pawn
+        && played_story
+            .uci
+            .get(1)
+            .and_then(|u| facts::parse_uci(&ply.after, u))
+            .is_some_and(|m| m.is_capture() && m.to() == ply.mv.to());
     let stake = if played_best {
         0
     } else if mate_at_stake {
         100
+    } else if gives_pawns_soundly(&played_story, offers_pawn, best_value, cp_loss, eval_after) {
+        0
     } else {
         material_stake(best_value, played_story.value(), cp_loss)
     };
@@ -518,7 +537,7 @@ fn unfinished_ends(j: &MoveJudgement, more: &dyn Fn(&Chess) -> Option<Vec<String
 }
 
 /// Centipawns from a score, with mates as ±10000 (nearer mates larger).
-fn centipawns(s: Score) -> i32 {
+pub(crate) fn centipawns(s: Score) -> i32 {
     match s {
         Score::Cp(cp) => cp.clamp(-5000, 5000),
         Score::Mate(m) if m > 0 => 10000 - m,
@@ -535,6 +554,27 @@ fn material_stake(best: i32, played: i32, cp_loss: i32) -> i32 {
     if played > 0 && cp_loss < SEEN_CP * gap { 0 } else { gap }
 }
 
+/// A pawn sacrifice that works: the move pushes a pawn to where they take it
+/// at once, the line gives up a pawn or two (never the exchange or a piece)
+/// where the better line only holds what it has, the engine sees less than
+/// those pawns lost, and the mover still stands about level or better in a
+/// game that isn't decided. The pawns are then not at
+/// stake: they bought something. A pawn dropped for nothing costs the
+/// engine's full pawn or leaves the mover worse, and still counts, and so
+/// does one thrown away in a won or lost game.
+fn gives_pawns_soundly(
+    played: &LineStory,
+    offered: bool,
+    best_value: i32,
+    cp_loss: i32,
+    eval_after: Score,
+) -> bool {
+    let Some(given) = played.pawns_given().filter(|_| offered) else { return false };
+    best_value <= 0
+        && cp_loss < PAWN_CP * given
+        && matches!(eval_after, Score::Cp(cp) if (-GAMBIT_CP..=DECIDED_CP).contains(&cp))
+}
+
 /// The verdict in beginner terms: what the move gives away on the board,
 /// followed until things settle, rather than how far the engine's winning
 /// chances drop.
@@ -547,7 +587,8 @@ fn material_stake(best: i32, played: i32, cp_loss: i32) -> i32 {
 ///   worth knowing about, not the lesson of the game at this level.
 /// - When the engine sees almost no loss (under 60 centipawns), the move is
 ///   fine even if a line shows material going: that is a sacrifice that pays
-///   off later.
+///   off later. A pawn or two given up soundly ([`gives_pawns_soundly`]) comes
+///   in with no stake, so the engine's view decides there as well.
 ///
 /// Unlike winning chances, material keeps counting when a game is already
 /// decided: hanging the queen while up a rook is still a blunder.
@@ -688,7 +729,9 @@ pub struct SideSummary {
 /// 1: reviews from before reviews were marked (read as 0).
 /// 2: a line that ends in a perpetual check, a repetition or a stalemate is
 ///    a draw, and a won game let go to one is a blunder.
-pub const JUDGING_VERSION: u32 = 2;
+/// 3: a pawn given up for enough in return isn't at stake, so a sound pawn
+///    sacrifice is no mistake; quiet moves have ideas of their own.
+pub const JUDGING_VERSION: u32 = 3;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GameReview {
@@ -1308,6 +1351,64 @@ mod tests {
         // Allowing mate is always a blunder; missing a long mate is not.
         assert_eq!(concrete_verdict(0.0, 0, 100, false, &story(0, Some(Side::Black), 4), &story(0, None, 2)), Verdict::Blunder);
         assert_eq!(concrete_verdict(0.06, 300, 99, false, &story(1, None, 4), &story(0, Some(Side::White), 25)), Verdict::Mistake);
+    }
+
+    /// The judgement of `ply` in a game, from fixed engine lines.
+    fn judged(pgn: &str, ply: usize, before: (i32, &str), after: (i32, &str)) -> MoveJudgement {
+        let game = Game::from_pgn(pgn).unwrap();
+        let line = |(cp, pv): (i32, &str)| analysis(vec![(Score::Cp(cp), pv.split(' ').collect())]);
+        judge(&game.plies()[ply], &line(before), &line(after))
+    }
+
+    #[test]
+    fn a_sound_pawn_sacrifice_is_no_mistake() {
+        // The King's Gambit: 87 centipawns to the engine, and a pawn down,
+        // but White gets the middle for it.
+        let best = "g1f3 b8c6 d2d4 e5d4 f3d4 g8f6";
+        let j = judged("1. e4 e5 2. f4 *", 2, (25, best), (62, "e5f4 g1f3 g7g5 d2d4 d7d6 b1c3"));
+        assert_eq!(j.played_story.as_ref().unwrap().pawns_given(), Some(1));
+        assert_eq!((j.stake, j.verdict, j.miss), (0, Verdict::Good, None));
+        // A pawn left to be taken by a move elsewhere isn't a gambit: from
+        // clearly better to level, the pawn is what was lost.
+        let queen = "[FEN \"rn1qkbnr/pp2pppp/2p1b3/3p4/2PP4/2N5/PP2PPPP/R1BQKBNR w KQkq - 2 4\"]\n\n4. f3 *";
+        let j = judged(queen, 0, (91, "d1b3 d8b6 c4c5 b6b3 a2b3 b8d7"), (0, "d5c4 e2e4 b7b5 g1e2 g8f6 e2f4"));
+        assert_eq!((j.stake, j.verdict), (1, Verdict::Inaccuracy));
+    }
+
+    #[test]
+    fn a_pawn_dropped_for_nothing_still_counts() {
+        // Pushing a pawn where it is simply taken: a pawn and more lost.
+        let best = "g1f3 b8c6 d2d4 e5d4 f3d4 g8f6";
+        let j = judged("1. e4 e5 2. b4 *", 2, (25, best), (148, "f8b4 c2c3 b4a5 g1f3 b8c6 f1c4"));
+        assert_eq!((j.stake, j.verdict), (1, Verdict::Inaccuracy));
+        // Leaving e5 to be taken: the engine is a pawn down on it.
+        let j = judged(
+            "1. e4 e5 2. Nf3 Nf6 3. Nc3 Bc5 *",
+            5,
+            (-20, "b8c6 f1c4 f8c5 d2d3 a7a5 e1g1"),
+            (116, "f3e5 e8g8 e5f3 d7d5 e4e5 f8e8"),
+        );
+        assert_eq!((j.stake, j.verdict), (1, Verdict::Inaccuracy));
+        // Two pawns dropped in a won game: the score hardly moves, but they
+        // are gone.
+        let won = "[FEN \"1k5r/p3N3/3r4/7p/2p5/3P1PP1/P2K3P/R3R3 w - - 0 28\"]\n\n28. Kc3 *";
+        let j = judged(won, 0, (704, "e1e4 b8c7 d3d4 h8e8 e7f5 d6d7"), (-617, "d6d3 c3c2 d3f3 e7f5 a7a6 a1b1"));
+        assert_eq!((j.stake, j.verdict), (2, Verdict::Mistake));
+    }
+
+    #[test]
+    fn only_pawns_count_as_a_pawn_sacrifice() {
+        let gives = |won: &[facts::PieceKind], lost: &[facts::PieceKind], material: i32| {
+            LineStory { won: won.to_vec(), lost: lost.to_vec(), ..story(material, None, 4) }.pawns_given()
+        };
+        use facts::PieceKind::*;
+        assert_eq!(gives(&[], &[Pawn], -1), Some(1));
+        // Knights traded on the way, a bishop for a knight too.
+        assert_eq!(gives(&[Knight], &[Bishop, Pawn, Pawn], -2), Some(2));
+        // The exchange, a piece for two pawns, and a win aren't.
+        assert_eq!(gives(&[Knight], &[Rook], -2), None);
+        assert_eq!(gives(&[Pawn, Pawn], &[Knight], -1), None);
+        assert_eq!(gives(&[Pawn], &[], 1), None);
     }
 
     #[test]

@@ -29,6 +29,8 @@ holds everything an explainer may say, and nothing else:
 - **Ideas:** what each move is for, read off the board and the engine's reply
   (`MoveIdea`: castle, develop a piece, take back, trade, give up material,
   win a piece, stop a checkmate threat, get a piece out of danger, and more).
+  Quiet moves, the ones that take and threaten nothing, have ideas of their
+  own; see [below](#quiet-moves).
 - **Candidates:** the engine's top moves before the move, each with its line,
   winning chances and idea. Two good moves with different ideas are a choice
   of plan, not right and wrong.
@@ -43,6 +45,34 @@ holds everything an explainer may say, and nothing else:
   already send them to the board), `standard`, or `brief` from 1600 (no habit
   tip). The punishing replies are judged at the opponent's level, so "stronger
   opponents almost always spot it" against a strong bot.
+
+### Quiet moves
+
+"A better move was to move your rook" teaches nothing. When no louder idea
+fits, `quiet_idea` in `ideas.rs` looks for what the move changes on the board,
+in this order of interest: it threatens checkmate, stops a fork, uncovers an
+attack, pins or unpins a piece, gets a pawn out of danger, protects something
+that was in danger, offers or avoids a trade, stops or helps a pawn on its way to
+queening, gets the king away from checks or gives it a way out, puts a rook on
+an open file, puts pressure on a piece, lets another piece out, keeps a piece
+off a square, or gives the piece more squares. Each is checked on the board
+before and after the move, and one that doesn't hold isn't said. Only when
+none holds is the idea `Improve`, and then the words just name the move. In
+100 beginner games from Lichess, better moves left with only `Improve` fell
+from 446 to 123 of about 1,420.
+
+Quiet ideas explain the move being asked about. In the steps of a line they are left
+out, so a line of moves doesn't fill up with small reasons. The one exception
+is the reply to a mistake: a slip that loses nothing says what it lets the
+other side do, "It lets them go after your knight with their pawn", but only
+when the better move wouldn't have allowed the same. When the better move's
+point is that nothing falls, it says so: "and then nothing is lost".
+
+A sound pawn sacrifice ([JUDGING.md](JUDGING.md#pawns-given-up-for-something))
+is told as one: "They can win a pawn after this, but it's worth it: your pawns
+hold the middle of the board", or "but your position stays about equal" when
+nothing on the board shows what they got and the balance really didn't move.
+It isn't said when the pawn only gives back one they had won.
 
 The request is not shaped as training data. It is shaped so a pretrained model
 already on the device can word it: with the full sequence and the facts in

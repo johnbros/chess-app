@@ -98,6 +98,19 @@ impl LineStory {
         }
     }
 
+    /// How many pawns the line gives up when pawns are all it gives up: the
+    /// pieces taken on both sides match, and a pawn or two are missing. None
+    /// for a line that loses a piece or the exchange, or isn't settled.
+    pub fn pawns_given(&self) -> Option<i32> {
+        let pieces = |ps: &[PieceKind]| {
+            let mut v: Vec<i32> = ps.iter().map(|&p| crate::facts::kind_value(p)).filter(|&v| v > 1).collect();
+            v.sort_unstable();
+            v
+        };
+        let given = -self.value();
+        (matches!(given, 1 | 2) && self.settled() && pieces(&self.won) == pieces(&self.lost)).then_some(given)
+    }
+
     /// The same line counted from the other side.
     pub fn flipped(&self) -> LineStory {
         LineStory {

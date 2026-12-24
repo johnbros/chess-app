@@ -49,12 +49,37 @@ pawns (a mate counts as 100):
   each pawn between them, the gap doesn't count: it is only how the other side
   chose to lose the piece (traded in one line, dropped in the other).
 
+- a pawn or two given up soundly isn't at stake (next section).
+
 So hanging a queen while already losing is a blunder (winning chances barely
 move, but the queen is gone), and a quiet positional slip no longer gets the
 same weight as giving away a piece. A better line that gives material back on
 purpose (a sacrifice the engine likes) counts as even, not as a loss.
 
 Key moments are picked by stake first, then engine loss.
+
+### Pawns given up for something
+
+Counting pawns alone marked the King's Gambit (1. e4 e5 2. f4) as an
+inaccuracy that "hung a pawn". `review::gives_pawns_soundly` takes the pawns
+off the stake when all of these hold:
+
+- the move offers the pawn itself: the pawn that moved is the one taken in
+  reply. A pawn left to be taken by a move elsewhere was forgotten, not given;
+- the line after the move gives up one or two pawns and nothing else, and
+  settles there (`LineStory::pawns_given`); the exchange or a piece never
+  counts;
+- the better line doesn't win anything itself;
+- the engine sees less than a full pawn lost for each pawn given;
+- the player still stands about level: no worse than 0.7 of a pawn behind;
+- the game isn't already won, the player more than two pawns ahead after the
+  move: there a dropped pawn is just dropped.
+
+The verdict then goes by the engine's loss, as for any quiet move. A pawn
+left where it is simply taken (1. e4 e5 2. b4, or forgetting to protect e5)
+costs the engine's full pawn or leaves the player worse, and is still called
+out. In 100 beginner games from Lichess this changed three verdicts, two of
+them the King's Gambit, all from inaccuracy to good.
 
 ## Realistic replies with Maia
 
