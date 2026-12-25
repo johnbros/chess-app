@@ -78,12 +78,11 @@ struct EngineTests {
         let whiteGame = try #require(forWhite.game)
         #expect(whiteGame.playback.steps[2].words.hasPrefix("They"))
 
-        // A model explainer writes from the moves; the draft is its fallback.
+        // A model explainer words the notes; the draft is its fallback.
         let prompt = modelPrompt(request: nf6.judgement.explainRequest())
         #expect(prompt.draft == text)
         #expect(!prompt.prompt.contains(text.text))
-        #expect(prompt.prompt.contains("The idea: to"))
-        #expect(prompt.prompt.contains("Checkmate!"))
+        #expect(prompt.prompt.contains("and that's checkmate."))
     }
 
     @Test func judgesAMoveInAPosition() async throws {

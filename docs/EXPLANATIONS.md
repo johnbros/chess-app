@@ -5,7 +5,7 @@ work out what happened; an explainer only puts that into words.
 
 ## The request
 
-`coach_core::ExplainRequest` (schema version 4, in `crates/coach-core/src/explain.rs`)
+`coach_core::ExplainRequest` (schema version 6, in `crates/coach-core/src/explain.rs`)
 holds everything an explainer may say, and nothing else:
 
 - **The moment:** the position before the move, the move played, the better
@@ -41,8 +41,7 @@ holds everything an explainer may say, and nothing else:
   not as a mistake the reader made.
 - **Level:** `player_level`, the reader's rating (the app is for 400 to 1600),
   from their skill profile ([SKILL.md](SKILL.md)), and `detail`, how much to
-  spell out: `full` under 1000 (the moves walked through when the text doesn't
-  already send them to the board), `standard`, or `brief` from 1600 (no habit
+  spell out: `full` under 1000 (the simplest words), `standard`, or `brief` from 1600 (no habit
   tip). The punishing replies are judged at the opponent's level, so "stronger
   opponents almost always spot it" against a strong bot.
 
@@ -74,9 +73,9 @@ hold the middle of the board", or "but your position stays about equal" when
 nothing on the board shows what they got and the balance really didn't move.
 It isn't said when the pawn only gives back one they had won.
 
-The request is not shaped as training data. It is shaped so a pretrained model
-already on the device can word it: with the full sequence and the facts in
-front of it, a chess move is usually easy to explain.
+The request is not shaped as training data. It holds everything known about
+the move; a pretrained model already on the device is given only the part that
+explains it (see [below](#how-a-model-explainer-works)).
 
 ## Explainers
 
@@ -89,9 +88,8 @@ first, then Windows, Linux and Android.
    go of a piece, ask: can they take it, and what protects it?"). Always
    there, fully offline, on every device. The fallback for everything else.
 2. **Apple's on-device model** (`AppleExplainer`, Swift, Foundation Models).
-   On iPhones and Macs with Apple Intelligence. It writes the explanation
-   itself from the full move sequences and the engine's facts, the way a coach
-   would talk you through the moves.
+   On iPhones and Macs with Apple Intelligence. It words the few things the
+   core picks out, the way a coach would say them.
 3. **A small open pretrained model, later.** Downloaded to the device, for
    phones and computers without an on-device model of their own (older
    iPhones, Windows, Linux, Android). Its explanations are less proven than
@@ -123,70 +121,84 @@ compare against.
 
 ## How a model explainer works
 
-The core builds the whole prompt, so every platform sends the same thing:
+On-device models are small, and a small model copies what it is shown. An
+earlier prompt gave it a page of rules and both lines move by move under
+headings, and the headings, the rules' own phrases and the move lists came
+back on the screen. So the core does the choosing and the model only does the
+wording (`crates/coach-core/src/explain/model.rs`). The same prompt serves
+every platform, and reviews, "Explain this move" and practice alike. Hints
+have a prompt of their own (`hint_prompt`), and "Where it turned" is written
+by the core with no model.
 
-- `model_prompt(request)` returns the instructions (two or three short
-  sentences that lead with the reason, plain words, no notation, no numbers, nothing the
-  moves and facts don't support, who "you" is, the reader's level), the
-  prompt for this moment, and the template draft.
-- When there was a better move, the words say why the move played falls
-  short and what it costs, then name the better move and why it works. They
-  don't walk through the moves: the board does, a move at a time, each with
-  its own words (`narrate_line`: the move, its point, like "going after their
-  queen", and after a capture where the material stands). What is won or
-  lost is said only from each line's "How it ends up", once. When the move
-  was good or best, no other line is sent at all, so the words stay on the
-  move the player can see. The proof is the moves themselves: the model is told never
-  to mention an engine, a computer or analysis, and never to guess what the
-  player was thinking or trying to do.
-- The better move is followed with the replies a player at the reader's level
-  would most likely make (`HumanView.best_likely_line`, from Maia), not only
-  the engine's perfect defence, so the line shows how it would really go. When
-  the likely replies give away more than the strongest ones, the prompt adds
-  what the strongest replies would still leave. The app's "See how a better
-  move plays out" steps through the same line on the board.
-- The prompt is everything the model needs, already in words: what kind of
-  moment it is ("Your move was a blunder"), how the position changed
-  ("slightly better before the move and is losing after it"), what happens
-  after the move played and, for a mistake, after the better move, move by
-  move, with whose move each is and its idea ("Their move: They move their
-  knight. The idea: to go after your queen with their knight."), how
-  each line ends up ("You win a bishop, after trading queens."), what the two
-  moves are for, and the other facts about the position as sentences.
-- The model does not see the template draft, so it doesn't just reword it.
-  The draft is kept for when the model is missing or its answer fails the
-  check, and the habit tip always comes from the templates. When a better
-  move wins something in a short line, the template draft says what it comes
-  to ("A better move was to take their queen with your pawn. Played out, you
-  win a bishop, after trading queens.").
-- `check_model(request, text)` holds a model's answer to more than
-  `check_plain`: at most four sentences (three when brief) and 75 words, and
-  what is won or lost said at most twice, and an opponent's move never told
-  as the player's own ("you made", "your move"). The template drafts may run
-  longer.
-- `check_plain(request, text)` reads the model's answer and lists problems:
-  move notation ("Rxg2+", "exd5"; a plain square like "g2" is fine), engine
+- `notes(request)` picks the one to three things that explain the move, most
+  important first, each a plain sentence a coach could say:
+  - a mistake: what it allows or misses, what that costs when the first
+    sentence doesn't already say it, and the better move with its point;
+  - a good move: what it does, and what it brings. No other move is
+    mentioned.
+
+  Everything is told from the reader's side ("You can win a rook for a
+  pawn", also when it was the opponent who gave it away). What a line comes
+  to leaves out even trades, and a swap that comes to a single pawn is
+  "slightly ahead", not a queen for a rook and a knight. How often players at
+  this level find a move stays in the request and the templates; the model
+  isn't given it.
+- `model_prompt(request)` returns short instructions (who it is talking to,
+  its own words, start with what happened, add nothing), the prompt ("Tell
+  the player this, in two or three short sentences", then the notes), and the
+  template draft. It doesn't say how good the move was: the app shows that
+  above the words, and the explanation should open with the reason. There are no headings, no numbered moves and no examples:
+  each of those has come back as if it were about the move. The model never
+  sees the draft.
+- A model that copies the notes outright still gives a short, right
+  explanation: the notes joined up always pass the check below.
+- `check_plain(request, text)` lists problems with any wording: move
+  notation ("Rxg2+", "exd5"; a plain square like "g2" is fine), engine
   symbols or percentages, numbers the facts don't give, checkmate no line
   has, pieces that none of the moves use, take or guard, any mention of an
   engine, a computer or analysis, and guesses at what the player was thinking
-  or hoping. The prompt's own sentences are written to pass this check, so a
-  model that only repeats what it is told passes too.
-- `check_model_answer(request, text)` sorts those problems into `wrong`
-  (something the moves don't back: a checkmate, piece or number, a good move
-  called a mistake, the opponent's move told as the player's) and `style`
-  (how it reads). The Apple explainer shows an answer with only style
-  problems as it is. A wrong one gets the model asked again in the same
-  conversation, with the problem named, up to three answers in all; only then
-  does the template draft show. Model errors are retried where that can help
-  (busy, a refused turn). Every answer, retry and fallback, with the reason,
-  is counted on the device (`ModelStats`) and shown in the settings menu
-  under "On-device model"; debug builds also label each explanation with who
-  wrote it. Nothing is sent anywhere.
+  or hoping.
+- `check_model(request, text)` holds a model's answer to more: three
+  sentences and 60 words at most, no headings, none of the prompt's phrases
+  and no run of six words from the instructions, what is won or lost said at
+  most twice, no piece lost or won that no line takes ("costing you a rook"
+  when it is the opponent's rook that goes), and an opponent's move never
+  told as the player's own ("you made", "your move"). The template drafts may
+  run longer.
+- `check_model_answer(request, text)` returns the answer as one paragraph,
+  its problems sorted into `wrong` and `style`, and `ask_again`: what to ask
+  next when there is any problem. That is a shorter question, with fewer
+  notes and what to do differently in plain words, for a fresh conversation:
+  a small model that can still see its bad answer mostly repeats it.
+- `best_of_answers(request, answers)`: when every try had a problem, the
+  opening sentences of an answer are shown if they pass the check by
+  themselves. The template draft shows only when nothing can be saved, or the
+  model can't run.
+- In the app, `ModelAnswers` runs those steps (three tries) for any model and
+  `AppleExplainer` puts Apple's behind it. Model errors are retried where that
+  can help (busy, a refused turn). Every answer, retry, shortened answer and
+  fallback, with the reason, is counted on the device (`ModelStats`) and shown
+  in the settings menu under "On-device model"; debug builds also label each
+  explanation with who wrote it. Nothing is sent anywhere.
+- The moves themselves are for the board, a move at a time, each with its own
+  words (`narrate_line`). The better move is followed there with the replies
+  a player at the reader's level would most likely make
+  (`HumanView.best_likely_line`, from Maia).
+
+For a rook given away for a pawn by the opponent, the prompt is:
+
+```text
+Tell the player this, in two or three short sentences of your own.
+
+They took your pawn with their rook, but your knight can take that rook and nothing protects it.
+You can win a rook for a pawn.
+They'd have done better to guard their pawn on f7 with their bishop.
+```
+
 - A won game let go to a draw (a perpetual check, a repetition or a
   stalemate in the line after the move) is told as that: what the move
   stopped guarding and the reply that goes after it, how the draw comes, and
-  what the better move keeps. The prompt gets the same under "What decides
-  it".
+  what the better move keeps, in the templates and in the notes.
 
 Through `coach-ffi` these are `modelPrompt`, `checkExplanation`,
 `templateExplanation` and `explainRequest(judgement:playerLevel:player:)`.
@@ -205,5 +217,12 @@ checker finds a problem in the words, it is printed after them.
 app's "Explain this move": "11" is White's 11th move, "12..." Black's.
 
 `--model-prompt` also prints what a model explainer is given for each
-explained moment, so you can paste it into a model by hand. Any line of the
-prompt that the checker wouldn't accept is flagged under it.
+explained moment, so you can paste it into a model by hand. If the checker
+wouldn't accept the notes themselves, that is flagged under them.
+
+`prompt_check` does the same over many games, and counts the notes that the
+checker would refuse:
+
+```sh
+cargo run --release -p coach-cli --example prompt_check -- games.pgn reviews.jsonl 5
+```

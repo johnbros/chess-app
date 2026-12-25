@@ -11,6 +11,8 @@ public final class ModelStats: @unchecked Sendable {
     public enum Fallback: String, CaseIterable, Sendable {
         /// The answer said something the moves don't back, every try.
         case wrongClaims = "said something the moves don't back"
+        /// Too long, or copied from the prompt, every try.
+        case wordy = "too long or copied its instructions"
         /// Apple's safety check stopped the answer.
         case guardrail = "stopped by Apple's safety check"
         /// The prompt was too long for the model.
@@ -47,11 +49,12 @@ public final class ModelStats: @unchecked Sendable {
         defaults.set(defaults.integer(forKey: key) + 1, forKey: key)
     }
 
-    /// The model wrote it. `tries` counts the first answer as 1.
-    public func answered(_ kind: Kind, tries: Int, styleSlips: Int = 0) {
+    /// The model wrote it. `tries` counts the first answer as 1. `cut`: only
+    /// the opening of its answer was shown, because the rest had a problem.
+    public func answered(_ kind: Kind, tries: Int, cut: Bool = false) {
         bump(key(kind, "answered"))
         if tries > 1 { bump(key(kind, "retried")) }
-        if styleSlips > 0 { bump(key(kind, "styleKept")) }
+        if cut { bump(key(kind, "cut")) }
     }
 
     /// The app's own wording was shown, and why. `detail` is the checker's
@@ -80,6 +83,7 @@ public final class ModelStats: @unchecked Sendable {
             let answered = count(kind, "answered"), retried = count(kind, "retried"), fell = fallbacks(kind)
             let name = kind == .explanation ? "Explanations" : "Hints"
             lines.append("\(name): \(answered) by the model (\(retried) on another try), \(fell) in the app's words")
+            if count(kind, "cut") > 0 { lines.append("  \(count(kind, "cut")) shortened") }
             for why in Fallback.allCases where fallbacks(kind, why) > 0 {
                 lines.append("  \(fallbacks(kind, why)) \(why.rawValue)")
             }
