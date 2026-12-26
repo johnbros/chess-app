@@ -1284,7 +1284,7 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
             .any(|s| s.mated.is_some())
         || r.candidates.iter().any(|c| c.line.iter().any(|m| m.ends_with('#')))
         || r.refutation.iter().chain(&r.best_line).any(|m| m.ends_with('#'));
-    if !mate_known && tokens.iter().any(|t| matches!(t.to_lowercase().as_str(), "checkmate" | "checkmates" | "mate" | "mates")) {
+    if !mate_known && tokens.iter().any(|t| matches!(t.to_lowercase().as_str(), "checkmate" | "checkmates" | "checkmated" | "checkmating" | "mate" | "mates" | "mated")) {
         problems.push("talks about checkmate, but no line or fact has one".into());
     }
 

@@ -288,6 +288,8 @@ impl<'a> Board<'a> {
             format!("{{Their}} {by} was already attacking {{your}} {p}, and this move doesn't save it.")
         } else if *just_moved && self.played.is_capture() {
             format!("{{You}} {}, but {{their}} {by} can take that {p}", self.played(Form::Past))
+        } else if *just_moved && self.played.is_promotion() {
+            format!("{{Your}} pawn became a {p} on {}{}, where {{their}} {by} can take it", piece.square, self.san(&self.r.played))
         } else if *just_moved {
             format!("{{Your}} {p} moved to {}{}, where {{their}} {by} can take it", piece.square, self.san(&self.r.played))
         } else {
@@ -347,11 +349,21 @@ impl<'a> Board<'a> {
     fn their_answer(&self, line: &[Step], net: Option<&Gain>) -> Option<(String, Vec<PieceKind>, bool)> {
         let them = !self.start.turn();
         let reply = line.get(1)?;
+        // Nothing costs anything in a line that comes out level or better.
+        let level = net.is_none() && self.r.played_story.as_ref().is_some_and(|s| s.value() >= 0);
         // A trade isn't what it costs, and neither is a piece that was only
         // taken because it had just taken something itself.
         let costs = |k: usize| {
             let s = &line[k];
+            let traded = line.get(k + 1).is_some_and(|n| {
+                n.mv.is_capture() && n.mv.to() == s.mv.to() && {
+                    let value = |r: Option<Role>| r.map_or(0, |r| crate::facts::kind_value(r.into()));
+                    value(n.mv.capture()) >= value(s.mv.capture())
+                }
+            });
             s.pos.turn() == them
+                && !level
+                && !traded
                 && s.mv.capture().is_some_and(|c| net.is_none_or(|n| n.main.contains(&c.into())))
                 && (k == 1 || !(line[k - 1].mv.is_capture() && line[k - 1].mv.to() == s.mv.to()))
         };
@@ -371,6 +383,9 @@ impl<'a> Board<'a> {
         let later = (2..line.len()).find(|&k| costs(k) || (line[k].pos.turn() == them && line[k].mv.is_promotion()));
         if let Some(k) = later {
             return Some(taking(k, "A few moves later"));
+        }
+        if level {
+            return None;
         }
         let said = format!("Now {{they}} can {}.", self.say(&reply.pos, reply.mv, Form::Infinitive));
         Some((said, Vec::new(), false))
@@ -394,8 +409,9 @@ impl<'a> Board<'a> {
     /// move.
     fn missed_tactic(&self) -> (Vec<String>, bool) {
         let best = self.best_gain();
+        // Only when no line was followed: one that was says what it comes to.
         let known = self.r.facts.iter().find_map(|f| match f {
-            Fact::MissedMaterial { pawns, .. } => Some(format!("That would have {} {}.", if self.v.mine { "won" } else { "cost you" }, material(*pawns))),
+            Fact::MissedMaterial { pawns, .. } if self.r.best_story.is_none() => Some(format!("That would have {} {}.", if self.v.mine { "won" } else { "cost you" }, material(*pawns))),
             _ => None,
         });
         let line = shown_lines(self.r).map(|[_, best]| best).unwrap_or_default();
@@ -569,6 +585,10 @@ impl<'a> Board<'a> {
         let Some(idea) = self.r.played_idea.as_ref().filter(|i| !i.is_vague() && !self.played.is_promotion()) else {
             return format!("{{You}} {}.", self.played(Form::Past));
         };
+        // Taking something that costs more than it wins.
+        if matches!(idea, MoveIdea::WinPiece { .. }) && self.played_net().is_some_and(|n| !self.for_mover(&n)) {
+            return format!("{{You}} {}.", self.played(Form::Past));
+        }
         let third = idea.phrase(self.v.mine, VerbForm::Third);
         if matches!(idea, MoveIdea::Castle) {
             return format!("Castling{san} gets {{your}} king safe.");
@@ -588,14 +608,20 @@ fn names(phrase: &str, m: Move) -> bool {
 }
 
 /// Whether the fork made by the move at `at` in `line` works: the forking
-/// piece isn't taken at once, and it goes on to win one of its targets.
+/// piece isn't taken at once, and it goes on to take one of its targets
+/// itself.
 fn fork_lands(line: &[Step], at: usize, targets: &[PieceOn]) -> bool {
     let Some(fork) = line.get(at) else { return false };
+    // A move that takes a piece is about that piece first.
+    if fork.mv.capture().is_some_and(|c| c != Role::Pawn) {
+        return false;
+    }
     if line.get(at + 1).is_some_and(|s| s.mv.is_capture() && s.mv.to() == fork.mv.to()) {
         return false;
     }
     line.iter().skip(at + 1).any(|s| {
         s.pos.turn() == fork.pos.turn()
+            && s.mv.from() == Some(fork.mv.to())
             && s.mv.capture().is_some_and(|c| targets.iter().any(|t| t.piece == PieceKind::from(c)))
     })
 }
