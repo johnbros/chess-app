@@ -48,7 +48,8 @@ struct ModelAnswersTests {
         let (outcome, asked) = try await play([.text(Self.phone), .text(Self.good)], request)
         #expect(outcome == .answered(Self.good, tries: 2, cut: false))
         #expect(asked.count == 2)
-        #expect(asked[1].count <= asked[0].count, "the second question is no longer than the first")
+        #expect(asked[1].contains("two short sentences"))
+        #expect(asked[1].hasSuffix("You don't lose a rook here."), "\(asked[1])")
         #expect(!asked[1].contains("The idea that decides"), "the bad answer isn't shown to the model again")
 
         // It never does better: the app's own words, not that answer.
