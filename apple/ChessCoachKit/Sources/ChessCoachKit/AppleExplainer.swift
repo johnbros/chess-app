@@ -80,7 +80,7 @@ enum ModelErrors {
 
 @Generable
 struct CoachNote {
-    @Guide(description: "What you say to the player, in two or three short sentences.")
+    @Guide(description: "What you say to them, in a few short sentences.")
     var text: String
 }
 #endif

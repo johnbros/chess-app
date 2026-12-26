@@ -34,7 +34,7 @@ struct ModelAnswers {
             switch try await ask(question) {
             case .failed(let why, let detail, let retry):
                 last = .fellBack(why, detail: detail)
-                if !retry { return best(request, answers) ?? last }
+                if !retry { return best(request, answers, tries: attempt) ?? last }
             case .text(let text):
                 let check = checkModelAnswer(request: request, text: text)
                 guard let again = check.askAgain else {
@@ -46,11 +46,11 @@ struct ModelAnswers {
                 question = again
             }
         }
-        return best(request, answers) ?? last
+        return best(request, answers, tries: tries) ?? last
     }
 
     /// What can be saved from answers that each had a problem.
-    private static func best(_ request: ExplainRequest, _ answers: [String]) -> Outcome? {
-        bestModelAnswer(request: request, answers: answers).map { .answered($0, tries: answers.count, cut: true) }
+    private static func best(_ request: ExplainRequest, _ answers: [String], tries: Int) -> Outcome? {
+        bestModelAnswer(request: request, answers: answers).map { .answered($0, tries: tries, cut: true) }
     }
 }

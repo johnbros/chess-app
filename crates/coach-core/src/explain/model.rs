@@ -37,7 +37,7 @@ pub struct ModelPrompt {
 /// were about the move.
 pub(crate) const MODEL_PLAIN_RULES: &str = "Say moves in everyday words, with no chess notation and no symbols.";
 
-const MODEL_NOTATION_RULES: &str = "The player reads chess notation, so you may name a move the way it is given to you.";
+const MODEL_NOTATION_RULES: &str = "They read chess notation, so you may name a move the way it is given to you.";
 
 /// The most sentences and words a model's answer may have. The notes are
 /// never longer than this ([`notes`]).
@@ -70,14 +70,14 @@ fn instructions(r: &ExplainRequest) -> String {
         "You are a friendly chess coach talking to {who}. \
 You are told what happened on the board. Say it in your own words, briefly, like a person at the board would. \
 Start with what happened, and don't add other moves, pieces or advice. \
-Always call the player \"you\" and their opponent \"they\". {rules}"
+Talk to them as \"you\" and call their opponent \"they\". {rules}"
     )
 }
 
 /// The question. It doesn't say how good the move was: the app shows that
 /// above the words, and a model told so opens with it instead of the reason.
 fn ask(length: &str) -> String {
-    format!("Tell the player this, in {length} of your own.")
+    format!("Tell them this, in {length} of your own.")
 }
 
 // ---------- the notes ----------
@@ -139,17 +139,32 @@ impl<'a> Board<'a> {
         Some(format!("{}{}", self.say(&self.start, m, form), self.san(best)))
     }
 
-    /// What an idea does, naming the move when the idea alone doesn't say
-    /// which piece moves: "push your pawn, which lets your bishop out".
-    fn idea(&self, m: Move, idea: &MoveIdea, form: Form) -> String {
-        let verb = if form == Form::Gerund { VerbForm::Gerund } else { VerbForm::Base };
-        let said = idea.phrase(self.v.mine, verb);
-        let mover = PieceKind::from(m.role()).name();
-        // An idea with a "which" of its own can't take another.
-        if m.is_castle() || said.contains("which") || said.split(|c: char| !c.is_alphabetic()).any(|w| w.trim_end_matches('s') == mover) {
-            return said;
-        }
-        format!("{}, which {}", self.say(&self.start, m, form), idea.phrase(self.v.mine, VerbForm::Third))
+    /// The better move with its point, naming the move when the idea alone
+    /// doesn't say which piece moves: "push your pawn, which lets your bishop
+    /// out". An idea the move played has too is no reason, so then only the
+    /// move is named.
+    fn better_words(&self) -> Option<String> {
+        let (m, best) = self.best()?;
+        let move_words = self.say(&self.start, m, Form::Infinitive);
+        let idea = self.r.best_idea.as_ref().filter(|i| {
+            !i.is_vague() && !m.is_capture() && !m.is_promotion() && self.r.played_idea.as_ref() != Some(*i)
+        });
+        let said = match idea {
+            // Any move gets out of check: that is no reason for this one.
+            None | Some(MoveIdea::GetOutOfCheck) => move_words,
+            Some(MoveIdea::Escape { piece }) if *piece == m.role().into() => format!("{move_words}, out of danger"),
+            Some(MoveIdea::Check { with }) if *with == m.role().into() => format!("{move_words}, with check"),
+            Some(i) => {
+                let phrase = i.phrase(self.v.mine, VerbForm::Base);
+                // An idea with a "which" of its own can't take another.
+                if m.is_castle() || phrase.contains("which") || names(&phrase, m) {
+                    phrase
+                } else {
+                    format!("{move_words}, which {}", i.phrase(self.v.mine, VerbForm::Third))
+                }
+            }
+        };
+        Some(format!("{said}{}", self.san(best)))
     }
 
     /// What the line after the move played comes to for the reader.
@@ -168,11 +183,25 @@ impl<'a> Board<'a> {
         })
     }
 
-    /// What the better move comes to for the reader.
-    fn best_net(&self) -> Option<Gain> {
+    /// What the better move wins for whoever moved, when that is more than the
+    /// move played does: against the replies a
+    /// player at the reader's level would make, or else the strongest ones.
+    /// The likely replies can end in a checkmate or a slip that hides what
+    /// was there to win.
+    fn best_gain(&self) -> Option<Gain> {
         self.best()?;
-        let story = human_best_line(self.r).or(self.r.best_story.as_ref())?;
-        Gain::of(story, self.v.mine, self.takes_queen(&best_shown_line(self.r)))
+        let gain = |s: Option<&LineStory>, line: &[String]| {
+            Gain::of(s?, self.v.mine, self.takes_queen(line)).filter(|n| self.for_mover(n))
+        };
+        let likely = gain(human_best_line(self.r), &best_shown_line(self.r));
+        let strongest = gain(self.r.best_story.as_ref(), &self.r.best_line);
+        // What the move played wins too isn't what was missed.
+        let played = self.played_net().filter(|n| self.for_mover(n)).map_or(0, |n| n.pawns);
+        [likely, strongest].into_iter().flatten().find(|n| n.pawns > played)
+    }
+
+    fn for_mover(&self, n: &Gain) -> bool {
+        n.reader_gains == self.v.mine
     }
 
     // ----- mistakes -----
@@ -197,6 +226,10 @@ impl<'a> Board<'a> {
             } else {
                 vec![self.nothing_lost()]
             };
+        }
+        // Losing material with no move or piece to show for it.
+        if out.is_empty() {
+            out.push(self.position_goes());
         }
         if !names_best {
             out.truncate(MAX_SENTENCES - 1);
@@ -241,6 +274,15 @@ impl<'a> Board<'a> {
         else {
             return Vec::new();
         };
+        // Taking a knight and having the knight taken back is a trade. If
+        // the line still loses something, that is the point instead.
+        let net = self.played_net();
+        if *just_moved
+            && self.played.capture().is_some_and(|c| crate::facts::kind_value(c.into()) >= crate::facts::kind_value(piece.piece))
+            && !net.as_ref().is_some_and(|n| n.main.contains(&piece.piece))
+        {
+            return Vec::new();
+        }
         let (p, by) = (piece.piece.name(), captured_by.name());
         let first = if *already_attacked {
             format!("{{Their}} {by} was already attacking {{your}} {p}, and this move doesn't save it.")
@@ -258,13 +300,15 @@ impl<'a> Board<'a> {
         } else {
             format!("{first} and nothing protects it.")
         }];
-        out.extend(self.played_net().and_then(|n| n.after(&[piece.piece], true)));
+        out.extend(net.and_then(|n| n.after(&[piece.piece], true)));
         out
     }
 
     fn allowed_tactic(&self) -> Vec<String> {
+        let line = shown_lines(self.r).map(|[played, _]| played).unwrap_or_default();
+        let net = self.played_net().filter(|n| !self.for_mover(n));
         let fork = self.r.facts.iter().find_map(|f| match f {
-            Fact::AllowsFork { attacker, targets, .. } => Some((
+            Fact::AllowsFork { attacker, targets, .. } if fork_lands(&line, 1, targets) => Some((
                 format!(
                     "Now {{their}} {} can attack {{your}} {} at the same time, and {{you}} can't save {}.",
                     attacker.piece.name(),
@@ -276,42 +320,60 @@ impl<'a> Board<'a> {
             )),
             _ => None,
         });
-        let (first, named, taken) = fork.or_else(|| self.their_answer()).unwrap_or_default();
+        let (first, named, taken) = fork.or_else(|| self.their_answer(&line, net.as_ref())).unwrap_or_default();
         let later = first.starts_with("A few moves later");
         let mut out = Vec::new();
         if !first.is_empty() {
             out.push(first);
         }
-        match self.played_net() {
+        match net {
             Some(net) if later => out.extend(net.after(&named, taken).map(|_| net.said())),
             Some(net) => out.extend(net.after(&named, taken)),
-            None => out.extend(self.r.facts.iter().find_map(|f| match f {
+            // Only when no line was followed: one that was says what it
+            // really comes to.
+            None if self.r.played_story.is_none() => out.extend(self.r.facts.iter().find_map(|f| match f {
                 Fact::LosesMaterial { pawns, .. } => Some(format!("{{You}} lose {}.", material(*pawns))),
                 _ => None,
             })),
+            None => {}
         }
         out
     }
 
-    /// How they take advantage: the reply when it takes something or has a
-    /// clear point, or else the capture it leads to. With the pieces it
-    /// names, and whether they are taken there and then.
-    fn their_answer(&self) -> Option<(String, Vec<PieceKind>, bool)> {
-        let [line, _] = shown_lines(self.r)?;
+    /// How they take advantage: the capture that costs something, their
+    /// reply when it has a clear point, a pawn that becomes a queen, or just
+    /// their reply. With the pieces the words name, and whether they are
+    /// taken there and then.
+    fn their_answer(&self, line: &[Step], net: Option<&Gain>) -> Option<(String, Vec<PieceKind>, bool)> {
+        let them = !self.start.turn();
         let reply = line.get(1)?;
-        if let Some(c) = reply.mv.capture() {
-            let said = format!("Now {{they}} can {}.", self.say(&reply.pos, reply.mv, Form::Infinitive));
-            return Some((said, vec![c.into()], true));
+        // A trade isn't what it costs, and neither is a piece that was only
+        // taken because it had just taken something itself.
+        let costs = |k: usize| {
+            let s = &line[k];
+            s.pos.turn() == them
+                && s.mv.capture().is_some_and(|c| net.is_none_or(|n| n.main.contains(&c.into())))
+                && (k == 1 || !(line[k - 1].mv.is_capture() && line[k - 1].mv.to() == s.mv.to()))
+        };
+        let taking = |k: usize, when: &str| {
+            let s = &line[k];
+            let said = format!("{when} {{they}} can {}.", self.say(&s.pos, s.mv, Form::Infinitive));
+            (said, s.mv.capture().map(PieceKind::from).into_iter().collect(), true)
+        };
+        if reply.mv.is_promotion() || costs(1) {
+            return Some(taking(1, "Now"));
         }
         if let Some(i) = reply.idea.as_ref().filter(|i| makes_trouble(i) || matches!(i, MoveIdea::Check { .. })) {
             let said = format!("Now {{they}} can {}.", i.phrase(!self.v.mine, VerbForm::Base));
             let named = if matches!(i, MoveIdea::Check { .. }) { Vec::new() } else { i.pieces() };
             return Some((said, named, false));
         }
-        let them = !self.start.turn();
-        let taken = line.iter().skip(2).find(|s| s.pos.turn() == them && s.mv.is_capture())?;
-        let said = format!("A few moves later {{they}} can {}.", self.say(&taken.pos, taken.mv, Form::Infinitive));
-        Some((said, taken.mv.capture().map(PieceKind::from).into_iter().collect(), true))
+        let later = (2..line.len()).find(|&k| costs(k) || (line[k].pos.turn() == them && line[k].mv.is_promotion()));
+        if let Some(k) = later {
+            return Some(taking(k, "A few moves later"));
+        }
+        let said = format!("Now {{they}} can {}.", self.say(&reply.pos, reply.mv, Form::Infinitive));
+        Some((said, Vec::new(), false))
     }
 
     fn missed_mate(&self) -> Vec<String> {
@@ -331,33 +393,60 @@ impl<'a> Board<'a> {
     /// What was there to win, and whether that already names the better
     /// move.
     fn missed_tactic(&self) -> (Vec<String>, bool) {
-        let fork = self.r.facts.iter().find_map(|f| match f {
-            Fact::MissedFork { attacker, targets, .. } => Some(format!(
-                "{{Your}} {} had the chance to attack {{their}} {} at the same time.",
-                attacker.piece.name(),
-                targets_words(targets)
-            )),
+        let best = self.best_gain();
+        let known = self.r.facts.iter().find_map(|f| match f {
+            Fact::MissedMaterial { pawns, .. } => Some(format!("That would have {} {}.", if self.v.mine { "won" } else { "cost you" }, material(*pawns))),
             _ => None,
         });
-        let best = self.best_net().filter(|n| n.reader_gains == self.v.mine).map(|n| n.would());
-        let wins = best.is_some();
-        let chance = self.best().map(|(m, b)| {
-            let said = match self.r.best_idea.as_ref().filter(|i| gives_reason(i) && !m.is_capture()) {
-                Some(i) => format!("{}{}", self.idea(m, i, Form::Infinitive), self.san(b)),
-                None => self.best_words(Form::Infinitive).unwrap_or_default(),
-            };
-            format!("{{You}} had the chance to {said}.")
+        let line = shown_lines(self.r).map(|[_, best]| best).unwrap_or_default();
+        let fork = self.r.facts.iter().find_map(|f| match f {
+            Fact::MissedFork { attacker, targets, .. }
+                if line.first().is_some_and(|s| !s.mv.is_capture()) && fork_lands(&line, 0, targets) =>
+            {
+                Some(format!(
+                    "{{Your}} {} had the chance to attack {{their}} {} at the same time.",
+                    attacker.piece.name(),
+                    targets_words(targets)
+                ))
+            }
+            _ => None,
         });
-        if fork.is_none() && best.is_none() {
+        let Some((better, words)) = self.best().map(|(m, _)| m).zip(self.better_words()) else {
+            return (Vec::new(), false);
+        };
+        let played = self.played_net();
+        // A win about as big as the one there was: the material isn't what
+        // went wrong.
+        if best.is_none() && played.as_ref().is_some_and(|n| self.for_mover(n)) {
+            return (Vec::new(), false);
+        }
+        if fork.is_none() && best.is_none() && known.is_none() {
             let only = self.r.facts.iter().any(|f| matches!(f, Fact::OnlyMove { found: false, .. }));
             let only = only.then(|| "Only one move held {your} position together here, and it was hard to see.".to_owned());
             return (only.into_iter().collect(), false);
         }
-        let mut out: Vec<String> = fork.or(chance).into_iter().chain(best).collect();
+        // Both take the same piece: the difference is what takes it.
+        if self.played.is_capture() && better.is_capture() && self.played.to() == better.to() {
+            let with = |m: Move| PieceKind::from(m.role()).name();
+            let mut out = vec![if with(self.played) == with(better) {
+                format!("It was right to take, but {{you}}'d have done better with {{your}} other {}.", with(better))
+            } else {
+                format!("{{You}}'d have done better to {words}, not {{your}} {}.", with(self.played))
+            }];
+            match played {
+                Some(net) if !self.for_mover(&net) => out.push(net.said()),
+                Some(_) => out.push(format!("That would have {} more.", if self.v.mine { "won" } else { "cost you" })),
+                None => out.extend(best.map(|n| n.would())),
+            }
+            return (out, true);
+        }
+        let first = fork.unwrap_or_else(|| format!("{{You}} had the chance to {words}."));
+        let mut out: Vec<String> = [Some(first), best.map(|n| n.would()).or(known)].into_iter().flatten().collect();
         // What the move played comes to instead, so the difference is clear.
-        match (self.played_net(), &self.r.played_story) {
-            (Some(net), _) if net.reader_gains != self.v.mine => out.push(net.said()),
-            (None, Some(s)) if wins && s.value() == 0 && !s.end.is_draw() => {
+        match (played, &self.r.played_story) {
+            (Some(net), _) if self.for_mover(&net) => out.push(net.instead()),
+            (Some(net), _) => out.push(net.said()),
+            (None, Some(s)) if s.value() == 0 && !s.end.is_draw() => {
                 out.push(format!("{} instead wins nothing.", words::capitalize(&self.played(Form::Gerund))));
             }
             _ => {}
@@ -389,40 +478,42 @@ impl<'a> Board<'a> {
     /// where the position went.
     fn nothing_lost(&self) -> String {
         let (was, is) = (band(self.r.win_chance_before), band(self.r.win_chance_after));
+        let first = match self.played_net().filter(|n| self.for_mover(n) && !n.is_small_swap()) {
+            Some(n) => format!("This wins {}", n.pieces()),
+            None => "This loses nothing right away".to_owned(),
+        };
         match lets_them(self.r, &self.v) {
-            Some(l) => format!("This loses nothing right away, but {}", lower_first(&l)),
-            None if was == is => "This loses nothing, but there was a stronger move.".to_owned(),
-            None => format!("This loses nothing right away, but {{your}} position goes from {was} to {is}."),
+            Some(l) => format!("{first}, but {}", lower_first(&l)),
+            None if was == is => format!("{first}, but there was a stronger move."),
+            None => format!("{first}, but {{your}} position goes from {was} to {is}."),
+        }
+    }
+
+    fn position_goes(&self) -> String {
+        let (was, is) = (band(self.r.win_chance_before), band(self.r.win_chance_after));
+        if was == is {
+            "This makes {your} position harder.".to_owned()
+        } else {
+            format!("After this {{your}} position goes from {was} to {is}.")
         }
     }
 
     /// A small mistake with nothing to say of it but that something else was
-    /// better: the position stays much the same, and their answer has no
-    /// clear point.
+    /// better: nothing was missed, the position stays much the same, and
+    /// their answer has no clear point.
     fn quiet_slip(&self) -> bool {
-        band(self.r.win_chance_before) == band(self.r.win_chance_after) && lets_them(self.r, &self.v).is_none()
+        self.r.miss != Some(MissKind::MissedTactic)
+            && self.r.stake < 2
+            && self.played_net().is_none()
+            && band(self.r.win_chance_before) == band(self.r.win_chance_after)
+            && lets_them(self.r, &self.v).is_none()
     }
 
     fn better_move(&self) -> Option<String> {
-        let (m, best) = self.best()?;
-        let idea = self.r.best_idea.as_ref().filter(|i| gives_reason(i));
-        let said = match idea {
-            // "take their bishop with your knight" says more than "win their
-            // bishop".
-            Some(i) if !m.is_capture() => format!("{}{}", self.idea(m, i, Form::Infinitive), self.san(best)),
-            _ => self.best_words(Form::Infinitive)?,
-        };
-        // When the mistake gave something away, that is the point, not what
-        // the better move wins far down its line.
-        let quiet = matches!(self.r.miss, Some(MissKind::Positional) | None);
-        let after = match self.best_net().filter(|n| quiet && n.reader_gains == self.v.mine) {
-            // "take their knight, winning a knight" says it twice.
-            Some(n) if m.capture().is_some_and(|c| n.pieces() == words::with_article(PieceKind::from(c).name())) => String::new(),
-            Some(n) => format!(", winning {}", n.pieces()),
-            None if idea.is_none() && keeps_material(self.r) => ", and then nothing is lost".to_owned(),
-            None => String::new(),
-        };
-        Some(format!("{{You}}'d have done better to {said}{after}."))
+        let words = self.better_words()?;
+        let reason = words != self.best_words(Form::Infinitive)?;
+        let after = if !reason && keeps_material(self.r) { ", and then nothing is lost" } else { "" };
+        Some(format!("{{You}}'d have done better to {words}{after}."))
     }
 
     // ----- good moves -----
@@ -443,9 +534,12 @@ impl<'a> Board<'a> {
         }
         if let Some(g) = pawn_for_something(r, &self.v) {
             out.push(g);
-        } else if let Some(net) = self.played_net().filter(|n| n.reader_gains == self.v.mine) {
+        } else if let Some(net) = self.played_net().filter(|n| self.for_mover(n)) {
             // "This wins their knight. You can win a knight." says it twice.
+            // Taking back only evens out what the line doesn't show: the
+            // piece just lost.
             let one = match r.played_idea {
+                Some(MoveIdea::TakeBack { .. }) => true,
                 Some(MoveIdea::WinPiece { piece, .. }) => net.pieces() == words::with_article(piece.name()),
                 _ => false,
             };
@@ -462,6 +556,8 @@ impl<'a> Board<'a> {
             out.push(match band(chance) {
                 b @ "about equal" => format!("The game stays {b}."),
                 b if b == band(before) => format!("You're still {b}."),
+                // A good move isn't what put them behind.
+                b if chance < 0.5 => format!("You're {b} here."),
                 b => format!("That leaves you {b}."),
             });
         }
@@ -470,16 +566,14 @@ impl<'a> Board<'a> {
 
     fn what_it_does(&self) -> String {
         let san = self.san(&self.r.played);
-        let Some(idea) = self.r.played_idea.as_ref().filter(|i| !i.is_vague()) else {
+        let Some(idea) = self.r.played_idea.as_ref().filter(|i| !i.is_vague() && !self.played.is_promotion()) else {
             return format!("{{You}} {}.", self.played(Form::Past));
         };
         let third = idea.phrase(self.v.mine, VerbForm::Third);
         if matches!(idea, MoveIdea::Castle) {
             return format!("Castling{san} gets {{your}} king safe.");
         }
-        let mover = PieceKind::from(self.played.role()).name();
-        let names_mover = third.split(|c: char| !c.is_alphabetic()).any(|w| w.trim_end_matches('s') == mover);
-        if names_mover || self.played.is_capture() {
+        if names(&third, self.played) || self.played.is_capture() {
             return if san.is_empty() { format!("This {third}.") } else { format!("This move{san} {third}.") };
         }
         let and = if third.contains("which") { "and that" } else { "which" };
@@ -487,10 +581,23 @@ impl<'a> Board<'a> {
     }
 }
 
-/// Whether an idea says why this move and not another. Any move gets out of
-/// check, so that is no reason for the better one.
-fn gives_reason(i: &MoveIdea) -> bool {
-    !i.is_vague() && !matches!(i, MoveIdea::GetOutOfCheck)
+/// Whether `phrase` names the piece that `m` moves.
+fn names(phrase: &str, m: Move) -> bool {
+    let mover = PieceKind::from(m.role()).name();
+    phrase.split(|c: char| !c.is_alphabetic()).any(|w| w.trim_end_matches('s') == mover)
+}
+
+/// Whether the fork made by the move at `at` in `line` works: the forking
+/// piece isn't taken at once, and it goes on to win one of its targets.
+fn fork_lands(line: &[Step], at: usize, targets: &[PieceOn]) -> bool {
+    let Some(fork) = line.get(at) else { return false };
+    if line.get(at + 1).is_some_and(|s| s.mv.is_capture() && s.mv.to() == fork.mv.to()) {
+        return false;
+    }
+    line.iter().skip(at + 1).any(|s| {
+        s.pos.turn() == fork.pos.turn()
+            && s.mv.capture().is_some_and(|c| targets.iter().any(|t| t.piece == PieceKind::from(c)))
+    })
 }
 
 /// "queen and rook", "rook and two pawns": the pieces a fork hits, after
@@ -523,8 +630,10 @@ impl Gain {
         }
         let Net { won, lost, traded } = Net::of(s);
         let (main, other) = if value > 0 { (won, lost) } else { (lost, won) };
-        // A gain with no piece to name (a promotion) is left to the ideas.
-        if main.is_empty() {
+        // The pieces don't add up to the gain when a pawn became a queen:
+        // "a rook for a queen" would be the wrong way round.
+        let sum = |ps: &[PieceKind]| ps.iter().map(|&p| crate::facts::kind_value(p)).sum::<i32>();
+        if main.is_empty() || sum(&main) - sum(&other) != value.abs() {
             return None;
         }
         Some(Gain {
@@ -576,6 +685,17 @@ impl Gain {
             return Some(self.said());
         }
         Some(format!("A few moves later {}", lower_first(&self.said())))
+    }
+
+    /// For the move played when it wins something, only less than the better
+    /// move.
+    fn instead(&self) -> String {
+        match (self.reader_gains, self.is_small_swap()) {
+            (true, true) => "This way you only come out slightly ahead.".to_owned(),
+            (false, true) => "This way you're only slightly behind.".to_owned(),
+            (true, false) => format!("This way you only win {}.", self.pieces()),
+            (false, false) => format!("This way it only costs you {}.", self.pieces()),
+        }
     }
 
     /// For the better move: "That would have won a bishop."
@@ -632,6 +752,7 @@ fn is_wrong(problem: &str) -> bool {
         "calls a good move a mistake",
         "tells their move as the player's",
         "says the player",
+        "praises a mistake",
     ]
     .iter()
     .any(|p| problem.starts_with(p))
@@ -639,9 +760,15 @@ fn is_wrong(problem: &str) -> bool {
 
 fn ask_again(r: &ExplainRequest, wrong: &[String], style: &[String]) -> String {
     let mut few = notes(r);
-    // The reason and, for a mistake, the better move.
+    // The point and, for a mistake, the better move.
     if few.len() > 2 {
-        few.remove(1);
+        few.remove(match r.miss.filter(|_| r.verdict.is_error()) {
+            // The draw matters more than how it comes about.
+            Some(MissKind::LetThemDraw) => 0,
+            // What was there and what it wins.
+            Some(MissKind::MissedTactic) => 2,
+            _ => 1,
+        });
     }
     let length = if few.len() < 2 { "one or two short sentences" } else { "two short sentences" };
     let mut out = format!("{}\n\n{}", ask(length), few.join("\n"));
@@ -654,7 +781,12 @@ fn ask_again(r: &ExplainRequest, wrong: &[String], style: &[String]) -> String {
         } else if p.starts_with("calls a good move a mistake") {
             "The move was good, so only say what it does.".to_owned()
         } else if p.starts_with("tells their move as the player's") {
-            "The opponent made this move, not the player.".to_owned()
+            "They made this move, not you.".to_owned()
+        } else if let Some(claim) = p.strip_prefix("says the player ") {
+            let piece = claim.split([' ', ',']).nth(2).unwrap_or("piece");
+            format!("You don't {} a {piece} here.", if claim.starts_with("loses") { "lose" } else { "win" })
+        } else if p.starts_with("praises a mistake") {
+            "This was a mistake, so don't praise it.".to_owned()
         } else if p.starts_with("chess notation") || p.starts_with("symbol") {
             "Use everyday words for the moves.".to_owned()
         } else {
@@ -670,25 +802,35 @@ fn ask_again(r: &ExplainRequest, wrong: &[String], style: &[String]) -> String {
     out
 }
 
-/// What to show when every answer had a problem: the opening sentences of
-/// the first answer that are fine by themselves, so a right answer that ran
-/// on isn't lost. None when no answer starts well; show the template then.
+/// What to show when every answer had a problem: the opening sentences of an
+/// answer that are fine by themselves, so a right answer that ran on isn't
+/// lost. The answer that keeps the most wins. None when no answer opens with
+/// something about the board; show the template then.
 pub fn best_of_answers(r: &ExplainRequest, answers: &[String]) -> Option<String> {
-    answers.iter().find_map(|a| {
+    let opening = |a: &String| {
         let text = one_paragraph(a);
         let all = sentences(&text);
         (1..=all.len().min(MAX_SENTENCES)).rev().find_map(|n| {
             let kept = all[..n].concat().trim().to_owned();
-            // A few words aren't an explanation.
-            let enough = kept.split_whitespace().count() >= 8;
-            (enough && check_model(r, &kept).is_empty()).then_some(kept)
+            // "Let's take a look at this one." explains nothing.
+            let says = words_of(&kept).iter().any(|w| {
+                ["pawn", "knight", "bishop", "rook", "queen", "king", "checkmate"].contains(&w.trim_end_matches('s'))
+            });
+            (says && kept.split_whitespace().count() >= 8 && check_model(r, &kept).is_empty()).then_some((n, kept))
         })
-    })
+    };
+    let mut best: Option<(usize, String)> = None;
+    for found in answers.iter().filter_map(opening) {
+        if best.as_ref().is_none_or(|b| found.0 > b.0) {
+            best = Some(found);
+        }
+    }
+    best.map(|(_, kept)| kept)
 }
 
-/// The answer on one line, without quotes around it.
+/// The answer on one line, without bold marks or quotes around it.
 fn one_paragraph(text: &str) -> String {
-    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let joined = text.replace(['*', '`'], "").split_whitespace().collect::<Vec<_>>().join(" ");
     let bare = joined.trim_matches(['"', '\u{201c}', '\u{201d}']);
     // A quote that opens or closes inside the text stays as it was.
     if bare.contains(['"', '\u{201c}', '\u{201d}']) { joined } else { bare.trim().to_owned() }
@@ -718,7 +860,8 @@ pub fn check_model(r: &ExplainRequest, text: &str) -> Vec<String> {
         problems.push("empty answer".into());
     }
     let words_in = text.split_whitespace().count();
-    let real = sentences(text).iter().filter(|s| s.chars().filter(|c| c.is_alphabetic()).count() > 2).count();
+    // "Oops!" isn't a sentence to count.
+    let real = sentences(text).iter().filter(|s| words_of(s).len() > 2).count();
     if real > MAX_SENTENCES || words_in > MAX_WORDS {
         problems.push(format!("too long: {real} sentences, {words_in} words"));
     }
@@ -742,11 +885,26 @@ pub fn check_model(r: &ExplainRequest, text: &str) -> Vec<String> {
         problems.push(format!("says what is won or lost {claims} times"));
     }
     problems.extend(untrue_losses(r, text));
+    if r.verdict.is_error() {
+        let lower = words_of(text).join(" ");
+        for praise in ["great move", "nice move", "excellent move", "well done", "great job", "good job", "nice job"] {
+            if lower.contains(praise) {
+                problems.push(format!("praises a mistake: {praise}"));
+            }
+        }
+        if lower.starts_with("good move") {
+            problems.push("praises a mistake: good move".into());
+        }
+    }
     // The opponent's move told as the player's own: "you" is always the
     // player, so their move is "they".
     if !Voice::of(r).mine {
         let lower = text.to_lowercase();
-        for phrase in ["you made", "you played", "your move", "you moved", "you chose"] {
+        // "It's your move now" is fine.
+        for phrase in [
+            "you made", "you played", "you moved", "you chose", "your move was", "your move let", "your move left",
+            "your move leaves", "your move gave", "your move gives", "your mistake", "your blunder",
+        ] {
             if lower.contains(phrase) {
                 problems.push(format!("tells their move as the player's: {phrase}"));
             }
@@ -791,9 +949,14 @@ fn copied(r: &ExplainRequest, text: &str) -> Vec<String> {
             out.push(format!("copies the prompt: {phrase}"));
         }
     }
+    // "Good move: your queen ..." is how people talk; "After the better
+    // move: ..." is a heading.
+    const HEADINGS: [&str; 9] =
+        ["after", "better", "best", "played", "ends", "result", "summary", "answer", "explanation"];
     for s in sentences(text) {
         if let Some((head, _)) = s.split_once(':')
             && head.split_whitespace().count() <= 5
+            && words_of(head).iter().any(|w| HEADINGS.contains(&w.as_str()))
         {
             out.push(format!("laid out with a heading: {}", head.trim()));
         }
@@ -805,25 +968,36 @@ fn copied(r: &ExplainRequest, text: &str) -> Vec<String> {
     out
 }
 
-/// "costing you a rook" when no line takes a rook from the player, and the
-/// same for a piece they are said to win. Only plain claims with the piece
-/// right after them count, and any line that takes such a piece allows it.
+/// "costing you a rook" when no line takes a rook from the player, or when
+/// it is the player who wins one, and the same for a piece they are said to
+/// win. Only plain claims with the piece right after them count.
 fn untrue_losses(r: &ExplainRequest, text: &str) -> Vec<String> {
     let Some((lost, won)) = taken_in_lines(r) else { return Vec::new() };
+    let (behind, ahead) = net_in_lines(r);
     let mut out = Vec::new();
     for s in sentences(text) {
         let w = words_of(s);
         // "without losing your rook", "so you don't lose it".
-        if w.iter().any(|w| w.ends_with("n't") || matches!(w.as_str(), "not" | "without" | "never" | "instead" | "avoid" | "avoids" | "before" | "nothing")) {
+        if w.iter().any(|w| {
+            w.ends_with("n't")
+                || matches!(w.as_str(), "not" | "without" | "never" | "instead" | "avoid" | "avoids" | "before" | "nothing")
+        }) {
             continue;
         }
         for i in 0..w.len() {
-            let at = |k: usize| w.get(i + k).map(String::as_str).unwrap_or("");
-            let (taken, verb, after) = match (at(0), at(1)) {
-                ("cost" | "costs" | "costing", "you") => (&lost, "loses", 2),
-                ("you", "lose" | "lost") => (&lost, "loses", 2),
-                ("you", "win" | "won") => (&won, "wins", 2),
-                ("wins" | "winning", "you") => (&won, "wins", 2),
+            let at = |k: usize| w.get(k).map(String::as_str).unwrap_or("");
+            // The words between who and what they do: "you could just win".
+            let mut k = i + 1;
+            while k < i + 4 && matches!(at(k), "can" | "could" | "will" | "would" | "just" | "now" | "then" | "might" | "may" | "end" | "up" | "still" | "have") {
+                k += 1;
+            }
+            let (loses, after) = match (at(i), at(k)) {
+                ("cost" | "costs" | "costing", _) if at(i + 1) == "you" => (true, i + 2),
+                ("you" | "you'll" | "you'd" | "you're", "lose" | "lost" | "losing") => (true, k + 1),
+                ("they" | "they'll" | "they'd" | "they're", "win" | "won" | "winning") => (true, k + 1),
+                ("you" | "you'll" | "you'd" | "you're", "win" | "won" | "winning") => (false, k + 1),
+                ("they" | "they'll" | "they'd" | "they're", "lose" | "lost" | "losing") => (false, k + 1),
+                ("wins" | "winning", _) if at(i + 1) == "you" => (false, i + 2),
                 _ => continue,
             };
             let piece = (after..after + 2).find_map(|k| {
@@ -831,12 +1005,30 @@ fn untrue_losses(r: &ExplainRequest, text: &str) -> Vec<String> {
                     .into_iter()
                     .find(|p| p.name() == at(k))
             });
-            if let Some(p) = piece.filter(|p| !taken.contains(p)) {
-                out.push(format!("says the player {verb} a {}, which no line has", p.name()));
+            let (taken, net, against) = if loses { (&lost, &behind, &ahead) } else { (&won, &ahead, &behind) };
+            if let Some(p) = piece.filter(|p| !taken.contains(p) || (against.contains(p) && !net.contains(p))) {
+                let verb = if loses { "loses" } else { "wins" };
+                let problem = format!("says the player {verb} a {}, which no line has", p.name());
+                if !out.contains(&problem) {
+                    out.push(problem);
+                }
             }
         }
     }
     out
+}
+
+/// The pieces the reader ends up losing and winning in the lines shown, with
+/// even trades left out.
+fn net_in_lines(r: &ExplainRequest) -> (Vec<PieceKind>, Vec<PieceKind>) {
+    let (mut lost, mut won) = (Vec::new(), Vec::new());
+    for s in r.played_story.iter().chain(&r.best_story).chain(human_best_line(r)) {
+        let net = Net::of(s);
+        let (l, w) = if Voice::of(r).mine { (net.lost, net.won) } else { (net.won, net.lost) };
+        lost.extend(l);
+        won.extend(w);
+    }
+    (lost, won)
 }
 
 /// The pieces the reader loses and wins anywhere in the lines and facts.
@@ -846,7 +1038,6 @@ fn taken_in_lines(r: &ExplainRequest) -> Option<(Vec<PieceKind>, Vec<PieceKind>)
     let mut played = vec![r.played.uci.clone()];
     played.extend(r.refutation.iter().cloned());
     let mut lines = vec![played, r.best_line.clone(), best_shown_line(r)];
-    lines.extend(r.candidates.iter().map(|c| c.line.clone()));
     lines.extend(r.played_story.iter().map(|s| s.uci.clone()));
     for line in lines {
         let mut pos = start.clone();
@@ -947,7 +1138,7 @@ mod tests {
              They'd have done better to put pressure on your pawn on a2 with their bishop."
         );
         let mp = model_prompt(&r);
-        assert!(mp.prompt.starts_with("Tell the player this, in two or three short sentences of your own.\n\nThey took"), "{}", mp.prompt);
+        assert!(mp.prompt.starts_with("Tell them this, in two or three short sentences of your own.\n\nThey took"), "{}", mp.prompt);
         // The same moment, told to the player who gave the rook away.
         let mine = said(&r.clone().for_player(Some(Side::Black)));
         assert!(mine.starts_with("You took their pawn with your rook, but their rook can take that rook"), "{mine}");
@@ -978,7 +1169,7 @@ mod tests {
         let mp = model_prompt(&r);
         for bad in [
             mp.instructions.as_str(),
-            "Tell the player this, in two or three short sentences.",
+            "Tell them this, in two or three short sentences.",
             "Better move: their bishop puts pressure on your pawn.",
             "The move played gives you a rook for a pawn.",
         ] {
@@ -1018,7 +1209,7 @@ mod tests {
         assert!(!again.contains("no line") && !again.contains("facts"), "{again}");
         // The opponent's move told as the player's.
         let c = check_model_answer(&r, "You made a big mistake by taking the pawn with the rook.");
-        assert!(c.ask_again.unwrap().contains("The opponent made this move, not the player."));
+        assert!(c.ask_again.unwrap().contains("They made this move, not you."));
         let c = check_model_answer(&queen_trade_moment(), "You missed a checkmate.");
         assert!(c.ask_again.unwrap().ends_with("Nobody gets checkmated here."));
         // An empty answer is asked for again too.
@@ -1060,7 +1251,7 @@ mod tests {
         read.notation = true;
         let text = said(&read);
         assert!(text.contains("with your pawn (gxh4)."), "{text}");
-        assert!(model_prompt(&read).instructions.contains("reads chess notation"));
+        assert!(model_prompt(&read).instructions.contains("read chess notation"));
     }
 
     #[test]
@@ -1132,5 +1323,100 @@ mod tests {
         let short = "Taking their queen with your pawn first wins a bishop once the queens come off. \
             Your knight move lets them save their queen, so nothing is won.";
         assert!(check_model(&r, short).is_empty(), "{:?}", check_model(&r, short));
+    }
+
+    #[test]
+    fn a_pawn_that_becomes_a_queen_is_told_as_that() {
+        // Black queens next to the white king, which can't stop it.
+        let j = judged(
+            "[FEN \"8/8/8/7R/k7/8/p5K1/8 w - - 0 50\"]\n\n50. Kg3 *",
+            0,
+            analysis(vec![(Score::Cp(0), vec!["h5h8", "a4b3", "h8b8", "b3c2", "b8a8", "c2b2"])]),
+            analysis(vec![(Score::Cp(700), vec!["a2a1q", "g3f4", "a1f1", "f4g5", "f1g1", "g5f6"])]),
+        );
+        let r = ExplainRequest::from_judgement(&j, Some(750));
+        let text = said(&r);
+        assert!(text.contains("make a queen"), "{text}");
+        assert!(!text.contains("You lose"), "{text}");
+        let theirs = said(&r.for_player(Some(Side::Black)));
+        assert!(theirs.contains("Now you can push your pawn"), "{theirs}");
+    }
+
+    #[test]
+    fn taking_back_is_not_told_as_winning_a_piece() {
+        let j = judged(
+            "1. e4 e5 2. Nf3 Nc6 3. Bb5 a6 4. Bxc6 dxc6 *",
+            7,
+            analysis(vec![(Score::Cp(10), vec!["d7c6", "e1g1", "f7f6", "d2d4", "e5d4", "f3d4"])]),
+            analysis(vec![(Score::Cp(-10), vec!["e1g1", "f7f6", "d2d4", "e5d4", "f3d4", "c6c5"])]),
+        );
+        let text = said(&ExplainRequest::from_judgement(&j, Some(750)));
+        assert_eq!(text, "This takes back their bishop. The game stays about equal.");
+    }
+
+    #[test]
+    fn who_wins_what_is_never_swapped() {
+        // The reader wins a rook here, and their opponent loses it.
+        let r = rook_for_a_pawn();
+        for wrong in [
+            "Their rook took your pawn, so you will lose a rook.",
+            "You could lose a rook for a pawn here.",
+            "They took your pawn with their rook, and now they can just win a rook.",
+            "They took your pawn, costing you a rook.",
+        ] {
+            let c = check_model_answer(&r, wrong);
+            assert_eq!(c.wrong, ["says the player loses a rook, which no line has"], "{wrong}: {c:?}");
+            assert!(c.ask_again.unwrap().ends_with("You don't lose a rook here."));
+        }
+        let mine = r.for_player(Some(Side::Black));
+        let c = check_model_answer(&mine, "You took their pawn with your rook, so you can win a rook.");
+        assert_eq!(c.wrong, ["says the player wins a rook, which no line has"], "{c:?}");
+        assert!(check_model_answer(&mine, "That can cost you a rook for just a pawn.").ask_again.is_none());
+        // Nor is the mistake praised.
+        assert!(!check_model_answer(&mine, "Great move! Your rook takes a pawn.").wrong.is_empty());
+    }
+
+    #[test]
+    fn everyday_openings_are_fine() {
+        let r = rook_for_a_pawn();
+        for good in [
+            "Oops! They gave you a rook. Their rook took your pawn, but your rook was guarding it. Just take it!",
+            "Here's the problem: their rook took a pawn that your rook was guarding.",
+            "**Free rook!** Their rook took your pawn, so it's your move now and you can take it.",
+        ] {
+            let c = check_model_answer(&r, good);
+            assert_eq!(c.ask_again, None, "{good}: {c:?}");
+        }
+        let j = judged(
+            "1. e4 e5 2. Nf3 Nc6 3. Bc4 *",
+            4,
+            analysis(vec![(Score::Cp(35), vec!["f1c4", "f8c5"])]),
+            analysis(vec![(Score::Cp(-35), vec!["f8c5", "c2c3"])]),
+        );
+        let r = ExplainRequest::from_judgement(&j, Some(700));
+        for good in ["Good move: your bishop comes out to a better square.", "Good thinking! Your bishop is out and looks at 2 pawns."] {
+            let c = check_model_answer(&r, good);
+            assert_eq!(c.ask_again, None, "{good}: {c:?}");
+        }
+    }
+
+    #[test]
+    fn small_talk_is_not_an_explanation() {
+        let r = rook_for_a_pawn();
+        let filler = "Let's take a look at what happened here on the board. How it ends up: bad.".to_owned();
+        assert_eq!(best_of_answers(&r, std::slice::from_ref(&filler)), None);
+        // The fuller of two answers is kept.
+        let one = "Their rook took your pawn where your rook can take it. How it ends up: well.".to_owned();
+        let two = "Their rook took your pawn where your rook can take it. That is a whole rook for a pawn. In summary: good.".to_owned();
+        let kept = best_of_answers(&r, &[filler, one, two]).unwrap();
+        assert!(kept.ends_with("That is a whole rook for a pawn."), "{kept}");
+    }
+
+    #[test]
+    fn asking_again_about_a_thrown_away_win_keeps_the_draw() {
+        let r = ExplainRequest::from_judgement(&threw_away_win(), Some(750));
+        let again = check_model_answer(&r, "").ask_again.unwrap();
+        assert!(again.contains("ends in a draw"), "{again}");
+        assert!(again.contains("would have kept your queen guarding"), "{again}");
     }
 }

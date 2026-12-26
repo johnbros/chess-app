@@ -1192,7 +1192,10 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
     }
     for phrase in [
         "you thought",
-        "thinking",
+        "were thinking",
+        "thinking it",
+        "thinking that",
+        "thinking you",
         "you hoped",
         "hoping",
         "you wanted",
@@ -1211,11 +1214,12 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
     if !r.verdict.is_error() {
         for phrase in [
             "better move",
-            "a better",
+            "a better move",
+            "a better option",
+            "a better choice",
             "was better",
             "be better",
             "been better",
-            "would have been",
             "should have",
             "mistake",
             "blunder",
@@ -1243,9 +1247,13 @@ pub fn check_plain(r: &ExplainRequest, text: &str) -> Vec<String> {
             _ => {}
         }
     }
-    for t in &tokens {
+    for (i, t) in tokens.iter().enumerate() {
+        // "attacks 2 of your pieces" counts what the board shows; "in 2
+        // moves" is a claim.
+        let counts = |n: u32| (1..=3).contains(&n) && !tokens.get(i + 1).is_some_and(|t| t.starts_with("move"));
         if let Ok(n) = t.parse::<u32>()
             && !allowed.contains(&n)
+            && !counts(n)
             && !r.notation
         {
             problems.push(format!("number not in the facts: {n}"));

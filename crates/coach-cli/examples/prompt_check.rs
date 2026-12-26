@@ -51,6 +51,16 @@ fn main() -> Result<()> {
                 refused += 1;
                 println!("REFUSED {} {}\n  {said}\n  {problems:?}\n", j.fen_before, j.played.san);
             }
+            // For players who read notation, only that they pass.
+            let mut read = r.clone();
+            read.notation = true;
+            let mp_read = model_prompt(&read);
+            let notes = mp_read.prompt.split_once("\n\n").map_or("", |(_, n)| n).replace('\n', " ");
+            let problems = check_model(&read, &notes);
+            if !problems.is_empty() {
+                refused += 1;
+                println!("REFUSED with notation {} {}\n  {notes}\n  {problems:?}\n", j.fen_before, j.played.san);
+            }
             let kind = match (j.verdict.is_error(), j.miss) {
                 (true, m) => format!("{m:?} {}", if player == j.mover { "mine" } else { "theirs" }),
                 _ => format!("good {}", if player == j.mover { "mine" } else { "theirs" }),

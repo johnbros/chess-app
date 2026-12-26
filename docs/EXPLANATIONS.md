@@ -145,7 +145,7 @@ by the core with no model.
   isn't given it.
 - `model_prompt(request)` returns short instructions (who it is talking to,
   its own words, start with what happened, add nothing), the prompt ("Tell
-  the player this, in two or three short sentences", then the notes), and the
+  them this, in two or three short sentences", then the notes), and the
   template draft. It doesn't say how good the move was: the app shows that
   above the words, and the explanation should open with the reason. There are no headings, no numbered moves and no examples:
   each of those has come back as if it were about the move. The model never
@@ -163,7 +163,8 @@ by the core with no model.
   and no run of six words from the instructions, what is won or lost said at
   most twice, no piece lost or won that no line takes ("costing you a rook"
   when it is the opponent's rook that goes), and an opponent's move never
-  told as the player's own ("you made", "your move"). The template drafts may
+  told as the player's own ("you made", "your move was"), and a mistake
+  never praised. The template drafts may
   run longer.
 - `check_model_answer(request, text)` returns the answer as one paragraph,
   its problems sorted into `wrong` and `style`, and `ask_again`: what to ask
@@ -188,7 +189,7 @@ by the core with no model.
 For a rook given away for a pawn by the opponent, the prompt is:
 
 ```text
-Tell the player this, in two or three short sentences of your own.
+Tell them this, in two or three short sentences of your own.
 
 They took your pawn with their rook, but your knight can take that rook and nothing protects it.
 You can win a rook for a pawn.
@@ -200,7 +201,8 @@ They'd have done better to guard their pawn on f7 with their bishop.
   stopped guarding and the reply that goes after it, how the draw comes, and
   what the better move keeps, in the templates and in the notes.
 
-Through `coach-ffi` these are `modelPrompt`, `checkExplanation`,
+Through `coach-ffi` these are `modelPrompt`, `checkModelAnswer`,
+`bestModelAnswer`, `checkExplanation`,
 `templateExplanation` and `explainRequest(judgement:playerLevel:player:)`.
 
 ## Trying it
