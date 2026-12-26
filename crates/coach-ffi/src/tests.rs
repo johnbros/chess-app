@@ -73,11 +73,19 @@ fn explanations_from_a_judgement() {
     assert!(check_explanation(req.clone(), long.clone()).is_empty(), "{long}");
     assert!(!check_model_explanation(req.clone(), long).is_empty());
 
-    // A model explainer writes from the moves; the draft is its fallback.
+    // A model explainer words the notes; the draft is its fallback.
     let mp = model_prompt(req.clone());
     assert_eq!(mp.draft, text);
     assert!(!mp.prompt.contains(&text.text));
-    assert!(mp.prompt.contains(&req.played_line_words[0]), "{}", mp.prompt);
+    assert!(mp.prompt.contains("Your knight moved to g5"), "{}", mp.prompt);
+    let (_, notes) = mp.prompt.split_once("\n\n").unwrap();
+    let read = check_model_answer(req.clone(), notes.to_owned());
+    assert_eq!(read.ask_again, None, "{read:?}");
+    assert!(!read.text.contains('\n'));
+    let long = format!("{} {}", read.text, "How it ends up: they come out ahead.");
+    assert!(check_model_answer(req.clone(), long.clone()).ask_again.is_some());
+    assert_eq!(best_model_answer(req.clone(), vec![long]), Some(read.text));
+    assert_eq!(best_model_answer(req.clone(), vec![]), None);
 
     // Told from the other side: the move is the opponent's.
     let theirs = explain_request(ffi.clone(), Some(750), Some(Side::Black));

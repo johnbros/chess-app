@@ -5,26 +5,22 @@ import os
 /// Explains moves with Apple's on-device model (iOS 26 / macOS 26 with Apple
 /// Intelligence), a pretrained model we don't train ourselves.
 ///
-/// The shared core writes everything it sends (`modelPrompt`): instructions,
-/// what kind of moment it is, what decides it, both lines move by move in
-/// plain words with the idea of each move, and the engine's facts in
-/// sentences. The model writes the explanation itself from those; it never
-/// sees the template draft.
+/// The shared core writes everything it sends (`modelPrompt`): short
+/// instructions and the one to three things that explain the move, already
+/// picked and in plain sentences. The model puts them in its own words; it
+/// never sees the template draft.
 ///
-/// The core reads the answer (`checkModelAnswer`). How it reads (too long, a
-/// move in notation) never throws a right answer away. Something the moves
-/// don't back (a checkmate that isn't there, a piece that isn't involved)
-/// gets the model asked again, in the same conversation, with the problem
-/// named; the template draft is shown only if it keeps happening, or if the
-/// model can't run. Errors from the model are retried where that can help.
-/// Every answer, retry and fallback is counted on the device (`ModelStats`)
-/// and shown in the settings menu. The tip always comes from the templates.
+/// The core reads the answer (`checkModelAnswer`). One that runs long, copies
+/// the prompt or says something the moves don't back is asked for again, more
+/// simply (`ModelAnswers`). If every try has a problem, the opening of an
+/// answer is shown when that much is fine, and the template draft only when
+/// nothing can be saved or the model can't run. Every answer, retry and
+/// fallback is counted on the device (`ModelStats`) and shown in the settings
+/// menu. The tip always comes from the templates.
 public struct AppleExplainer: Explainer {
     public init() {}
     public var name: String { "apple-on-device" }
 
-    /// The first answer and up to two more when it says something wrong.
-    static let tries = 3
     static let log = Logger(subsystem: "ChessCoach", category: "model")
 
     /// False on devices without Apple Intelligence, or while the model is
@@ -45,46 +41,25 @@ public struct AppleExplainer: Explainer {
         }
         guard SystemLanguageModel.default.isAvailable else { return fallback(.unavailable) }
 
-        var session = LanguageModelSession(instructions: prompt.instructions)
-        var ask = prompt.prompt
-        var problems: [String] = []
-        var lastError: (ModelStats.Fallback, String)?
-        for attempt in 1...Self.tries {
-            let text: String
+        let outcome = try await ModelAnswers.write(request, prompt: prompt.prompt) { question in
+            let session = LanguageModelSession(instructions: prompt.instructions)
             do {
-                let response = try await session.respond(to: ask, generating: CoachNote.self)
-                text = response.content.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                return .text(try await session.respond(to: question, generating: CoachNote.self).content.text)
             } catch is CancellationError {
                 throw CancellationError()
             } catch {
                 let (why, retry) = ModelErrors.reason(error)
-                lastError = (why, String(describing: error))
-                guard retry, attempt < Self.tries else { return fallback(why, String(describing: error)) }
                 if why == .busy { try await Task.sleep(for: .seconds(1)) }
-                // A fresh conversation, so a refused turn isn't carried on.
-                session = LanguageModelSession(instructions: prompt.instructions)
-                ask = prompt.prompt
-                continue
+                return .failed(why, detail: String(describing: error), retry: retry)
             }
-            guard !text.isEmpty else {
-                lastError = (.empty, "")
-                continue
-            }
-            let check = checkModelAnswer(request: request, text: text)
-            if check.wrong.isEmpty {
-                stats.answered(.explanation, tries: attempt, styleSlips: check.style.count)
-                return Explanation(text: text, explainer: name, tip: prompt.draft.tip)
-            }
-            problems = check.wrong
-            lastError = nil
-            Self.log.info("explanation retry: \(problems.joined(separator: "; "), privacy: .public)")
-            ask = """
-            That answer has a problem: \(problems.joined(separator: "; ")). \
-            Write it again from the moves and facts above, saying only what they say.
-            """
         }
-        if !problems.isEmpty { return fallback(.wrongClaims, problems.joined(separator: "; ")) }
-        return fallback(lastError?.0 ?? .other, lastError?.1 ?? "")
+        switch outcome {
+        case .answered(let text, let tries, let cut):
+            stats.answered(.explanation, tries: tries, cut: cut)
+            return Explanation(text: text, explainer: name, tip: prompt.draft.tip)
+        case .fellBack(let why, let detail):
+            return fallback(why, detail)
+        }
     }
 }
 
@@ -105,7 +80,7 @@ enum ModelErrors {
 
 @Generable
 struct CoachNote {
-    @Guide(description: "Two or three short sentences for the player, from the moves and facts given, following the instructions. Lead with what decides it. When a better move is given: why the move played falls short, then the better move and what it comes to. Otherwise: only what the move played does.")
+    @Guide(description: "What you say to them, in a few short sentences.")
     var text: String
 }
 #endif

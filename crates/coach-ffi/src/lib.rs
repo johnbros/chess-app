@@ -508,21 +508,34 @@ pub fn judging_version() -> u32 {
     coach_core::review::JUDGING_VERSION
 }
 
-/// A model's answer, sorted: `wrong` says something the moves don't back
-/// (ask the model again, and show the template only if it keeps happening);
-/// `style` is how it reads (show it anyway).
+/// A model's answer, tidied and read. Show `text` when `ask_again` is
+/// empty. Otherwise ask the model `ask_again` in a fresh conversation, and
+/// when every try has a problem, show [`best_model_answer`].
 #[derive(Clone, Debug, PartialEq, Eq, uniffi::Record)]
 pub struct ModelAnswerCheck {
+    /// The answer as one paragraph.
+    pub text: String,
+    /// What it says that the moves don't back.
     pub wrong: Vec<String>,
+    /// How it reads: too long, copied from the prompt, notation.
     pub style: Vec<String>,
+    pub ask_again: Option<String>,
 }
 
-/// [`check_model_explanation`], sorted into what's wrong and what's style.
+/// [`check_model_explanation`], sorted, with what to ask the model next.
 #[uniffi::export]
 pub fn check_model_answer(request: ExplainRequest, text: String) -> ModelAnswerCheck {
     let r: CoreRequest = request.into();
     let c = coach_core::check_model_answer(&r, &text);
-    ModelAnswerCheck { wrong: c.wrong, style: c.style }
+    ModelAnswerCheck { text: c.text, wrong: c.wrong, style: c.style, ask_again: c.ask_again }
+}
+
+/// The opening sentences of the first answer that are fine by themselves,
+/// or None when no answer starts well: show the template draft then.
+#[uniffi::export]
+pub fn best_model_answer(request: ExplainRequest, answers: Vec<String>) -> Option<String> {
+    let r: CoreRequest = request.into();
+    coach_core::best_of_answers(&r, &answers)
 }
 
 /// A move idea in plain words, as a "to ..." phrase: "castle and get your

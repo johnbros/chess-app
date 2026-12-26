@@ -35,7 +35,7 @@ pub mod unit_practice;
 pub use engine::{Analysis, Engine, EngineError, EngineLine, Score, SearchLimits};
 pub use explain::{
     AnswerCheck, Detail, ExplainError, ExplainRequest, Explainer, Explanation, MomentKind, ModelPrompt, TemplateExplainer,
-    check_model, check_model_answer, check_plain, model_prompt,
+    best_of_answers, check_model, check_model_answer, check_plain, model_prompt,
 };
 pub use ideas::MoveIdea;
 pub use facts::{Concept, Fact, Phase};

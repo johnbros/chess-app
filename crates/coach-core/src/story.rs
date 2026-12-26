@@ -349,6 +349,30 @@ pub fn settle_with(
     settle_line(&start, &line, side)
 }
 
+/// What a line wins and loses with the trades taken out: pieces of the same
+/// kind taken on both sides cancel.
+pub struct Net {
+    pub won: Vec<PieceKind>,
+    pub lost: Vec<PieceKind>,
+    pub traded: Vec<PieceKind>,
+}
+
+impl Net {
+    pub fn of(s: &LineStory) -> Net {
+        let mut net = Net { won: s.won.clone(), lost: Vec::new(), traded: Vec::new() };
+        for &p in &s.lost {
+            match net.won.iter().position(|&q| q == p) {
+                Some(i) => {
+                    net.won.remove(i);
+                    net.traded.push(p);
+                }
+                None => net.lost.push(p),
+            }
+        }
+        net
+    }
+}
+
 /// The material story of a line in plain words, from `side`'s view:
 /// "you win a knight", "you lose a rook for a bishop", "the pieces are
 /// traded evenly", "you are checkmated". `you`/`they` are filled by the
@@ -358,20 +382,7 @@ pub fn outcome_words(s: &LineStory) -> String {
         return if m == s.side { "{they} checkmate {you_obj}".into() } else { "{you} checkmate {them}".into() };
     }
     let names = piece_names;
-    // Pieces of the same kind taken on both sides are trades: leave them
-    // out of what was won and lost, and mention them at the end.
-    let mut won_left = s.won.clone();
-    let mut lost_left: Vec<PieceKind> = Vec::new();
-    let mut traded: Vec<PieceKind> = Vec::new();
-    for &p in &s.lost {
-        match won_left.iter().position(|&q| q == p) {
-            Some(i) => {
-                won_left.remove(i);
-                traded.push(p);
-            }
-            None => lost_left.push(p),
-        }
-    }
+    let Net { won: won_left, lost: lost_left, traded } = Net::of(s);
     if s.end.is_draw() {
         let why = match s.end {
             LineEnd::PerpetualCheck => "the checks never stop, so the game is a draw",

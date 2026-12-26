@@ -1875,13 +1875,11 @@ fn print_model_prompts(
             last_instructions = mp.instructions.clone();
         }
         println!("=== Model prompt for move {} ({}) ===\n{}", m.move_number, m.played.san, mp.prompt.trim_end());
-        // A model that only repeats what it is told must pass the checker.
-        for line in mp.prompt.lines() {
-            let said = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.' || c == '-').trim();
-            let problems = coach_core::check_plain(&request, said);
-            if !problems.is_empty() {
-                println!("  [check: {}: {}]", said, problems.join("; "));
-            }
+        // A model that only repeats its notes must pass the checker.
+        let notes = mp.prompt.split_once("\n\n").map_or("", |(_, notes)| notes);
+        let problems = coach_core::check_model(&request, &notes.replace('\n', " "));
+        if !problems.is_empty() {
+            println!("  [check: {}]", problems.join("; "));
         }
     }
 }
